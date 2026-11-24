@@ -36,6 +36,9 @@ fn request_schemas() -> &'static HashMap<String, Validator> {
 pub(super) fn prepare() {
     request_schemas();
 }
+pub(super) fn is_valid_request(value: &Value) -> bool {
+    request_schemas()[value["type"].as_str().unwrap()].is_valid(value)
+}
 pub(super) fn validate_request(value: &Value) {
     let schemas = request_schemas();
     let kind = value["type"].as_str().unwrap();

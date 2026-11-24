@@ -110,9 +110,36 @@ export interface Review {
   /** Defaults to stop. */
   readonly onTimeout?: ReviewTimeout;
 }
+/** A line Prism speaks: `text` as written, or an `instruction` the model
+ * follows to write the line. Set exactly one. */
+export type SpokenLine =
+  | { readonly text: string; readonly instruction?: never }
+  | { readonly instruction: string; readonly text?: never };
+/** What Prism says first. Fixed at connection. With `interruptible: false`,
+ * Prism answers what the caller says over it once it ends. */
+export type Greeting = SpokenLine & {
+  /** Unset, Prism's default applies: the caller can cut the greeting off. */
+  readonly interruptible?: boolean;
+};
+/** Lines Prism speaks when the caller stays silent, one per silence. Prism
+ * owns the limits below and refuses values outside them with
+ * `invalid_client_event`. */
+export interface SilencePrompts {
+  /** Silence before each prompt: an integer from 5000 to 60000 ms. */
+  readonly afterMs: number;
+  /** From 1 to 5 lines, spoken in order. */
+  readonly prompts: readonly SpokenLine[];
+  /** After the last prompt, wait for the caller or end the call. Unset,
+   * Prism's default applies: it waits. Session info reports a value that this
+   * SDK release does not recognize as `"unknown"`. */
+  readonly then?: "wait" | "end" | "unknown";
+}
 export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   /** Speech rate, 0.85 through 1.3. Omission preserves the server default. */
   readonly speed?: number;
+  /** Omission waits for the caller to speak first. */
+  readonly greeting?: Greeting;
+  readonly silencePrompts?: SilencePrompts;
   readonly review?: Review;
   readonly truncation?: Truncation;
   /** Defaults to wss://prism.api.rime.ai/v1/realtime. */
@@ -150,6 +177,9 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
  * or custom lexicon clear them; a supplied list replaces the whole list. */
 export interface RealtimeUpdateOptions extends RealtimeOperationOptions {
   readonly speed?: number;
+  /** Different prompts start over from the first, the same ones change
+   * nothing, and "off" turns them off. */
+  readonly silencePrompts?: SilencePrompts | "off";
   readonly turnDetection?: TurnDetectionUpdate;
   readonly truncation?: Truncation;
   readonly instructions?: string;
@@ -165,6 +195,13 @@ export interface ReplyRequestOptions extends RealtimeOperationOptions {
 }
 export interface ReplyOptions extends ReplyRequestOptions {
   readonly instruction?: string | null;
+  /** Words Prism says as written, without the model. Not with
+   * `instruction` or `toolCall`. */
+  readonly say?: string | null;
+  /** Whether the caller's speech cuts this reply off. Defaults to true. With
+   * false, the reply plays to its end, and Prism then answers what the
+   * caller said over it. */
+  readonly interruptible?: boolean | null;
   readonly toolCall?: ToolCallRef | null;
 }
 export interface AudioChunk {
@@ -238,6 +275,10 @@ export interface SessionInfo {
    * server does not publish them. Optional on caller-created values for
    * compatibility. */
   readonly customLexicon?: readonly PronunciationEntry[] | null;
+  /** Absent when the session has none or the server does not publish it. */
+  readonly greeting?: Greeting;
+  /** Absent when the session has none or the server does not publish them. */
+  readonly silencePrompts?: SilencePrompts;
   readonly model: "prism";
   readonly voice: string;
   readonly interruptOnSpeech: boolean;
@@ -280,10 +321,19 @@ export interface NormalizedRealtimeFault extends RealtimeFault {
   readonly retryable: boolean;
 }
 export class RealtimeAdmissionTimeout extends RimeTimeoutError {}
-/** Prism closed the conversation after this many idle seconds. */
+/** Prism closed the conversation after this many idle seconds. With reason
+ * `silence_prompts`, the caller stayed silent through every silence prompt,
+ * and `idleTimeoutS` is the silence before each prompt. */
 export class RealtimeIdleTimeout extends RimeTimeoutError {
-  constructor(readonly idleTimeoutS: number) {
-    super(`Realtime session idle for ${idleTimeoutS} seconds`);
+  constructor(
+    readonly idleTimeoutS: number,
+    readonly reason: "idle_timeout" | "silence_prompts" = "idle_timeout",
+  ) {
+    super(
+      reason === "silence_prompts"
+        ? "Realtime caller stayed silent through every silence prompt"
+        : `Realtime session idle for ${idleTimeoutS} seconds`,
+    );
   }
 }
 export class RimeRealtimeError extends RimeError {
@@ -366,7 +416,14 @@ export interface ResponseStarted {
   readonly settingsRevision?: number | null;
   readonly kind: "response.started";
   readonly response: ResponseRef;
-  readonly cause: "speech" | "text" | "proactive" | "tools" | "unknown";
+  readonly cause:
+    | "speech"
+    | "text"
+    | "proactive"
+    | "tools"
+    | "greeting"
+    | "silence_prompt"
+    | "unknown";
   readonly parent: ResponseRef | null;
   readonly inputItemId: string | null;
   /** Saved nudge instruction; pass this ID to deleteItem to remove it. */

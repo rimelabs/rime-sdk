@@ -6,6 +6,7 @@
     "tts": "node tts/stream.mjs",
     "prism": "node realtime/typed-turn.mjs",
     "prism:tools": "node realtime/tools.mjs",
+    "prism:greeting": "node realtime/greeting.mjs",
     "tts:save": "tsx tts/save.ts",
     "tts:play": "tsx tts/play.ts",
     "prism:recorded": "tsx realtime/recorded.ts",

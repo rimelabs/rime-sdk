@@ -45,6 +45,8 @@ class SessionSettings(TypedDict):
     truncation: NotRequired[t.JsonValue]
     speed: NotRequired[float]
     prism_review: NotRequired[t.JsonObject]
+    greeting: NotRequired[t.JsonObject]
+    silence_prompts: NotRequired[t.JsonObject]
 
 
 def response_metadata(value: object) -> t.Labels:
@@ -73,6 +75,8 @@ class SessionPatch(TypedDict, total=False):
     custom_lexicon: list[_LexiconEntry]
     turn_detection: dict[str, t.JsonValue]
     speed: float
+    # None turns the silence prompts off.
+    silence_prompts: t.JsonObject | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -81,6 +85,8 @@ class SessionView:
     version: str | None = None
     context_terms: tuple[str, ...] | None = None
     custom_lexicon: tuple[t.PronunciationEntry, ...] | None = None
+    greeting: t.Greeting | None = None
+    silence_prompts: t.SilencePrompts | None = None
     review: t.ReviewSettings | None = None
     truncation: t.Truncation | None = None
     settings_revision: int | None = None
@@ -141,6 +147,7 @@ class AudioCleared:
 @dataclass(frozen=True, kw_only=True)
 class SessionIdleTimeout:
     idle_timeout_s: float
+    reason: t.IdleTimeoutReason
     kind: Literal["session.idle_timeout"] = field(default="session.idle_timeout", init=False)
 
 
@@ -374,6 +381,48 @@ def _custom_lexicon(value: object) -> tuple[t.PronunciationEntry, ...]:
     )
 
 
+def _line(view: dict[str, object], name: str) -> dict[str, str]:
+    return {
+        key: _string(view[key], f"{name}.{key}") for key in ("text", "instruction") if key in view
+    }
+
+
+def _greeting(value: object) -> t.Greeting:
+    view = _object(value, "session.greeting")
+    # Prism fills in interruptible. The SDK holds no default, so an absent one stays None.
+    interruptible: bool | None = None
+    if "interruptible" in view:
+        value = view["interruptible"]
+        if not isinstance(value, bool):
+            _invalid("session.greeting.interruptible")
+        interruptible = value
+    try:
+        return t.Greeting(**_line(view, "session.greeting"), interruptible=interruptible)
+    except RimeInputError:
+        _invalid("session.greeting")
+
+
+def _silence_prompts(value: object) -> t.SilencePrompts:
+    view = _object(value, "session.silence_prompts")
+    name = "session.silence_prompts.prompts"
+    prompts = view.get("prompts")
+    if not isinstance(prompts, list):
+        _invalid(name)
+    # Prism fills in then. The SDK holds no default, so an absent one stays None.
+    then: Literal["wait", "end", "unknown"] | None = None
+    if "then" in view:
+        value = _string(view["then"], "session.silence_prompts.then")
+        then = cast(Literal["wait", "end"], value) if value in ("wait", "end") else "unknown"
+    try:
+        return t.SilencePrompts(
+            after_ms=_integer(view.get("after_ms"), "session.silence_prompts.after_ms"),
+            prompts=tuple(t.SpokenLine(**_line(_object(line, name), name)) for line in prompts),
+            then=then,
+        )
+    except RimeInputError:
+        _invalid("session.silence_prompts")
+
+
 def _review(value: object) -> t.ReviewSettings:
     view = _object(value, "prism_review")
     action = view.get("on_timeout")
@@ -447,6 +496,10 @@ def _session(value: object) -> SessionView:
         context_terms=_context_terms(view["context_terms"]) if "context_terms" in view else None,
         custom_lexicon=_custom_lexicon(view["custom_lexicon"])
         if "custom_lexicon" in view
+        else None,
+        greeting=_greeting(view["greeting"]) if "greeting" in view else None,
+        silence_prompts=_silence_prompts(view["silence_prompts"])
+        if view.get("silence_prompts") is not None
         else None,
         review=_review(view["prism_review"]) if "prism_review" in view else None,
         truncation=_truncation(view["truncation"]) if "truncation" in view else None,
@@ -602,7 +655,8 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
     elif kind == "input_audio_buffer.cleared":
         payload = AudioCleared()
     elif kind == "session.idle_timeout":
-        if event.get("reason") != "idle_timeout":
+        reason = event.get("reason")
+        if reason not in ("idle_timeout", "silence_prompts"):
             _invalid("reason")
         timeout = event.get("idle_timeout_s")
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
@@ -613,7 +667,9 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
             _invalid("idle_timeout_s")
         if not math.isfinite(idle_timeout_s) or idle_timeout_s < 1:
             _invalid("idle_timeout_s")
-        payload = SessionIdleTimeout(idle_timeout_s=idle_timeout_s)
+        payload = SessionIdleTimeout(
+            idle_timeout_s=idle_timeout_s, reason=cast(t.IdleTimeoutReason, reason)
+        )
     elif kind == "conversation.item.truncated":
         payload = t.ItemTruncated(
             item_id=_id(event.get("item_id"), "item_id"),
@@ -716,13 +772,15 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
             settings_revision=_revision(response, "response.prism_settings_revision"),
             response=ref(response.get("id")),
             cause=cast(
-                Literal["speech", "text", "tools", "proactive", "unknown"],
+                t.ResponseCause,
                 "speech"
                 if cause is None
                 else {
                     "user_text": "text",
                     "tool_continuation": "tools",
                     "proactive": "proactive",
+                    "greeting": "greeting",
+                    "silence_prompt": "silence_prompt",
                 }.get(cause, "unknown"),
             ),
             parent=ref(parent) if parent is not None else None,

@@ -26,6 +26,9 @@ type realtimePeer struct {
 	updates chan rtObject
 	// Refuse automatically handled updates with invalid_session.
 	refuse atomic.Bool
+	// Pass requests that violate the schema to the test, which answers them
+	// as Prism would, instead of failing it.
+	passInvalid atomic.Bool
 }
 
 func newRealtimePeer(t *testing.T) *realtimePeer { return newRealtimePeerWithPause(t, false) }
@@ -72,7 +75,7 @@ func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObjec
 				t.Error(e)
 				return
 			}
-			if err := rtValidateRequest(v); err != nil {
+			if err := rtValidateRequest(v); err != nil && !p.passInvalid.Load() {
 				t.Errorf("request %v violates Prism schema: %v", v["type"], err)
 				return
 			}

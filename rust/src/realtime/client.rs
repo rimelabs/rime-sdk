@@ -137,6 +137,37 @@ fn custom_lexicon_settings(entries: &[PronunciationEntry]) -> Value {
         .map(|entry| json!({"spelling": entry.spelling, "pronunciation": entry.pronunciation}))
         .collect()
 }
+fn spoken_line(value: &SpokenLine) -> Value {
+    match value {
+        SpokenLine::Text(text) => json!({"text": text}),
+        SpokenLine::Instruction(instruction) => json!({"instruction": instruction}),
+    }
+}
+/// The greeting. An unset `interruptible` stays out, so Prism's default
+/// applies.
+pub(super) fn greeting(value: &Greeting) -> Value {
+    let mut result = spoken_line(&value.line);
+    if let Some(interruptible) = value.interruptible {
+        result["interruptible"] = json!(interruptible);
+    }
+    result
+}
+/// The prompts as given. Prism owns the limits on `after_ms`, the number of
+/// prompts and `then`, and refuses values outside them with
+/// `invalid_client_event`. An unset `then` stays out, so Prism's default
+/// applies.
+pub(super) fn silence_prompts(value: &SilencePrompts) -> Value {
+    let prompts: Vec<Value> = value.prompts.iter().map(spoken_line).collect();
+    let mut result = json!({"after_ms": value.after_ms, "prompts": prompts});
+    if let Some(then) = value.then {
+        result["then"] = json!(match then {
+            SilencePromptsThen::Wait => "wait",
+            SilencePromptsThen::End => "end",
+            SilencePromptsThen::Unknown => "unknown",
+        });
+    }
+    result
+}
 pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     let mut result = json!({});
     if let Some(value) = o.speed {
@@ -159,6 +190,14 @@ pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     }
     if let Some(entries) = &o.custom_lexicon {
         result["custom_lexicon"] = custom_lexicon_settings(entries)
+    }
+    match &o.silence_prompts {
+        Some(SilencePromptsUpdate::Replace(value)) => {
+            result["silence_prompts"] = silence_prompts(value)
+        }
+        // Null is the only way to turn the prompts off.
+        Some(SilencePromptsUpdate::Off) => result["silence_prompts"] = Value::Null,
+        None => {}
     }
     let mut detection = json!({});
     if let Some(value) = o.interrupt {
@@ -264,6 +303,13 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
     }
     if let Some(value) = &o.review {
         result["prism_review"] = review_settings(&value.settings)?;
+    }
+    // Older Prism releases refuse undeclared fields, so send these only when set.
+    if let Some(value) = &o.greeting {
+        result["greeting"] = greeting(value);
+    }
+    if let Some(value) = &o.silence_prompts {
+        result["silence_prompts"] = silence_prompts(value);
     }
     if let Some(labels) = &o.response_metadata {
         result["prism_response_metadata"] = json!(labels)

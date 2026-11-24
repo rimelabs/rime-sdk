@@ -1,5 +1,5 @@
 use super::*;
-use crate::realtime::transport::write_frames;
+use crate::realtime::{session::OnSpeech, transport::write_frames};
 use futures_util::{future::BoxFuture, FutureExt, Sink};
 use std::{
     pin::Pin,
@@ -35,6 +35,7 @@ fn worker() -> (
             timeouts: RealtimeTimeouts::default(),
             interrupt: true,
             interrupt_policies: InterruptPolicies::default(),
+            greeting_interruptible: true,
             initialized: None,
             info: Arc::new(Mutex::new(None)),
             response_policies: Arc::new(Mutex::new(HashMap::new())),
@@ -460,7 +461,7 @@ async fn update_acknowledgment_captures_policy_before_write_confirmation() {
     };
     assert_eq!(
         worker.response_policies.lock().unwrap().get(&reference),
-        Some(&false)
+        Some(&OnSpeech::PlayOn)
     );
 }
 

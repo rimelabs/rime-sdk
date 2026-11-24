@@ -109,6 +109,56 @@ type PrismFiller struct {
 	Instructions string `json:"instructions,omitempty"`
 }
 
+// SpokenLine is one thing the assistant says: Text spoken as written, after
+// normalization, or an Instruction the model follows to write it. Set exactly one.
+type SpokenLine struct{ Text, Instruction string }
+
+// Greeting has the assistant speak first, once the session starts; without
+// one, Prism waits for the caller. Set exactly one of Text and Instruction.
+type Greeting struct {
+	Text, Instruction string
+	// Interruptible nil leaves it to Prism, whose default lets the caller cut
+	// in. Set it to false for words the caller must hear, such as a recording
+	// notice: Prism then answers what the caller says during the greeting after
+	// it ends.
+	Interruptible *bool
+}
+
+// SilencePromptsThen says what the session does once the last prompt has
+// played. Session info holds "unknown" for a value this SDK release does not
+// recognize.
+type SilencePromptsThen string
+
+const (
+	// SilencePromptsWait keeps the call open until the idle timeout.
+	SilencePromptsWait SilencePromptsThen = "wait"
+	// SilencePromptsEnd closes the call, so the last prompt should say goodbye.
+	SilencePromptsEnd SilencePromptsThen = "end"
+)
+
+// SilencePrompts has the assistant check on a caller who goes silent. After
+// AfterMS of silence, 5000 through 60000, Prism says the next of 1 through 5
+// Prompts. The caller's speech, or a reply that is not a prompt or a tool
+// continuation, starts them over. Prism owns these limits and refuses values
+// outside them with invalid_client_event.
+type SilencePrompts struct {
+	AfterMS uint64
+	Prompts []SpokenLine
+	// Then empty leaves it to Prism, whose default is SilencePromptsWait.
+	Then SilencePromptsThen
+}
+
+// SilencePromptsUpdate is a SilencePrompts, which replaces different prompts
+// and starts them over, or SilencePromptsOff, which turns them off. The same
+// prompts change nothing.
+type SilencePromptsUpdate interface{ silencePromptsUpdate() }
+
+// SilencePromptsOff turns the session's silence prompts off.
+type SilencePromptsOff struct{}
+
+func (SilencePrompts) silencePromptsUpdate()    {}
+func (SilencePromptsOff) silencePromptsUpdate() {}
+
 // ToolDefinition describes an application-owned function.
 type ToolDefinition struct {
 	Name, Description string
@@ -148,12 +198,25 @@ type RealtimeConnectOptions struct {
 	// CustomLexicon says how replies say words, as Coda's custom lexicon takes it.
 	// Nil sends none, since older Prism releases refuse it.
 	CustomLexicon []PronunciationEntry
+	// Greeting and SilencePrompts are sent only when set, since older Prism
+	// releases refuse them. Only the connection sets the greeting.
+	Greeting       *Greeting
+	SilencePrompts *SilencePrompts
 }
 
-// ReplyOptions request a proactive reply, optionally about a recorded tool result.
+// ReplyOptions request a proactive reply, optionally with words to say or
+// about a recorded tool result.
 type ReplyOptions struct {
 	Instruction string
-	ToolCall    *ToolCallRef
+	// Say is words Prism says as written, without the model. Not with
+	// Instruction or ToolCall, since the model writes a tool's report. Empty
+	// means none, as for Instruction.
+	Say string
+	// Interruptible is nil for Prism's default, true. Set it to false to keep
+	// the caller from cutting the reply off: it plays to its end, then Prism
+	// answers what the caller said over it.
+	Interruptible *bool
+	ToolCall      *ToolCallRef
 }
 
 // ReplyRequestOptions adds labels to one typed, proactive, or continued reply.
@@ -215,6 +278,9 @@ type RealtimeUpdateOptions struct {
 	CustomLexicon     []PronunciationEntry
 	Voice             *string
 	InterruptOnSpeech *bool
+	// SilencePrompts replaces the silence prompts, or turns them off with
+	// SilencePromptsOff{}; nil keeps them.
+	SilencePrompts SilencePromptsUpdate
 }
 
 // SessionInfo contains the settings returned by Prism. Nil fields were not published.
@@ -249,6 +315,10 @@ type SessionInfo struct {
 	// CustomLexicon holds how replies say words, as Prism last confirmed it; nil
 	// when the server does not publish it.
 	CustomLexicon []PronunciationEntry
+	// Greeting and SilencePrompts are nil when the session has none or the
+	// server does not publish them. Prism fills in Interruptible and Then.
+	Greeting       *Greeting
+	SilencePrompts *SilencePrompts
 }
 
 // RealtimeFault preserves structured service fault details. Use errors.As.
@@ -259,10 +329,20 @@ type RealtimeFault struct {
 	CallIDs  []string
 }
 
-// RealtimeIdleTimeout reports the server's idle limit when it closes a conversation.
-type RealtimeIdleTimeout struct{ IdleTimeoutS float64 }
+// RealtimeIdleTimeout reports why the server closed an idle conversation.
+type RealtimeIdleTimeout struct {
+	// IdleTimeoutS is the deployment's idle limit, or with Reason
+	// "silence_prompts" the session's silence before each prompt.
+	IdleTimeoutS float64
+	// Reason is "idle_timeout", or "silence_prompts" when the caller stayed
+	// silent through every silence prompt with SilencePromptsEnd.
+	Reason string
+}
 
 func (e *RealtimeIdleTimeout) Error() string {
+	if e.Reason == "silence_prompts" {
+		return "realtime caller stayed silent through every silence prompt"
+	}
 	return fmt.Sprintf("realtime session idle for %g seconds", e.IdleTimeoutS)
 }
 
@@ -320,7 +400,7 @@ type TranscriptFailed struct {
 	Fault  *RealtimeFault
 }
 type ResponseStarted struct {
-	interruptOnSpeech *bool
+	onSpeech rtOnSpeech
 	// SettingsRevision names the settings this reply began with, if published.
 	SettingsRevision *uint64
 	Response         ResponseRef

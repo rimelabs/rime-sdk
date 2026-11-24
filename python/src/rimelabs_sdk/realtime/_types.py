@@ -16,12 +16,24 @@ class RealtimeAdmissionTimeout(RimeTimeoutError):
     """Readiness expired with no request outstanding. The session remains usable."""
 
 
-class RealtimeIdleTimeout(RimeTimeoutError):
-    """Prism closed an idle conversation."""
+IdleTimeoutReason: TypeAlias = Literal["idle_timeout", "silence_prompts"]
 
-    def __init__(self, idle_timeout_s: float):
+
+class RealtimeIdleTimeout(RimeTimeoutError):
+    """Prism closed an idle conversation.
+
+    With reason "silence_prompts", the caller stayed silent through every silence prompt,
+    and idle_timeout_s is the session's silence_prompts.after_ms in seconds.
+    """
+
+    def __init__(self, idle_timeout_s: float, reason: IdleTimeoutReason = "idle_timeout"):
         self.idle_timeout_s = idle_timeout_s
-        super().__init__(f"Realtime session idle for {idle_timeout_s:g} seconds")
+        self.reason = reason
+        super().__init__(
+            "Realtime caller stayed silent through every silence prompt"
+            if reason == "silence_prompts"
+            else f"Realtime session idle for {idle_timeout_s:g} seconds"
+        )
 
 
 JsonValue: TypeAlias = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
@@ -270,6 +282,76 @@ class PrismFiller:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SpokenLine:
+    """One thing Prism says: text spoken as written, or an instruction the model follows.
+
+    Set exactly one. Prism normalizes text before speaking it, so "$5" is said as
+    "five dollars". Prism refuses blank or overlong lines with invalid_session.
+    """
+
+    text: str | None = None
+    instruction: str | None = None
+
+    def __post_init__(self):
+        if (self.text is None) == (self.instruction is None):
+            raise RimeInputError("Set exactly one of text and instruction")
+        line = self.text if self.text is not None else self.instruction
+        if not isinstance(line, str):
+            raise RimeInputError("A spoken line must be a string")
+        try:
+            line.encode("utf-8")
+        except UnicodeEncodeError:
+            raise RimeInputError("A spoken line must be valid UTF-8") from None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Greeting(SpokenLine):
+    """What Prism says first, before the caller speaks. Fixed at connection.
+
+    With interruptible False, Prism finishes the greeting even if the caller talks, then
+    answers what they said. Use it for words the caller must hear, such as a recording notice.
+    None leaves it out of the request, so Prism's default applies: the caller can cut in.
+    """
+
+    interruptible: bool | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.interruptible is not None and not isinstance(self.interruptible, bool):
+            raise RimeInputError("interruptible must be a boolean")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SilencePrompts:
+    """What Prism says when the caller goes quiet.
+
+    After after_ms of silence (5000 to 60000) Prism says the next prompt, from 1 to 5 in
+    order. Speech, or a reply that is not a prompt or a tool continuation, starts them
+    over. With then "end", the session closes once the last prompt has played, so make
+    the last one a goodbye. None leaves then out of the request, so Prism's default
+    applies: the call waits for the caller.
+
+    Prism owns these limits and refuses values outside them with invalid_client_event.
+    Session info reports a then that this SDK release does not recognize as "unknown".
+    """
+
+    after_ms: int
+    prompts: tuple[SpokenLine, ...]
+    then: Literal["wait", "end", "unknown"] | None = None
+
+    def __post_init__(self):
+        if type(self.after_ms) is not int:
+            raise RimeInputError("after_ms must be an integer")
+        if not isinstance(self.prompts, (tuple, list)) or any(
+            not isinstance(line, SpokenLine) for line in self.prompts
+        ):
+            raise RimeInputError("prompts must be a sequence of SpokenLine values")
+        object.__setattr__(self, "prompts", tuple(self.prompts))
+        if self.then is not None and not isinstance(self.then, str):
+            raise RimeInputError("then must be a string")
+
+
+@dataclass(frozen=True, kw_only=True)
 class ToolDefinition:
     name: str
     parameters: JsonObject
@@ -365,6 +447,10 @@ class SessionInfo:
     # How replies say words, as Prism last confirmed it; None when the server does not
     # publish it.
     custom_lexicon: tuple[PronunciationEntry, ...] | None = None
+    # The session's greeting and silence prompts, as Prism last confirmed them; None when the
+    # session has none or the server does not publish them.
+    greeting: Greeting | None = None
+    silence_prompts: SilencePrompts | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -468,13 +554,19 @@ class TranscriptFailed:
     kind: Literal["transcript.failed"] = field(default="transcript.failed", init=False)
 
 
+# What started a reply. "greeting" and "silence_prompt" are replies Prism starts itself.
+ResponseCause: TypeAlias = Literal[
+    "speech", "text", "proactive", "tools", "greeting", "silence_prompt", "unknown"
+]
+
+
 @dataclass(frozen=True, kw_only=True)
 class ResponseStarted:
     """A reply started. Its settings revision is None when not published."""
 
     settings_revision: int | None = None
     response: ResponseRef
-    cause: Literal["speech", "text", "proactive", "tools", "unknown"]
+    cause: ResponseCause
     parent: ResponseRef | None = None
     input_item_id: str | None = None
     instruction_item_id: str | None = None

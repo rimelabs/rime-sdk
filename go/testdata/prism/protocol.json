@@ -2620,5 +2620,287 @@
       }
     },
     "invalid": true
+  },
+  {
+    "name": "session idle timeout after silence prompts",
+    "event": {
+      "type": "session.idle_timeout",
+      "reason": "silence_prompts",
+      "idle_timeout_s": 15
+    },
+    "expected_kind": "session.idle_timeout",
+    "expected_idle_timeout_s": 15,
+    "expected_idle_reason": "silence_prompts"
+  },
+  {
+    "name": "greeting response cause",
+    "event": {
+      "type": "response.created",
+      "response": {
+        "id": "reply-1",
+        "metadata": {
+          "prism_cause": "greeting"
+        }
+      }
+    },
+    "expected_kind": "response.started",
+    "expected_cause": "greeting"
+  },
+  {
+    "name": "silence prompt response cause",
+    "event": {
+      "type": "response.created",
+      "response": {
+        "id": "reply-2",
+        "metadata": {
+          "prism_cause": "silence_prompt",
+          "prism_instruction_item_id": "item-4"
+        }
+      }
+    },
+    "expected_kind": "response.started",
+    "expected_cause": "silence_prompt",
+    "expected_instruction_item_id": "item-4"
+  },
+  {
+    "name": "future response cause",
+    "event": {
+      "type": "response.created",
+      "response": {
+        "id": "reply-3",
+        "metadata": {
+          "prism_cause": "future_cause"
+        }
+      }
+    },
+    "expected_kind": "response.started",
+    "expected_cause": "unknown"
+  },
+  {
+    "name": "session greeting and silence prompts",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "text": "This call is recorded.",
+          "interruptible": false
+        },
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "instruction": "Ask if the caller is still there."
+            },
+            {
+              "text": "Goodbye."
+            }
+          ],
+          "then": "end"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_greeting": {
+      "text": "This call is recorded.",
+      "interruptible": false
+    },
+    "expected_silence_prompts": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "instruction": "Ask if the caller is still there."
+        },
+        {
+          "text": "Goodbye."
+        }
+      ],
+      "then": "end"
+    }
+  },
+  {
+    "name": "session greeting without interruptible leaves it unset",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "instruction": "Greet the caller."
+        }
+      }
+    },
+    "expected_kind": "session.created",
+    "expected_greeting": {
+      "instruction": "Greet the caller."
+    },
+    "expected_silence_prompts": null
+  },
+  {
+    "name": "session greeting rejects a null interruptible",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "text": "Hi.",
+          "interruptible": null
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session without greeting or silence prompts",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_greeting": null,
+    "expected_silence_prompts": null
+  },
+  {
+    "name": "session greeting rejects text with an instruction",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "text": "Hi.",
+          "instruction": "Greet."
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session silence prompts reject a nonobject prompt",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            "Hello?"
+          ],
+          "then": "wait"
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session silence prompts without then leave it unset",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "text": "Hello?"
+            }
+          ]
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    }
+  },
+  {
+    "name": "session silence prompts report an unknown then",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "text": "Hello?"
+            }
+          ],
+          "then": "later"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ],
+      "then": "unknown"
+    }
+  },
+  {
+    "name": "session silence prompts reject a then that is not a string",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "text": "Hello?"
+            }
+          ],
+          "then": 1
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session silence prompts keep limits that Prism owns",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 90000,
+          "prompts": [
+            {"text": "1"}, {"text": "2"}, {"text": "3"},
+            {"text": "4"}, {"text": "5"}, {"text": "6"}
+          ],
+          "then": "wait"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": {
+      "after_ms": 90000,
+      "prompts": [
+        {"text": "1"}, {"text": "2"}, {"text": "3"},
+        {"text": "4"}, {"text": "5"}, {"text": "6"}
+      ],
+      "then": "wait"
+    }
+  },
+  {
+    "name": "session silence prompts null means none",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": null
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": null
   }
 ]

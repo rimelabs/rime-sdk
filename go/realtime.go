@@ -196,8 +196,87 @@ func rtTruncation(value Truncation) (any, error) {
 	}
 	return nil, failure(ErrInput, "invalid truncation mode or ratio")
 }
+
+// rtSpokenLine encodes a line as {"text"} or {"instruction"}. Prism refuses
+// blank or overlong text itself.
+func rtSpokenLine(text, instruction string) (rtObject, error) {
+	if (text == "") == (instruction == "") {
+		return nil, failure(ErrInput, "a spoken line needs exactly one of text and instruction")
+	}
+	if !utf8.ValidString(text) || !utf8.ValidString(instruction) {
+		return nil, failure(ErrInput, "spoken lines must be valid UTF-8")
+	}
+	if text != "" {
+		return rtObject{"text": text}, nil
+	}
+	return rtObject{"instruction": instruction}, nil
+}
+
+// rtGreeting leaves an unset Interruptible out, so Prism's default applies.
+func rtGreeting(greeting Greeting) (rtObject, error) {
+	result, err := rtSpokenLine(greeting.Text, greeting.Instruction)
+	if err != nil {
+		return nil, err
+	}
+	if greeting.Interruptible != nil {
+		result["interruptible"] = *greeting.Interruptible
+	}
+	return result, nil
+}
+
+// rtSilencePrompts encodes the prompts as given. Prism owns the limits on
+// AfterMS, the number of prompts and Then, and refuses values outside them
+// with invalid_client_event. An empty Then stays out, so Prism's default
+// applies.
+func rtSilencePrompts(value SilencePrompts) (rtObject, error) {
+	prompts := make([]any, 0, len(value.Prompts))
+	for _, line := range value.Prompts {
+		prompt, err := rtSpokenLine(line.Text, line.Instruction)
+		if err != nil {
+			return nil, err
+		}
+		prompts = append(prompts, prompt)
+	}
+	result := rtObject{"after_ms": value.AfterMS, "prompts": prompts}
+	if value.Then != "" {
+		result["then"] = string(value.Then)
+	}
+	return result, nil
+}
+
+// rtSilencePromptsUpdate returns the prompts to set, or nil, sent as null, to
+// turn them off.
+func rtSilencePromptsUpdate(update SilencePromptsUpdate) (any, error) {
+	// Value-receiver variants also implement the interface as pointers.
+	// Leave typed nil pointers unchanged so the switch below rejects them.
+	switch value := update.(type) {
+	case *SilencePrompts:
+		if value != nil {
+			update = *value
+		}
+	case *SilencePromptsOff:
+		if value != nil {
+			update = *value
+		}
+	}
+	switch value := update.(type) {
+	case SilencePrompts:
+		return rtSilencePrompts(value)
+	case SilencePromptsOff:
+		return nil, nil
+	}
+	return nil, failure(ErrInput, "silence prompts update must be SilencePrompts or SilencePromptsOff")
+}
+
 func rtPatch(o RealtimeUpdateOptions) (rtObject, error) {
 	settings := rtObject{}
+	if o.SilencePrompts != nil {
+		value, err := rtSilencePromptsUpdate(o.SilencePrompts)
+		if err != nil {
+			return nil, err
+		}
+		settings["silence_prompts"] = value
+	}
 	if o.Speed != nil {
 		if err := rtSpeed(*o.Speed); err != nil {
 			return nil, err
@@ -386,6 +465,20 @@ func rtSettings(o RealtimeConnectOptions) (string, rtObject, RealtimeTimeouts, e
 		}
 		settings["truncation"] = value
 	}
+	if o.Greeting != nil {
+		greeting, err := rtGreeting(*o.Greeting)
+		if err != nil {
+			return "", nil, t, err
+		}
+		settings["greeting"] = greeting
+	}
+	if o.SilencePrompts != nil {
+		prompts, err := rtSilencePrompts(*o.SilencePrompts)
+		if err != nil {
+			return "", nil, t, err
+		}
+		settings["silence_prompts"] = prompts
+	}
 	if e := rtLabelsValid(o.ResponseMetadata); e != nil {
 		return "", nil, t, e
 	}
@@ -442,6 +535,9 @@ func (r *RealtimeService) Connect(ctx context.Context, options RealtimeConnectOp
 		return nil, err
 	}
 	s := newRealtimeSession(op, t)
+	// Only the first update sets the greeting, so the connect option is final.
+	// Only false keeps it playing: unset, Prism lets the caller cut it off.
+	s.uninterruptibleGreeting = options.Greeting != nil && options.Greeting.Interruptible != nil && !*options.Greeting.Interruptible
 	if options.Review != nil {
 		review := *options.Review
 		if review.TimeoutMS == 0 {

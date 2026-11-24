@@ -311,6 +311,92 @@ pub enum Truncation {
     /// Retain this fraction of available history capacity, above zero and at most one.
     RetentionRatio(f64),
 }
+/// A line Prism speaks on its own. Prism refuses blank or overlong text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SpokenLine {
+    /// Said as written, without the model. Prism normalizes it first, so
+    /// "$5" is read as "five dollars".
+    Text(String),
+    /// What to say; the model writes the words.
+    Instruction(String),
+}
+/// What the assistant says first, before the caller speaks. Fixed at connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Greeting {
+    /// The opening line.
+    pub line: SpokenLine,
+    /// Whether the caller's speech stops the greeting. With false, Prism
+    /// answers what the caller said once the greeting ends. None leaves it
+    /// to Prism, whose default lets the caller cut in.
+    pub interruptible: Option<bool>,
+}
+impl Greeting {
+    /// A greeting with `interruptible` left to Prism.
+    pub fn new(line: SpokenLine) -> Self {
+        Self {
+            line,
+            interruptible: None,
+        }
+    }
+    /// Set false for a line the caller must hear, such as a recording notice.
+    pub fn interruptible(mut self, value: bool) -> Self {
+        self.interruptible = Some(value);
+        self
+    }
+}
+/// What the session does once the last silence prompt has played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SilencePromptsThen {
+    /// Keep waiting for the caller; the idle timeout still applies.
+    Wait,
+    /// End the call: the session fails with a `RealtimeIdleTimeout` whose
+    /// reason is `silence_prompts`. Make the last prompt a goodbye.
+    End,
+    /// In session info, a value that this SDK release does not recognize.
+    /// Prism refuses it in an update.
+    Unknown,
+}
+/// What the assistant says when the caller stays silent. Prism owns the
+/// limits below and refuses values outside them with `invalid_client_event`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SilencePrompts {
+    /// Silence before each prompt, from 5000 through 60000 milliseconds.
+    pub after_ms: u32,
+    /// The prompts in order, from one through five. The caller speaking, or a
+    /// reply that is not a prompt or a tool continuation, starts them over
+    /// from the first.
+    pub prompts: Vec<SpokenLine>,
+    /// What happens after the last prompt. None leaves it to Prism, whose
+    /// default is `Wait`.
+    pub then: Option<SilencePromptsThen>,
+}
+impl SilencePrompts {
+    /// Prompts with `then` left to Prism.
+    pub fn new(after_ms: u32, prompts: Vec<SpokenLine>) -> Self {
+        Self {
+            after_ms,
+            prompts,
+            then: None,
+        }
+    }
+    /// Set what happens after the last prompt.
+    pub fn then(mut self, value: SilencePromptsThen) -> Self {
+        self.then = Some(value);
+        self
+    }
+}
+/// A change to the silence prompts in an update.
+#[derive(Clone, Debug)]
+pub(crate) enum SilencePromptsUpdate {
+    /// Replace the prompts. Different prompts start over from the first.
+    Replace(SilencePrompts),
+    /// Turn the prompts off.
+    Off,
+}
 /// Prism settings, independent of TTS configuration.
 #[derive(Clone, Debug)]
 pub struct RealtimeConnectOptions {
@@ -324,6 +410,8 @@ pub struct RealtimeConnectOptions {
     pub(crate) speed: Option<f64>,
     pub(crate) review: Option<Review>,
     pub(crate) truncation: Option<Truncation>,
+    pub(crate) greeting: Option<Greeting>,
+    pub(crate) silence_prompts: Option<SilencePrompts>,
     pub(crate) timeouts: RealtimeTimeouts,
     pub(crate) request_id: Option<String>,
     pub(crate) response_metadata: Option<Labels>,
@@ -343,6 +431,8 @@ impl Default for RealtimeConnectOptions {
             speed: None,
             review: None,
             truncation: None,
+            greeting: None,
+            silence_prompts: None,
             timeouts: RealtimeTimeouts::default(),
             request_id: None,
             response_metadata: None,
@@ -365,6 +455,16 @@ impl RealtimeConnectOptions {
     /// Set history truncation, also changeable during a call.
     pub fn truncation(mut self, value: Truncation) -> Self {
         self.truncation = Some(value);
+        self
+    }
+    /// Have the assistant speak first. Omission waits for the caller.
+    pub fn greeting(mut self, value: Greeting) -> Self {
+        self.greeting = Some(value);
+        self
+    }
+    /// Have the assistant check on a caller who goes silent.
+    pub fn silence_prompts(mut self, value: SilencePrompts) -> Self {
+        self.silence_prompts = Some(value);
         self
     }
     /// Override the Prism endpoint. Plain ws is restricted to localhost.
@@ -448,6 +548,7 @@ pub struct RealtimeUpdateOptions {
     pub(crate) voice: Option<String>,
     pub(crate) interrupt: Option<bool>,
     pub(crate) truncation: Option<Truncation>,
+    pub(crate) silence_prompts: Option<SilencePromptsUpdate>,
 }
 impl RealtimeUpdateOptions {
     /// Set the speech speed for subsequent replies, from 0.85 through 1.3.
@@ -495,11 +596,25 @@ impl RealtimeUpdateOptions {
         self.interrupt = Some(value);
         self
     }
+    /// Replace the silence prompts, or set them in a session that has none.
+    /// Different prompts start over from the first, and the same ones change
+    /// nothing.
+    pub fn silence_prompts(mut self, value: SilencePrompts) -> Self {
+        self.silence_prompts = Some(SilencePromptsUpdate::Replace(value));
+        self
+    }
+    /// Turn the silence prompts off.
+    pub fn silence_prompts_off(mut self) -> Self {
+        self.silence_prompts = Some(SilencePromptsUpdate::Off);
+        self
+    }
 }
 /// Proactive reply options.
 #[derive(Clone, Debug, Default)]
 pub struct ReplyOptions {
     pub(crate) instruction: Option<String>,
+    pub(crate) say: Option<String>,
+    pub(crate) interruptible: Option<bool>,
     pub(crate) tool_call: Option<ToolCallRef>,
     pub(crate) metadata: Labels,
 }
@@ -507,6 +622,19 @@ impl ReplyOptions {
     /// Set instructions for this reply.
     pub fn instruction(mut self, value: impl Into<String>) -> Self {
         self.instruction = Some(value.into());
+        self
+    }
+    /// Words Prism says as written, without the model. Not with
+    /// `instruction` or `tool_call`, since the model writes a tool's report.
+    pub fn say(mut self, value: impl Into<String>) -> Self {
+        self.say = Some(value.into());
+        self
+    }
+    /// Set false to keep the caller from cutting the reply off: it plays to
+    /// its end, then Prism answers what the caller said over it. Prism's
+    /// default is true.
+    pub fn interruptible(mut self, value: bool) -> Self {
+        self.interruptible = Some(value);
         self
     }
     /// Request a report about an already recorded tool result.
@@ -672,6 +800,12 @@ pub struct SessionInfo {
     pub context_terms: Option<Vec<String>>,
     /// How replies say words, as Prism last confirmed it.
     pub custom_lexicon: Option<Vec<PronunciationEntry>>,
+    /// The greeting Prism confirmed; None when the session has none or the
+    /// server does not publish it.
+    pub greeting: Option<Greeting>,
+    /// The silence prompts Prism confirmed; None when the session has none or
+    /// the server does not publish them.
+    pub silence_prompts: Option<SilencePrompts>,
 }
 impl SessionInfo {
     /// Build session settings with no published values, for example in tests.
@@ -702,6 +836,8 @@ impl SessionInfo {
             client_ends_turns: false,
             context_terms: None,
             custom_lexicon: None,
+            greeting: None,
+            silence_prompts: None,
         }
     }
 }
@@ -769,22 +905,42 @@ impl std::error::Error for RealtimeFault {}
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct RealtimeIdleTimeout {
-    /// Seconds of inactivity allowed by the server.
+    /// Seconds of inactivity allowed by the server. With reason
+    /// `silence_prompts`, the session's silence before each prompt.
     pub idle_timeout_s: f64,
+    /// `idle_timeout`, or `silence_prompts` when the caller stayed silent
+    /// through every silence prompt and the prompts end the call.
+    pub reason: String,
 }
 impl RealtimeIdleTimeout {
     /// Build an idle timeout, for example in tests.
     pub fn new(idle_timeout_s: f64) -> Self {
-        Self { idle_timeout_s }
+        Self {
+            idle_timeout_s,
+            reason: "idle_timeout".into(),
+        }
+    }
+    /// Set why Prism closed the session, for example `silence_prompts`.
+    #[must_use]
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = reason.into();
+        self
     }
 }
 impl fmt::Display for RealtimeIdleTimeout {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "realtime session idle for {} seconds",
-            self.idle_timeout_s
-        )
+        if self.reason == "silence_prompts" {
+            write!(
+                f,
+                "realtime caller stayed silent through every silence prompt"
+            )
+        } else {
+            write!(
+                f,
+                "realtime session idle for {} seconds",
+                self.idle_timeout_s
+            )
+        }
     }
 }
 impl std::error::Error for RealtimeIdleTimeout {}
@@ -955,7 +1111,7 @@ pub enum RealtimeEvent {
         settings_revision: Option<u64>,
         /// New response.
         response: ResponseRef,
-        /// Speech, text, tools, proactive, or unknown.
+        /// Speech, text, tools, proactive, greeting, silence_prompt, or unknown.
         cause: String,
         /// Parent tool response.
         parent: Option<ResponseRef>,

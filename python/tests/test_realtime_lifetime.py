@@ -381,7 +381,7 @@ async def test_protected_limit_nested_release_and_close(monkeypatch, overflow):
             hold.release()
             hold.release()
         assert not current._responses
-        assert not current._response_interruptions
+        assert not current._response_on_speech
         with pytest.raises(RimeInputError, match="closed"):
             current.hold_response(ordinary)
 
@@ -417,5 +417,5 @@ async def test_protected_limit_nested_release_and_close(monkeypatch, overflow):
             await anext(current.events)
         assert "overflow" not in current._responses
         assert len(current._responses) == 129  # 128 protected plus the ordinary response
-        assert len(current._response_interruptions) == 129
+        assert len(current._response_on_speech) == 129
         assert not current._responses[ordinary.response_id].calls

@@ -167,6 +167,8 @@ Use `session.set_response_metadata` to replace reply labels.
 | `timeouts: RealtimeTimeouts` | No | Connection 10 s, readiness 30 s, request 10 s. |
 | `model` | No | `"prism"`, the only accepted value. |
 | `request_id: str \| None` | No | Sent as `x-request-id`. It must be nonblank printable ASCII, or the SDK raises `RimeInputError`. Prism replaces IDs longer than 128 characters. A gateway can replace shorter IDs too. Read `session.info.request_id` for the ID Prism actually used. |
+| `greeting: Greeting \| None` | No | `None` waits for the caller to speak first. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
+| `silence_prompts: SilencePrompts \| None` | No | `None` sends none, and the idle timeout ends a silent call. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
 | `response_metadata: Labels \| None` | No | Labels every reply carries in `ResponseStarted.metadata`, such as `{"step": "3"}`: up to 16 strings, keys up to 64 characters and values up to 512, no key starting with `prism_`. Prism refuses labels that break these limits, or keys starting with `prism_`, with `RimeRealtimeError` code `invalid_session`. |
 
 All arguments are keyword-only. Credentials come from `Rime(api_key=...)` or
@@ -307,7 +309,7 @@ Each method is async. Arguments without a default are required.
 | `update(*, instructions=None, tools=None, context_terms=None, custom_lexicon=None, voice=None, interrupt_on_speech=None)` | Change supplied settings without reconnecting. | `SessionInfo` after acknowledgment |
 | `send_text(text, *, metadata=None)` | Start a new user turn after readiness. | `ResponseRef` at response creation |
 | `send_audio(chunk)` | Send microphone audio. | `None` |
-| `request_reply(*, instruction=None, tool_call=None, metadata=None)` | Ask for a reply without new user input, optionally about a recorded tool result. | `ResponseRef` at response creation |
+| `request_reply(*, instruction=None, say=None, interruptible=None, tool_call=None, metadata=None)` | Ask for a reply without new user input, optionally with words to say or about a recorded tool result. See [Say a line in a reply](#say-a-line-in-a-reply). | `ResponseRef` at response creation |
 | `add_message(role, text)` | Add user or assistant history without requesting a reply. | `ItemRef` after acknowledgment |
 | `submit_tool_result(call, output)` | Record a tool result without requesting a reply. | `None` after acknowledgment |
 | `continue_reply(parent, *, metadata=None)` | Continue a tool round after parent completion and all result acknowledgments. | New `ResponseRef` |
@@ -549,8 +551,10 @@ is never replayed. Named refusals that made no change can allow a retry; the SDK
 handles typed-turn readiness retries within `ready_s`.
 
 `RealtimeIdleTimeout` means Prism closed an idle session. Its `idle_timeout_s`
-is the limit reported by Prism. Pending operations and the event iterator raise
-this error; reconnect to start a new conversation.
+is the limit reported by Prism. Its `reason` is `"silence_prompts"` when the
+caller stayed silent through every [silence prompt](#greeting-and-silence-prompts),
+else `"idle_timeout"`. Pending operations and the event iterator raise this
+error; reconnect to start a new conversation.
 
 Protocol faults appear as `FaultEvent` and can also raise `RimeRealtimeError` on
 the affected request. Its `.fault` contains `code`, `message`, `scope`, and any
@@ -752,6 +756,84 @@ changes nothing.
 A supplied list replaces the whole list; an empty one clears it.
 `session.info.context_terms` and `session.info.custom_lexicon` are the lists
 Prism confirmed, or `None` on a server that does not publish them.
+
+## Greeting and silence prompts
+
+Available in the next SDK release, with a Prism release that takes these
+fields. Older releases refuse them, so the SDK sends each only when you set it.
+
+```python
+from rimelabs_sdk import realtime as r
+
+async with client.realtime.connect(
+    greeting=r.Greeting(text="This call is recorded. How can I help?", interruptible=False),
+    silence_prompts=r.SilencePrompts(
+        after_ms=15000,
+        prompts=(
+            r.SpokenLine(instruction="Ask if the caller is still there."),
+            r.SpokenLine(text="I'll end the call now. Goodbye."),
+        ),
+        then="end",
+    ),
+) as session:
+    await session.update(silence_prompts="off")  # For example, while the caller is on hold.
+```
+
+Prism speaks the greeting first, before the caller says anything. Without one,
+it waits for the caller. The greeting is fixed at connection.
+
+A `SpokenLine` sets exactly one of `text` or `instruction`. Prism says `text` as
+written, after normalizing it, so `"$5"` is said as "five dollars". The model
+writes the words for an `instruction`. `Greeting` takes the same fields.
+
+A greeting is interruptible by default. With `interruptible=False`, Prism
+finishes it even if the caller talks, then answers what they said, and
+`run_conversation` keeps playing it. Use this for words the caller must hear,
+such as a recording notice.
+
+After `after_ms` of silence, from 5000 to 60000, Prism says the next of 1 to 5
+prompts. The caller's speech, or a reply that is not a prompt or a tool
+continuation, starts them over. With `then="end"`, Prism ends the call once the
+last prompt has played, and the session raises `RealtimeIdleTimeout` with `reason="silence_prompts"`. So make the
+last prompt a goodbye. The default, `then="wait"`, leaves the call open until
+the idle timeout.
+
+`session.update(silence_prompts=...)` with different prompts replaces them and
+starts them over. The same prompts change nothing, and `silence_prompts="off"`
+turns them off. Prism owns the limits: the SDK sends `after_ms`, the prompts,
+and `then` as given, and Prism refuses values outside them with
+`invalid_client_event`, and a blank or overlong line with `invalid_session`.
+With `client_ends_turns=True`, Prism refuses silence prompts and a greeting with
+`interruptible=False` with `invalid_session`.
+
+`ResponseStarted.cause` is `"greeting"` or `"silence_prompt"` for these replies.
+`session.info.greeting` and `session.info.silence_prompts` are the settings
+Prism confirmed, or `None` when the session has none. A `then` that this SDK
+release does not recognize is `"unknown"`.
+
+## Say a line in a reply
+
+Available in the next SDK release, with a Prism release that takes
+`response.say` and `response.interruptible`. Older releases refuse them, so the
+SDK sends each only when you set it.
+
+`request_reply(say=...)` has Prism speak your words without new caller input,
+such as a notice before a transfer. `interruptible=False` keeps the caller from
+cutting the reply off.
+
+```python
+await session.request_reply(say="I'm transferring you to billing now.", interruptible=False)
+```
+
+Prism says `say` as written, without the model, after normalizing it as a reply.
+Set `say` or `instruction`, not both, and don't pair `say` with `tool_call`,
+because the model writes a tool's report. The SDK raises `RimeInputError` for
+these and sends nothing. `interruptible` works with `instruction` too, or with
+neither. With `interruptible=False`, the reply plays to its end, Prism answers
+what the caller said once it has played, and `run_conversation` keeps playing
+it when the caller speaks. With `client_ends_turns=True`, Prism refuses
+`interruptible=False` with `invalid_instruction`, because starting a turn cuts
+any reply off.
 
 ## Optional Prism settings and speech review
 
