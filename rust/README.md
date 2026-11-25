@@ -862,7 +862,9 @@ Deletion hides items from subsequent replies and keeps the conversation record.
 Deleting a call or its result hides both. An active reply keeps its original
 context. A deleted active call still needs a result and continuation through the
 existing tool APIs. Deleting an already deleted item succeeds; an unknown ID fails.
-History excludes replies still running and their inputs until those replies end.
+While a reply runs, history lists the user's words it answers, in the reply's
+place, from the reply's start. From the reply's first tool call, history also
+lists its words so far and each call sent. The words can change until it ends.
 Requests work without typed-turn readiness. A canceled submitted request can still
 take effect; the SDK tracks its acknowledgment and does not replay it.
 
