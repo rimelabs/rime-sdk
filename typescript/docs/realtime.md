@@ -609,12 +609,16 @@ actual state, including output latency and queued audio.
 
 | Report object | Required fields | Optional fields |
 | --- | --- | --- |
-| Interrupted | `kind: "interrupted"`, `output`, `audioEndMs` | None |
+| Interrupted | `kind: "interrupted"`, `output`, `audioEndMs` | `audioTranscript` |
 | Finished | `kind: "finished"`, `response` | `playedMs`, `audibleTailMs`; both default to `null` |
 
 Pass the object to `await session.reportPlayback(report)`. Interruption records
 the point where caller speech stopped an assistant message. `audioEndMs` must
-be an integer from 0 through 4,294,967,295. Finished playback means all queued
+be an integer from 0 through 4,294,967,295. `audioTranscript` holds the words
+the caller heard, if your player knows them; send only words that have played.
+Prism keeps them, trimmed, as the reply's text, and ignores them when blank or
+when `audioEndMs` is 0. Older Prism releases refuse a report that carries the
+field. Finished playback means all queued
 audio has played or has permanently stopped. Optional durations must be finite,
 nonnegative milliseconds. The SDK waits for generation completion and supplies
 the server's drain token.
@@ -803,8 +807,9 @@ it to `onEvent`. Playback reporting does not wait for event consumption.
 Use `itemId`, `contentIndex`, and `audioEndMs` to identify the reported audio.
 `keptText` is the text retained in server history. An empty string means no words
 remain. `null` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this field can differ from the words heard during playback.
+generated. The event does not promise a later text update. Without
+`audioTranscript`, replies with tool calls retain all words, so this field can
+differ from the words heard during playback.
 
 ```typescript
 function onEvent(event: SessionEvent) {
