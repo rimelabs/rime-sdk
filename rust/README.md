@@ -435,7 +435,7 @@ Types you build for requests have constructors too, and optional settings have
 | `TurnDetection`, `TurnDetectionUpdate` | `::default()`, then `.with_interrupt_min_words(2)` and similar |
 | `RealtimeTimeouts` | `RealtimeTimeouts::default().with_ready(duration)` and similar |
 | `HistoryItem` | `HistoryItem::message(role, text)`, `function_call(..)`, `function_result(..)`, then `.with_id(id)` |
-| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)` or `PlaybackReport::finished(response, played, tail)` |
+| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)`, then `.with_audio_transcript(words)`, or `PlaybackReport::finished(response, played, tail)` |
 
 Results you may want in tests have constructors as well: `TranscriptionUpdate::partial`,
 `delta` and `final_result`, `Transcription::new`, `WordTimestamp::new`,
@@ -900,10 +900,17 @@ reporting does not wait for event consumption. It carries `item_id`,
 
 `kept_text` contains the text retained in server history. `Some("")` means no words
 remain. `None` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this text can differ from the words heard during playback.
-The event can arrive after `ResponseEnded` and does not require a retained response
-reference. `TextDone` still reports generated text.
+generated. The event does not promise a later text update. Without
+`audio_transcript`, replies with tool calls retain all words, so this text can
+differ from the words heard during playback. When your player knows the words the
+caller heard, add them with
+`PlaybackReport::interrupted(output, ms).with_audio_transcript(words)`: Prism keeps
+those words, trimmed, and `kept_text` returns them. Empty or blank words count as
+not given. With `audio_end_ms` 0, the transcript is ignored, and a reply without
+tool calls keeps no words. A Prism release that predates this field refuses any
+report that carries it, even with an empty string. The event can arrive after
+`ResponseEnded` and does not require a retained response reference. `TextDone` still
+reports generated text.
 
 In your event handler:
 

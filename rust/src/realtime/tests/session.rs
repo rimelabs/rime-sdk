@@ -7,6 +7,36 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 
 #[tokio::test]
+async fn an_interrupted_report_sends_the_words_heard() {
+    let mut p = Peer::new().await;
+    let (_c, s) = p.setup().await;
+    let mut events = s.events().unwrap();
+    p.turn(&s, "reply-1").await;
+    let _ = event(&mut events).await;
+    let _ = event(&mut events).await;
+    p.send(json!({"type":"response.output_item.added","response_id":"reply-1","output_index":0,"item":{"type":"message","id":"message-1"}})).await;
+    let RealtimeEvent::MessageStarted { output } = event(&mut events).await.payload else {
+        panic!("missing message")
+    };
+    let session = s.clone();
+    let task = tokio::spawn(async move {
+        session
+            .report_playback(
+                PlaybackReport::interrupted(output, 12).with_audio_transcript("Um, your payment"),
+            )
+            .await
+    });
+    let q = p.next("conversation.item.truncate").await;
+    assert_eq!(q["audio_transcript"], "Um, your payment");
+    p.send(json!({"type":"conversation.item.truncated","prism_request_event_id":q["event_id"],"item_id":"message-1","audio_end_ms":12,"content_index":0})).await;
+    tokio::time::timeout(std::time::Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
 async fn text_history_and_playback() {
     for echo in [false, true] {
         let mut p = Peer::new().await;
@@ -35,14 +65,12 @@ async fn text_history_and_playback() {
         let session = s.clone();
         let task = tokio::spawn(async move {
             session
-                .report_playback(PlaybackReport::Interrupted {
-                    output,
-                    audio_end_ms: 12,
-                })
+                .report_playback(PlaybackReport::interrupted(output, 12))
                 .await
         });
         let q = p.next("conversation.item.truncate").await;
         assert_eq!(q["audio_end_ms"], 12);
+        assert!(q.get("audio_transcript").is_none(), "{q}");
         let mut wire = json!({"type":"conversation.item.truncated","event_id":"cut-1","item_id":"message-1","audio_end_ms":12,"content_index":0,"prism_kept_text":"Hello"});
         if echo {
             wire["prism_request_event_id"] = q["event_id"].clone();

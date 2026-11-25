@@ -15,6 +15,9 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Not yet supported by the SDK.** Recording controls: `prism_recording`,
   `prism_effective_recording`, and `recording_not_allowed`. Decoders pass the
   error code through and ignore the recording fields.
+- **Ahead of the pin.** `audio_transcript` on `conversation.item.truncate`,
+  the words the caller heard, which Prism keeps, trimmed, as the reply's text.
+  Move the pin once the engine change that adds it is merged.
 - **Optional for older images.** Fields current servers always send stay
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,

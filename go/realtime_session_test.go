@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestRealtimePlaybackInterruptedSendsTheWordsHeardOnlyWhenGiven(t *testing.T) {
+	heard := "Um, your payment"
+	for name, words := range map[string]*string{"without_words": nil, "with_words": &heard} {
+		t.Run(name, func(t *testing.T) {
+			p := newRealtimePeer(t)
+			_, s := p.setup(t)
+			p.turn(s, "reply-1")
+			_ = rtRecv(t, s)
+			_ = rtRecv(t, s)
+			p.send(rtObject{"type": "response.output_item.added", "response_id": "reply-1", "output_index": 0, "item": rtObject{"type": "message", "id": "message-1"}})
+			out := rtRecv(t, s).Payload.(MessageStarted).Output
+			done := make(chan error, 1)
+			go func() {
+				done <- s.ReportPlayback(context.Background(), PlaybackInterrupted{Output: out, AudioEndMS: 12, AudioTranscript: words})
+			}()
+			q := p.next("conversation.item.truncate")
+			sent, present := q["audio_transcript"]
+			if present != (words != nil) || (words != nil && sent != *words) {
+				t.Fatal(q)
+			}
+			p.send(rtObject{"type": "conversation.item.truncated", "prism_request_event_id": q["event_id"], "item_id": "message-1", "audio_end_ms": 12, "content_index": 0})
+			rtWait(t, done)
+		})
+	}
+}
+
 func TestRealtimeTextHistoryAndPlayback(t *testing.T) {
 	for name, echo := range map[string]bool{"without_request_echo": false, "with_request_echo": true} {
 		t.Run(name, func(t *testing.T) {
@@ -36,7 +62,9 @@ func TestRealtimeTextHistoryAndPlayback(t *testing.T) {
 			rtWait(t, done)
 			p.send(rtObject{"type": "response.output_item.added", "response_id": "reply-1", "output_index": 0, "item": rtObject{"type": "message", "id": "message-1"}})
 			out := rtRecv(t, s).Payload.(MessageStarted).Output
-			go func() { done <- s.ReportPlayback(context.Background(), PlaybackInterrupted{out, 12}) }()
+			go func() {
+				done <- s.ReportPlayback(context.Background(), PlaybackInterrupted{Output: out, AudioEndMS: 12})
+			}()
 			q = p.next("conversation.item.truncate")
 			if q["audio_end_ms"] != float64(12) {
 				t.Fatal(q)
