@@ -359,7 +359,8 @@ type ResponseEnded struct {
 type FaultEvent struct{ Fault *RealtimeFault }
 
 // ItemTruncated records a playback report and the text retained in history.
-// Replies with tool calls retain all words, which can differ from audible text.
+// Without a reported transcript, replies with tool calls retain all words,
+// which can differ from audible text.
 type ItemTruncated struct {
 	ItemID       string
 	ContentIndex uint64
@@ -395,6 +396,11 @@ type PlaybackReport interface{ isPlaybackReport() }
 type PlaybackInterrupted struct {
 	Output     OutputRef
 	AudioEndMS uint32
+	// AudioTranscript is the words the caller heard, for example a transcript
+	// of the audio that played; nil when unknown. Prism keeps them, trimmed,
+	// as the reply's text; empty or blank words count as not given. With
+	// AudioEndMS 0 it is ignored.
+	AudioTranscript *string
 }
 type PlaybackFinished struct {
 	Response                ResponseRef

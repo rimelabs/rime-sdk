@@ -485,7 +485,7 @@ actual state, including output latency and queued audio.
 
 | Report object | Required fields | Optional fields |
 | --- | --- | --- |
-| Interrupted | `kind: "interrupted"`, `output`, `audioEndMs` | None |
+| Interrupted | `kind: "interrupted"`, `output`, `audioEndMs` | `audioTranscript` |
 | Finished | `kind: "finished"`, `response` | `playedMs`, `audibleTailMs`; both default to `null` |
 
 Pass the object to `await session.reportPlayback(report)`. Interruption records
@@ -675,8 +675,14 @@ wait for event consumption.
 Use `itemId`, `contentIndex`, and `audioEndMs` to identify the reported audio.
 `keptText` is the text retained in server history. An empty string means no words
 remain. `null` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this field can differ from the words heard during playback.
+generated. The event does not promise a later text update. Without
+`audioTranscript`, replies with tool calls retain all words, so this field can
+differ from the words heard during playback. Set `audioTranscript` on the
+interrupted report when your player knows the words the caller heard: Prism keeps
+those words, trimmed, and `keptText` returns them. Empty or blank words count as
+not given. With `audioEndMs` 0, the transcript is ignored, and a reply without
+tool calls keeps no words. A Prism release that predates this field refuses any
+report that carries it, even with an empty string.
 
 ```typescript
 function onEvent(event: SessionEvent) {

@@ -771,9 +771,15 @@ does not wait for event consumption. It carries `ItemID`, `ContentIndex`,
 `KeptText` points to the text retained in server history. An empty string means
 no words remain. A nil pointer means unavailable, including older servers and
 replies still being generated. The event does not promise a later text update.
-Replies with tool calls retain all words, so this text can differ from the words
-heard during playback. The event can arrive after `ResponseEnded` and does not
-require a retained response reference. `TextDone` still reports generated text.
+Without `AudioTranscript`, replies with tool calls retain all words, so this text
+can differ from the words heard during playback. Set `AudioTranscript` on
+`PlaybackInterrupted` when your player knows the words the caller heard: Prism
+keeps those words, trimmed, and `KeptText` returns them. Empty or blank words
+count as not given. With `AudioEndMS` 0, the transcript is ignored, and a reply
+without tool calls keeps no words. A Prism release that predates this field
+refuses any report that carries it, even with an empty string. The event can
+arrive after `ResponseEnded` and does not require a retained response reference.
+`TextDone` still reports generated text.
 
 In your event handler:
 

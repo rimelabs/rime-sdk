@@ -443,7 +443,7 @@ actual state, including output latency and queued audio.
 
 | Report | Required fields | Optional fields |
 | --- | --- | --- |
-| `PlaybackInterrupted` | `output`, `audio_end_ms` | None |
+| `PlaybackInterrupted` | `output`, `audio_end_ms` | `audio_transcript=None` |
 | `PlaybackFinished` | `response` | `played_ms=None`, `audible_tail_ms=None` |
 
 Pass either value to `await session.report_playback(report)`. An interruption
@@ -628,8 +628,14 @@ forwards it to `on_event`. Playback reporting does not wait for event consumptio
 Use `item_id`, `content_index`, and `audio_end_ms` to identify the reported audio.
 `kept_text` is the text retained in server history. An empty string means no words
 remain. `None` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this field can differ from the words heard during playback.
+generated. The event does not promise a later text update. Without
+`audio_transcript`, replies with tool calls retain all words, so this field can
+differ from the words heard during playback. Set `audio_transcript` on
+`PlaybackInterrupted` when your player knows the words the caller heard: Prism
+keeps those words, trimmed, and `kept_text` returns them. Empty or blank words
+count as not given. With `audio_end_ms` 0, the transcript is ignored, and a reply
+without tool calls keeps no words. A Prism release that predates this field
+refuses any report that carries it, even with an empty string.
 
 ```python
 from rimelabs_sdk.realtime import ItemTruncated
