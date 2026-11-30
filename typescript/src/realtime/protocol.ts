@@ -7,6 +7,7 @@ import { listedItem } from "./history.js";
 
 export interface SessionSettings {
   speed?: number;
+  reasoning?: { effort: t.ReasoningEffort };
   prism_review?: {
     timeout_ms: number;
     on_timeout: "stop" | "speak" | "say";
@@ -57,6 +58,7 @@ export function requestMetadata(
 }
 export interface SessionPatch {
   speed?: number;
+  reasoning?: SessionSettings["reasoning"];
   truncation?: SessionSettings["truncation"];
   voice?: string;
   instructions?: string;
@@ -65,6 +67,7 @@ export interface SessionPatch {
 }
 export interface SessionView {
   speed?: number;
+  reasoningEffort?: t.ReasoningEffort | "unknown";
   version?: string;
   review?: t.ReviewSettings;
   truncation: t.Truncation | null;
@@ -329,6 +332,15 @@ function truncation(value: unknown): t.Truncation {
     return invalid("session.truncation");
   return Object.freeze({ retentionRatio: o.retention_ratio });
 }
+function receivedReasoningEffort(
+  value: unknown,
+): t.ReasoningEffort | "unknown" {
+  const effort = object(value, "session.reasoning").effort;
+  if (typeof effort !== "string") return invalid("session.reasoning.effort");
+  return (t.REASONING_EFFORTS as readonly string[]).includes(effort)
+    ? (effort as t.ReasoningEffort)
+    : "unknown";
+}
 function receivedNumber(
   value: unknown,
   name: string,
@@ -450,6 +462,9 @@ function session(value: unknown): SessionView {
       : {
           speed: receivedNumber(view.speed, "session.speed", 0.85, 1.3, false),
         }),
+    ...(view.reasoning === undefined
+      ? {}
+      : { reasoningEffort: receivedReasoningEffort(view.reasoning) }),
     ...(view.prism_review === undefined
       ? {}
       : { review: receivedReview(view.prism_review) }),

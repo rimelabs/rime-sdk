@@ -1,7 +1,9 @@
 import { RimeInputError, RimeResourceLimitError } from "../errors.js";
+import { REASONING_EFFORTS } from "./types.js";
 import type {
   JsonValue,
   PrismFiller,
+  ReasoningEffort,
   ToolDefinition,
   TurnDetection,
   TurnDetectionUpdate,
@@ -19,6 +21,16 @@ export function speechSpeed(value: number): number {
   )
     throw new RimeInputError("speed must be a finite number from 0.85 to 1.3");
   return value;
+}
+
+export function reasoningSettings(value: ReasoningEffort): {
+  effort: ReasoningEffort;
+} {
+  if (!(REASONING_EFFORTS as readonly unknown[]).includes(value))
+    throw new RimeInputError(
+      "reasoningEffort must be none, low, medium, or max",
+    );
+  return { effort: value };
 }
 
 export function turnSettings(

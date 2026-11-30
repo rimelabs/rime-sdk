@@ -746,6 +746,19 @@ await session.update({
 });
 ```
 
+`reasoningEffort` sets the model's thinking budget before each reply: `"none"`,
+`"low"`, `"medium"`, or `"max"`. A new session starts at `"none"`, and an update
+without it keeps the current value. Pass it at connection or in
+`session.update`; a change applies from the next reply, and a reply under way
+keeps its effort. A model without thinking support accepts every valid effort
+and ignores it. `session.info.reasoningEffort` reports the confirmed value,
+`"unknown"` for a value this SDK does not know.
+
+Omit `reasoningEffort` when connecting to an older Prism server. Sending any
+effort, including `"none"`, makes that server reject the update with
+`invalid_client_event`. When the server omits `reasoning`,
+`session.info.reasoningEffort` stays absent.
+
 `interruptMinWords` is an integer from 1 through 10. Each phrase list accepts
 at most 100 strings. An omitted list preserves its value; an empty list clears
 it. Prism applies the rules. The SDK does not count words or match phrases.

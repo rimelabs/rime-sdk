@@ -35,7 +35,13 @@ from . import _protocol as p
 from . import _types as t
 from ._history import history_id, item_settings
 from ._review import Reviews
-from ._settings import InterruptionPolicies, speed_setting, tool_settings, turn_settings
+from ._settings import (
+    InterruptionPolicies,
+    reasoning_settings,
+    speed_setting,
+    tool_settings,
+    turn_settings,
+)
 
 _ResultT = TypeVar("_ResultT", bound=p.Acknowledgment)
 
@@ -488,6 +494,7 @@ class RealtimeSession:
         speed: float | None = None,
         turn_detection: t.TurnDetectionUpdate | None = None,
         truncation: t.Truncation | None = None,
+        reasoning_effort: t.ReasoningEffort | None = None,
     ) -> t.SessionInfo:
         """Apply supplied settings and wait for the server acknowledgment.
 
@@ -511,6 +518,8 @@ class RealtimeSession:
             settings["tools"] = tool_settings(tools)
         if speed is not None:
             settings["speed"] = speed_setting(speed)
+        if reasoning_effort is not None:
+            settings["reasoning"] = reasoning_settings(reasoning_effort)
         if turn_detection is not None:
             if isinstance(turn_detection, t.TurnDetection):
                 raise RimeInputError("Use TurnDetectionUpdate for mutable interruption settings")
@@ -901,6 +910,7 @@ class RealtimeSession:
                 if self._info is not None
                 else self._created.result().version,
                 speed=view.speed,
+                reasoning_effort=view.reasoning_effort,
                 review=view.review,
                 voice=view.voice,
                 interrupt_on_speech=view.interrupt_on_speech

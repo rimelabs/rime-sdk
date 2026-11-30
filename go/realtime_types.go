@@ -116,11 +116,30 @@ type ToolDefinition struct {
 	PrismFiller       *PrismFiller
 }
 
+// ReasoningEffort is the model's thinking budget before each reply. A new
+// session starts at ReasoningEffortNone; a nil effort in an update keeps the
+// current value. A model that does not think ignores it.
+type ReasoningEffort string
+
+// The reasoning efforts Prism takes.
+const (
+	ReasoningEffortNone   ReasoningEffort = "none"
+	ReasoningEffortLow    ReasoningEffort = "low"
+	ReasoningEffortMedium ReasoningEffort = "medium"
+	ReasoningEffortMax    ReasoningEffort = "max"
+)
+
+// ReasoningEffortUnknown is a value Prism reported that this SDK does not
+// know. It is never sent.
+const ReasoningEffortUnknown ReasoningEffort = "unknown"
+
 // RealtimeConnectOptions configure Prism independently of the parent TTS client.
 type RealtimeConnectOptions struct {
 	// Speed is omitted when nil. A supplied multiplier must be 0.85 through 1.3.
-	Speed  *float64
-	Review *Review
+	Speed *float64
+	// ReasoningEffort is omitted when nil.
+	ReasoningEffort *ReasoningEffort
+	Review          *Review
 	// Truncation is nil when omitted or not published by an older server.
 	Truncation                    *Truncation
 	Endpoint, Voice, Instructions string
@@ -193,8 +212,11 @@ func (r OutputRef) ContentIndex() uint64  { return r.contentIndex }
 // Nil fields keep their values. An empty string clears instructions; an empty,
 // non-nil Tools slice removes all tools. Tools replaces the complete list.
 type RealtimeUpdateOptions struct {
-	Speed         *float64
-	TurnDetection *TurnDetectionUpdate
+	Speed *float64
+	// ReasoningEffort applies from the next reply; a reply under way keeps its
+	// effort.
+	ReasoningEffort *ReasoningEffort
+	TurnDetection   *TurnDetectionUpdate
 	// Truncation is nil when omitted or not published by an older server.
 	Truncation        *Truncation
 	Instructions      *string
@@ -206,7 +228,11 @@ type RealtimeUpdateOptions struct {
 // SessionInfo contains the settings returned by Prism. Nil fields were not published.
 type SessionInfo struct {
 	// Nil means the older server did not publish the value.
-	Speed                 *float64
+	Speed *float64
+	// ReasoningEffort is the effort for the next reply, ReasoningEffortUnknown
+	// for a value this SDK does not know; nil when the server did not publish
+	// it.
+	ReasoningEffort       *ReasoningEffort
 	Version               *string
 	Review                *ReviewSettings
 	EndOfTurnMinSilenceMS *uint64

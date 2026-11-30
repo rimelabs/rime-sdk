@@ -818,6 +818,18 @@ the speech speed multiplier for subsequent replies. Prism accepts 0.85 through
 1.3. `session.info().speed` reports the confirmed value when supplied by the
 server. `session.info().version` is an opaque release or commit string.
 
+Use `.reasoning_effort(ReasoningEffort::Low)` on `RealtimeConnectOptions` or
+`RealtimeUpdateOptions` to set the model's thinking budget before each reply:
+`ReasoningEffort::None`, `Low`, `Medium`, or `Max`. A new session starts at
+`ReasoningEffort::None`, and an update without the option keeps the current
+value. A change applies from the next reply, and a reply under way keeps its
+effort. A model without thinking support accepts every valid effort and ignores
+it. In `session.info().reasoning_effort`, `Some(ReasoningEffort::None)` confirms
+that thinking is off, `Some(ReasoningEffort::Unknown)` is a value this SDK does not
+know, and `Option::None` means the server omitted the field. Don't set the option
+when connecting to an older Prism server: sending any effort, `None` included,
+makes that server reject the update with `invalid_client_event`.
+
 `TurnDetection` adds `interrupt_min_words`, `interrupt_phrases`,
 `acknowledgment_phrases`, and `end_of_turn_min_silence_ms`. All are optional.
 `RealtimeUpdateOptions::turn_detection(TurnDetectionUpdate { ... })` changes

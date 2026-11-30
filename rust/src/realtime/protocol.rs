@@ -159,6 +159,16 @@ fn view(v: &Value) -> Result<SessionInfo, Error> {
                     .ok_or_else(|| invalid("session.speed"))
             })
             .transpose()?,
+        reasoning_effort: o
+            .get("reasoning")
+            .map(|value| {
+                object(value)?;
+                value["effort"]
+                    .as_str()
+                    .map(ReasoningEffort::received)
+                    .ok_or_else(|| invalid("session.reasoning.effort"))
+            })
+            .transpose()?,
         review: o.get("prism_review").map(review_settings).transpose()?,
         end_of_turn_min_silence_ms: None,
         interrupt_min_words: None,

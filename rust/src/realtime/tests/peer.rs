@@ -44,16 +44,25 @@ impl Peer {
     }
     #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
     pub async fn with_paused_reads(pause: bool) -> Self {
-        Self::configured(pause, None, None).await
+        Self::configured(pause, None, None, None).await
     }
     pub async fn with_initial_interruption(interrupt: bool) -> Self {
-        Self::configured(false, Some(interrupt), None).await
+        Self::configured(false, Some(interrupt), None, None).await
     }
     pub async fn with_version_on_creation(version: &str) -> Self {
-        Self::configured(false, None, Some(version.into())).await
+        Self::configured(false, None, Some(version.into()), None).await
+    }
+    /// A peer whose first session.updated also publishes `fields`.
+    pub async fn with_initial_session(fields: Value) -> Self {
+        Self::configured(false, None, None, Some(fields)).await
     }
     #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
-    async fn configured(pause: bool, interrupt: Option<bool>, version: Option<String>) -> Self {
+    async fn configured(
+        pause: bool,
+        interrupt: Option<bool>,
+        version: Option<String>,
+        fields: Option<Value>,
+    ) -> Self {
         super::schema::prepare();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
@@ -93,6 +102,11 @@ impl Peer {
             if let Some(interrupt) = interrupt {
                 initial_session["prism_effective_interrupt_response"] = json!(interrupt);
                 initial_session["prism_settings_revision"] = json!(1);
+            }
+            if let Some(Value::Object(fields)) = fields {
+                for (key, value) in fields {
+                    initial_session[key.as_str()] = value;
+                }
             }
             loop {
                 tokio::select! {
