@@ -24,6 +24,7 @@ import {
   customLexiconSetting,
   toolSettings,
   turnSettings,
+  reasoningSettings,
   speechSpeed,
 } from "./settings.js";
 import { Reviews } from "./review.js";
@@ -570,6 +571,8 @@ export class RealtimeSession {
     const settings: p.SessionPatch = {};
     if (options.speed !== undefined)
       settings.speed = speechSpeed(options.speed);
+    if (options.reasoningEffort !== undefined)
+      settings.reasoning = reasoningSettings(options.reasoningEffort);
     if (options.turnDetection !== undefined)
       settings.turn_detection = turnSettings(options.turnDetection);
     if (options.truncation !== undefined)
@@ -1130,6 +1133,9 @@ export class RealtimeSession {
         this.sessionInfo = Object.freeze({
           sessionId: this.id(),
           ...(view.speed === undefined ? {} : { speed: view.speed }),
+          ...(view.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: view.reasoningEffort }),
           ...(version === undefined ? {} : { version }),
           ...(view.review === undefined ? {} : { review: view.review }),
           model: "prism",

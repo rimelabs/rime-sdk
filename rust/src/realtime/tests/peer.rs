@@ -44,24 +44,31 @@ impl Peer {
     }
     #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
     pub async fn with_paused_reads(pause: bool) -> Self {
-        Self::configured(pause, None, None, false).await
+        Self::configured(pause, None, None, None).await
     }
     pub async fn with_initial_interruption(interrupt: bool) -> Self {
-        Self::configured(false, Some(interrupt), None, false).await
+        Self::configured(false, Some(interrupt), None, None).await
     }
     pub async fn with_version_on_creation(version: &str) -> Self {
-        Self::configured(false, None, Some(version.into()), false).await
+        Self::configured(false, None, Some(version.into()), None).await
     }
     /// Echoes turn_detection null on the first update, as Prism does.
     pub async fn with_client_ended_turns() -> Self {
-        Self::configured(false, None, None, true).await
+        Self::with_initial_session(
+            json!({"turn_detection": null, "prism_effective_interrupt_response": false}),
+        )
+        .await
+    }
+    /// A peer whose first session.updated also publishes `fields`.
+    pub async fn with_initial_session(fields: Value) -> Self {
+        Self::configured(false, None, None, Some(fields)).await
     }
     #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
     async fn configured(
         pause: bool,
         interrupt: Option<bool>,
         version: Option<String>,
-        client_ends_turns: bool,
+        fields: Option<Value>,
     ) -> Self {
         super::schema::prepare();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -103,9 +110,10 @@ impl Peer {
                 initial_session["prism_effective_interrupt_response"] = json!(interrupt);
                 initial_session["prism_settings_revision"] = json!(1);
             }
-            if client_ends_turns {
-                initial_session["turn_detection"] = Value::Null;
-                initial_session["prism_effective_interrupt_response"] = json!(false);
+            if let Some(Value::Object(fields)) = fields {
+                for (key, value) in fields {
+                    initial_session[key.as_str()] = value;
+                }
             }
             loop {
                 tokio::select! {

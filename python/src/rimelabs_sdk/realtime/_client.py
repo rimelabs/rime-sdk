@@ -34,6 +34,7 @@ from ._session import RealtimeSession
 from ._settings import (
     context_terms_setting,
     custom_lexicon_setting,
+    reasoning_settings,
     review_settings,
     speed_setting,
     tool_settings,
@@ -43,6 +44,7 @@ from ._types import (
     JsonValue,
     Labels,
     RealtimeTimeouts,
+    ReasoningEffort,
     Review,
     ToolDefinition,
     Truncation,
@@ -183,6 +185,7 @@ class Realtime:
         turn_detection: TurnDetection | None = None,
         client_ends_turns: bool = False,
         speed: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
         review: Review | None = None,
         timeouts: RealtimeTimeouts = _DEFAULT_TIMEOUTS,
         request_id: str | None = None,
@@ -243,6 +246,8 @@ class Realtime:
             settings["truncation"] = truncation_settings(truncation)
         if speed is not None:
             settings["speed"] = speed_setting(speed)
+        if reasoning_effort is not None:
+            settings["reasoning"] = reasoning_settings(reasoning_effort)
         if review is not None:
             if not isinstance(review, Review):
                 raise RimeInputError("review must be a Review value")

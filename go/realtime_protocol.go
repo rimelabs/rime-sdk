@@ -178,6 +178,17 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 		}
 		s.Speed = &speed
 	}
+	if value, present := o["reasoning"]; present {
+		effort, ok := decoder.object(value)["effort"].(string)
+		if !ok {
+			decoder.bad("session.reasoning.effort")
+		}
+		reasoning := ReasoningEffort(effort)
+		if rtReasoningEffort(reasoning) != nil {
+			reasoning = ReasoningEffortUnknown
+		}
+		s.ReasoningEffort = &reasoning
+	}
 	if value, present := o["prism_review"]; present {
 		review := decoder.object(value)
 		timeout := decoder.integer(review["timeout_ms"])
