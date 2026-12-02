@@ -1,0 +1,25 @@
+go/README.md
+  s_583ea0e76cc6ed::t_30c0d5229deb69 286-287
+python/docs/stt.md
+  s_583ea0e76cc6ed::t_781b916580424c 121-122,148-149
+rust/README.md
+  s_583ea0e76cc6ed::t_9e980b34c9650d 262-263
+typescript/docs/stt.md
+  s_583ea0e76cc6ed::t_6c7e78f9d70139 115-116,147-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "221a72600e72fcc5af92e29ac97068cc0b8acf26",
+  "prompts": {},
+  "sessions": {
+    "s_583ea0e76cc6ed": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8f0548f1-04c1-4226-9e6f-0d7052259b58",
+        "model": "unknown"
+      },
+      "human_author": "naszzz <57818535+naszzz@users.noreply.github.com>"
+    }
+  }
+}
