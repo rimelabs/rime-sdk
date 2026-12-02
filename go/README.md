@@ -837,7 +837,16 @@ defer session.Close()
 ```
 
 `Speed` accepts a multiplier from 0.85 through 1.3. Set it in `RealtimeUpdateOptions`
-to change later replies. Mutable interrupt settings use
+to change later replies. `ReasoningEffort` sets the model's thinking budget before
+each reply: `ReasoningEffortNone`, `ReasoningEffortLow`, `ReasoningEffortMedium`, or
+`ReasoningEffortMax`. A new session starts at none, and a nil field in an update
+keeps the current value. A change applies from the next reply. A model without
+thinking support accepts every valid effort and ignores it.
+When Prism reports an effort this SDK does not know, `SessionInfo.ReasoningEffort`
+points to `ReasoningEffortUnknown`. When Prism omits the field, the pointer is nil.
+Leave the field nil when connecting to an older Prism server: sending any effort,
+none included, makes that server reject the update with `invalid_client_event`.
+Mutable interrupt settings use
 `RealtimeUpdateOptions.TurnDetection`, a `*TurnDetectionUpdate`. A nil list leaves
 its setting unchanged; a non-nil empty list clears it. Minimum silence is fixed at
 connection. The server checks its relation to the maximum silence. Public settings

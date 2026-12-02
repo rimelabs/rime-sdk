@@ -37,6 +37,7 @@ class SessionSettings(TypedDict):
     prism_response_metadata: NotRequired[t.Labels]
     truncation: NotRequired[t.JsonValue]
     speed: NotRequired[float]
+    reasoning: NotRequired[dict[str, t.JsonValue]]
     prism_review: NotRequired[t.JsonObject]
 
 
@@ -64,11 +65,13 @@ class SessionPatch(TypedDict, total=False):
     tools: list[_Tool]
     turn_detection: dict[str, t.JsonValue]
     speed: float
+    reasoning: dict[str, t.JsonValue]
 
 
 @dataclass(frozen=True, kw_only=True)
 class SessionView:
     speed: float | None = None
+    reasoning_effort: t.ReasoningEffort | Literal["unknown"] | None = None
     version: str | None = None
     review: t.ReviewSettings | None = None
     truncation: t.Truncation | None = None
@@ -403,8 +406,17 @@ def _session(value: object) -> SessionView:
         ):
             _invalid("session.speed")
         speed = float(value)
+    reasoning_effort: t.ReasoningEffort | Literal["unknown"] | None = None
+    if "reasoning" in view:
+        effort = _object(view["reasoning"], "session.reasoning").get("effort")
+        if not isinstance(effort, str):
+            _invalid("session.reasoning.effort")
+        reasoning_effort = (
+            cast(t.ReasoningEffort, effort) if effort in t.REASONING_EFFORTS else "unknown"
+        )
     return SessionView(
         speed=speed,
+        reasoning_effort=reasoning_effort,
         version=_string(view["version"], "session.version") if "version" in view else None,
         review=_review(view["prism_review"]) if "prism_review" in view else None,
         truncation=_truncation(view["truncation"]) if "truncation" in view else None,

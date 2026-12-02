@@ -551,9 +551,22 @@ components:
           minimum: 0.85
           maximum: 1.3
           default: 1
+        reasoning:
+          $ref: '#/components/schemas/reasoning'
         prism_review:
           allOf:
           - $ref: '#/components/schemas/reviewSettings'
+
+    reasoning:
+      type: object
+      additionalProperties: false
+      properties:
+        effort:
+          $ref: '#/components/schemas/reasoningEffort'
+
+    reasoningEffort:
+      enum: [none, low, medium, max]
+      default: none
 
     truncation:
       oneOf:
@@ -604,6 +617,12 @@ components:
           type: string
         truncation:
           $ref: '#/components/schemas/truncation'
+        reasoning:
+          type: object
+          required: [effort]
+          properties:
+            effort:
+              $ref: '#/components/schemas/reasoningEffort'
         prism_response_metadata:
           $ref: '#/components/schemas/labels'
         object:

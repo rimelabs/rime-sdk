@@ -683,6 +683,19 @@ Available in the next SDK release. `connect(speed=1.1)` and
 opaque build string when the server reports one. An omitted version in a later
 update retains the last reported build. Older servers can omit both values.
 
+`connect(reasoning_effort="low")` and `session.update(reasoning_effort="max")`
+set the model's thinking budget before each reply: `"none"`, `"low"`,
+`"medium"`, or `"max"`. A new session starts at `"none"`, and an update without
+the option keeps the current value. A change applies from the next reply, and a
+reply already under way keeps its effort. A model without thinking support
+accepts every valid effort and ignores it. `SessionInfo.reasoning_effort` is the
+server-confirmed value, `"unknown"` for a value this SDK does not know.
+
+Omit the option when connecting to an older Prism server. Sending any effort,
+including `"none"`, makes that server reject the update with
+`invalid_client_event`. When the server omits `reasoning`,
+`SessionInfo.reasoning_effort` stays `None`.
+
 `TurnDetection` accepts `end_of_turn_min_silence_ms` from 0 through 5000 at
 connection setup. It also accepts `interrupt_min_words` from 1 through 10,
 `interrupt_phrases`, and `acknowledgment_phrases`. Use `TurnDetectionUpdate` for

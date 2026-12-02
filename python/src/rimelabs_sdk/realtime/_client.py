@@ -30,8 +30,22 @@ from .._errors import (
 from ._protocol import SessionSettings, truncation_settings
 from ._protocol import response_metadata as _response_metadata
 from ._session import RealtimeSession
-from ._settings import review_settings, speed_setting, tool_settings, turn_settings
-from ._types import Labels, RealtimeTimeouts, Review, ToolDefinition, Truncation, TurnDetection
+from ._settings import (
+    reasoning_settings,
+    review_settings,
+    speed_setting,
+    tool_settings,
+    turn_settings,
+)
+from ._types import (
+    Labels,
+    RealtimeTimeouts,
+    ReasoningEffort,
+    Review,
+    ToolDefinition,
+    Truncation,
+    TurnDetection,
+)
 
 if TYPE_CHECKING:
     from .._client import Rime
@@ -164,6 +178,7 @@ class Realtime:
         interrupt_on_speech: bool = True,
         turn_detection: TurnDetection | None = None,
         speed: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
         review: Review | None = None,
         timeouts: RealtimeTimeouts = _DEFAULT_TIMEOUTS,
         request_id: str | None = None,
@@ -212,6 +227,8 @@ class Realtime:
             settings["truncation"] = truncation_settings(truncation)
         if speed is not None:
             settings["speed"] = speed_setting(speed)
+        if reasoning_effort is not None:
+            settings["reasoning"] = reasoning_settings(reasoning_effort)
         if review is not None:
             if not isinstance(review, Review):
                 raise RimeInputError("review must be a Review value")

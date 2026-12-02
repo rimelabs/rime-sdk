@@ -227,6 +227,10 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 		n := *v.Speed
 		v.Speed = &n
 	}
+	if v.ReasoningEffort != nil {
+		effort := *v.ReasoningEffort
+		v.ReasoningEffort = &effort
+	}
 	if v.Version != nil {
 		text := *v.Version
 		v.Version = &text

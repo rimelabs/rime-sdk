@@ -1139,5 +1139,160 @@
       }
     },
     "valid": true
+  },
+  {
+    "name": "session update keeps the effort with an empty reasoning",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {}
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update refuses a null reasoning",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": null
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session update refuses a null effort",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {
+          "effort": null
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session view reasoning requires effort",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {}
+    },
+    "valid": false
+  },
+  {
+    "name": "session view reasoning refuses a null effort",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {
+        "effort": null
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session view refuses a null reasoning",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": null
+    },
+    "valid": false
+  },
+  {
+    "name": "session view without reasoning is an older server's",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      }
+    },
+    "valid": true
   }
 ]

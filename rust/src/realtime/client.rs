@@ -75,6 +75,15 @@ pub(super) fn truncation(value: &Truncation) -> Result<Value, Error> {
         )),
     }
 }
+fn reasoning(value: ReasoningEffort) -> Result<Value, Error> {
+    let effort = value.as_str().ok_or_else(|| {
+        Error::new(
+            ErrorKind::Input,
+            "reasoning effort must be none, low, medium, or max",
+        )
+    })?;
+    Ok(json!({ "effort": effort }))
+}
 fn speed(value: f64) -> Result<Value, Error> {
     if !value.is_finite() || !SPEED_LIMITS.contains(&value) {
         return Err(Error::new(
@@ -133,6 +142,9 @@ pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     let mut result = json!({});
     if let Some(value) = o.speed {
         result["speed"] = speed(value)?;
+    }
+    if let Some(value) = o.reasoning_effort {
+        result["reasoning"] = reasoning(value)?;
     }
     if let Some(value) = &o.truncation {
         result["truncation"] = truncation(value)?;
@@ -231,6 +243,9 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
     }
     if let Some(value) = o.speed {
         result["speed"] = speed(value)?;
+    }
+    if let Some(value) = o.reasoning_effort {
+        result["reasoning"] = reasoning(value)?;
     }
     if let Some(value) = &o.review {
         result["prism_review"] = review_settings(&value.settings)?;

@@ -52,6 +52,17 @@ export interface ToolDefinition {
 export type Truncation =
   "auto" | "disabled" | { readonly retentionRatio: number };
 export type TurnEagerness = "low" | "medium" | "high" | "auto";
+/** The reasoning efforts Prism takes; frozen, as the SDK checks efforts against it. */
+export const REASONING_EFFORTS = Object.freeze([
+  "none",
+  "low",
+  "medium",
+  "max",
+] as const);
+/** The model's thinking budget before each reply. A new session starts at
+ * none; omitting the effort from an update keeps the current value. A model
+ * that does not think ignores it. */
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 /** Mutable interruption rules. Omission preserves a value; an empty list clears it. */
 export interface TurnDetectionUpdate {
   readonly interruptMinWords?: number;
@@ -112,6 +123,8 @@ export interface Review {
 export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   /** Speech rate, 0.85 through 1.3. Omission preserves the server default. */
   readonly speed?: number;
+  /** Omission preserves the server default, none. */
+  readonly reasoningEffort?: ReasoningEffort;
   readonly review?: Review;
   readonly truncation?: Truncation;
   /** Defaults to wss://prism.api.rime.ai/v1/realtime. */
@@ -137,6 +150,8 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
 /** Omitted fields keep their values. Empty instructions or tools clear them. */
 export interface RealtimeUpdateOptions extends RealtimeOperationOptions {
   readonly speed?: number;
+  /** Applies from the next reply; a reply under way keeps its effort. */
+  readonly reasoningEffort?: ReasoningEffort;
   readonly turnDetection?: TurnDetectionUpdate;
   readonly truncation?: Truncation;
   readonly instructions?: string;
@@ -200,6 +215,9 @@ export interface OutputRef {
 }
 export interface SessionInfo {
   readonly speed?: number;
+  /** The effort for the next reply; "unknown" for a value this SDK does not
+   * know, and absent when the server does not publish it. */
+  readonly reasoningEffort?: ReasoningEffort | "unknown";
   /** Opaque server release or commit string. */
   readonly version?: string;
   readonly review?: ReviewSettings;

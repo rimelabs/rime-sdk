@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Literal, TypeAlias
+from typing import Literal, TypeAlias, get_args
 
 from .._errors import RimeAudioFormatError, RimeError, RimeInputError, RimeTimeoutError
 from .._pcm import PCMFormat
@@ -29,6 +29,10 @@ JsonObject: TypeAlias = dict[str, JsonValue]
 # keys up to 64 characters and values up to 512, and refuses keys starting with prism_.
 Labels: TypeAlias = dict[str, str]
 TurnEagerness: TypeAlias = Literal["low", "medium", "high", "auto"]
+# The model's thinking budget before each reply. A new session starts at "none"; leaving
+# it out of an update keeps the current value. A model that does not think ignores it.
+ReasoningEffort: TypeAlias = Literal["none", "low", "medium", "max"]
+REASONING_EFFORTS: tuple[ReasoningEffort, ...] = get_args(ReasoningEffort)
 # What ended the user's turn:
 # - semantic: Prism judged from the user's speech that they had finished;
 #   eagerness sets how readily it does.
@@ -340,6 +344,9 @@ class SessionInfo:
     settings_revision: int | None = None
     truncation: Truncation | None = None
     speed: float | None = None
+    # The reasoning effort for the next reply; "unknown" for a value this SDK does not
+    # know, and None when the server does not publish it.
+    reasoning_effort: ReasoningEffort | Literal["unknown"] | None = None
     version: str | None = None
     review: ReviewSettings | None = None
     session_id: str

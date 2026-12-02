@@ -36,6 +36,14 @@ func rtSpeed(speed float64) error {
 	return nil
 }
 
+func rtReasoningEffort(effort ReasoningEffort) error {
+	switch effort {
+	case ReasoningEffortNone, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortMax:
+		return nil
+	}
+	return failure(ErrInput, "reasoning effort must be none, low, medium, or max")
+}
+
 func rtInterruptSettings(d rtObject, words *int, interrupts, acknowledgments []string) error {
 	if words != nil {
 		if *words < 1 || *words > 10 {
@@ -179,6 +187,12 @@ func rtPatch(o RealtimeUpdateOptions) (rtObject, error) {
 		}
 		settings["speed"] = *o.Speed
 	}
+	if o.ReasoningEffort != nil {
+		if err := rtReasoningEffort(*o.ReasoningEffort); err != nil {
+			return nil, err
+		}
+		settings["reasoning"] = rtObject{"effort": string(*o.ReasoningEffort)}
+	}
 	if o.Truncation != nil {
 		value, err := rtTruncation(*o.Truncation)
 		if err != nil {
@@ -320,6 +334,12 @@ func rtSettings(o RealtimeConnectOptions) (string, rtObject, RealtimeTimeouts, e
 			return "", nil, t, err
 		}
 		settings["speed"] = *o.Speed
+	}
+	if o.ReasoningEffort != nil {
+		if err := rtReasoningEffort(*o.ReasoningEffort); err != nil {
+			return "", nil, t, err
+		}
+		settings["reasoning"] = rtObject{"effort": string(*o.ReasoningEffort)}
 	}
 	if o.Review != nil {
 		review, err := rtReviewSettings(*o.Review)

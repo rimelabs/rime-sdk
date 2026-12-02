@@ -2423,5 +2423,66 @@
       }
     },
     "invalid": true
+  },
+  {
+    "name": "session reasoning: an effort this SDK does not know",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": {
+          "effort": "turbo"
+        }
+      }
+    },
+    "expected_kind": "session.updated"
+  },
+  {
+    "name": "session reasoning: null",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session reasoning: nonobject",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": [
+          "low"
+        ]
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session reasoning: missing effort",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": {}
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session reasoning: nonstring effort",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": {
+          "effort": 1
+        }
+      }
+    },
+    "invalid": true
   }
 ]

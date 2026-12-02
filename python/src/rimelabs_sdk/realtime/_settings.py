@@ -18,6 +18,13 @@ def speed_setting(value: float) -> float:
     return value
 
 
+def reasoning_settings(value: t.ReasoningEffort) -> dict[str, t.JsonValue]:
+    """The wire setting for a supplied reasoning effort."""
+    if value not in t.REASONING_EFFORTS:
+        raise RimeInputError("reasoning_effort must be none, low, medium, or max")
+    return {"effort": value}
+
+
 def turn_settings(value: t.TurnDetectionUpdate) -> dict[str, t.JsonValue]:
     """Snapshot supplied turn settings. Empty phrase lists clear the server setting."""
     if not isinstance(value, t.TurnDetectionUpdate):

@@ -184,6 +184,43 @@ pub struct ToolDefinition {
     /// Optional speech while the function runs.
     pub prism_filler: Option<PrismFiller>,
 }
+/// The model's thinking budget before each reply. A new session starts at
+/// `None`; leaving the option out of an update keeps the current value. A
+/// model that does not think ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReasoningEffort {
+    /// No reasoning content before the reply.
+    None,
+    /// The model's `low` budget.
+    Low,
+    /// The model's `medium` budget.
+    Medium,
+    /// The model's `max` budget.
+    Max,
+    /// A value Prism reported that this SDK does not know. Never sent: a
+    /// request with it fails with `ErrorKind::Input`.
+    Unknown,
+}
+impl ReasoningEffort {
+    /// The wire name of an effort Prism takes; none for `Unknown`.
+    pub(crate) fn as_str(self) -> Option<&'static str> {
+        match self {
+            Self::None => Some("none"),
+            Self::Low => Some("low"),
+            Self::Medium => Some("medium"),
+            Self::Max => Some("max"),
+            Self::Unknown => None,
+        }
+    }
+    /// The effort Prism reported, `Unknown` for a name this SDK does not know.
+    pub(crate) fn received(value: &str) -> Self {
+        [Self::None, Self::Low, Self::Medium, Self::Max]
+            .into_iter()
+            .find(|effort| effort.as_str() == Some(value))
+            .unwrap_or(Self::Unknown)
+    }
+}
 /// History policy when the context fills. Omit it to keep the server default.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Truncation {
@@ -204,6 +241,7 @@ pub struct RealtimeConnectOptions {
     pub(crate) interrupt: bool,
     pub(crate) detection: TurnDetection,
     pub(crate) speed: Option<f64>,
+    pub(crate) reasoning_effort: Option<ReasoningEffort>,
     pub(crate) review: Option<Review>,
     pub(crate) truncation: Option<Truncation>,
     pub(crate) timeouts: RealtimeTimeouts,
@@ -220,6 +258,7 @@ impl Default for RealtimeConnectOptions {
             interrupt: true,
             detection: TurnDetection::default(),
             speed: None,
+            reasoning_effort: None,
             review: None,
             truncation: None,
             timeouts: RealtimeTimeouts::default(),
@@ -232,6 +271,12 @@ impl RealtimeConnectOptions {
     /// Set the speech speed multiplier, from 0.85 through 1.3. Omission keeps the server default.
     pub fn speed(mut self, value: f64) -> Self {
         self.speed = Some(value);
+        self
+    }
+    /// Select the reasoning effort for the session. The model configuration assigns a token
+    /// budget to each enabled effort level. Omission keeps the server default.
+    pub fn reasoning_effort(mut self, value: ReasoningEffort) -> Self {
+        self.reasoning_effort = Some(value);
         self
     }
     /// Review each spoken chunk before Prism speaks it. Fixed at connection.
@@ -297,6 +342,7 @@ impl RealtimeConnectOptions {
 #[derive(Clone, Debug, Default)]
 pub struct RealtimeUpdateOptions {
     pub(crate) speed: Option<f64>,
+    pub(crate) reasoning_effort: Option<ReasoningEffort>,
     pub(crate) detection: Option<TurnDetectionUpdate>,
     pub(crate) instructions: Option<String>,
     pub(crate) tools: Option<Vec<ToolDefinition>>,
@@ -308,6 +354,12 @@ impl RealtimeUpdateOptions {
     /// Set the speech speed for subsequent replies, from 0.85 through 1.3.
     pub fn speed(mut self, value: f64) -> Self {
         self.speed = Some(value);
+        self
+    }
+    /// Select the reasoning effort for replies that start after this update. A reply in
+    /// progress keeps its current effort.
+    pub fn reasoning_effort(mut self, value: ReasoningEffort) -> Self {
+        self.reasoning_effort = Some(value);
         self
     }
     /// Change interrupt settings for subsequent replies.
@@ -467,6 +519,8 @@ pub struct SessionInfo {
     pub version: Option<String>,
     /// Applied speech speed multiplier.
     pub speed: Option<f64>,
+    /// The reasoning effort for the next reply, absent when an older server does not publish it.
+    pub reasoning_effort: Option<ReasoningEffort>,
     /// Applied review settings, absent when unavailable or disabled.
     pub review: Option<ReviewSettings>,
     /// Applied minimum silence, fixed at session setup.
@@ -511,6 +565,7 @@ impl SessionInfo {
         Self {
             version: None,
             speed: None,
+            reasoning_effort: None,
             review: None,
             end_of_turn_min_silence_ms: None,
             interrupt_min_words: None,

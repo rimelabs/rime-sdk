@@ -8,9 +8,11 @@ recognize the former `prsm` names.
 ## Source
 
 The fixtures follow `interfaces/speech_to_speech.asyncapi.yaml` in
-`rimelabs/rime` at `215aa4f0a539defb6bca1e6ecd6d11fc94f77852`, the latest change
-to that file when they were last updated. Update this one pin when you bring in
-newer server changes. The fixture differs from that file on purpose in these ways:
+`rimelabs/rime` at `6595767333644b755071c685760225df1263f1e0`, the commit that
+adds `session.reasoning`; the pin moves to its merge commit when the engine
+change merges. The pin
+before it was `215aa4f0a539defb6bca1e6ecd6d11fc94f77852`. Update this one pin
+when you bring in newer server changes. The fixture differs from that file on purpose in these ways:
 
 - **Not yet supported by the SDK.** Client-ended turns (SERVE-273):
   `input_audio_buffer.commit`, `prism.input_audio_buffer.start`, a `null`
@@ -25,8 +27,8 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Optional for older images.** Fields current servers always send stay
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,
-  `prism_settings_revision`, and `prism_response_metadata`, the turn detection
-  interrupt settings, the response's `prism_settings_revision`, and
+  `reasoning`, `prism_settings_revision`, and `prism_response_metadata`, the
+  turn detection interrupt settings, the response's `prism_settings_revision`, and
   `end_of_turn_min_silence_ms` on `input_audio_buffer.speech_stopped`.
 - **SDK rules.** Filler and review replacement text use the nonblank-text rule
   described below. The error codes `invalid_request` and

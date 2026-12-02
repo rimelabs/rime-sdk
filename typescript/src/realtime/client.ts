@@ -12,6 +12,7 @@ import type { RealtimeConnectOptions, RealtimeTimeouts } from "./types.js";
 import {
   toolSettings,
   turnSettings,
+  reasoningSettings,
   speechSpeed,
   reviewSettings,
 } from "./settings.js";
@@ -102,6 +103,8 @@ export class Realtime {
       settings.truncation = truncationSettings(options.truncation);
     if (options.speed !== undefined)
       settings.speed = speechSpeed(options.speed);
+    if (options.reasoningEffort !== undefined)
+      settings.reasoning = reasoningSettings(options.reasoningEffort);
     if (options.review !== undefined)
       settings.prism_review = reviewSettings(options.review);
     if (options.turnDetection !== undefined)
