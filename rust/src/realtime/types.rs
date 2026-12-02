@@ -708,7 +708,8 @@ pub enum RealtimeEvent {
         /// Reported playback time in milliseconds.
         audio_end_ms: u64,
         /// None when unavailable, including during generation; empty when no words
-        /// remain. Tool-call replies retain all words, which can differ from audible text.
+        /// remain. Without a reported transcript, tool-call replies retain all words,
+        /// which can differ from audible text.
         kept_text: Option<String>,
     },
     /// A typed or proactive turn can be submitted.
@@ -1010,6 +1011,11 @@ pub enum PlaybackReport {
         output: OutputRef,
         /// Measured played time.
         audio_end_ms: u32,
+        /// The words the caller heard, for example a transcript of the audio
+        /// that played; Prism keeps them, trimmed, as the reply's text, and
+        /// counts empty or blank words as not given. With `audio_end_ms` 0 it
+        /// ignores them.
+        audio_transcript: Option<String>,
     },
     /// Confirm that a response has fully drained from the device.
     Finished {

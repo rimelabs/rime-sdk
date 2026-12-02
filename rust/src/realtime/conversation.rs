@@ -172,6 +172,7 @@ fn cut<O: ConversationOutput>(
         let report = PlaybackReport::Interrupted {
             output: o.reference.clone(),
             audio_end_ms: played as u32,
+            audio_transcript: None,
         };
         let session = session.clone();
         launch(tasks, async move {

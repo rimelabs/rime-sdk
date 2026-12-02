@@ -22,6 +22,9 @@ newer server changes. The fixture differs from that file on purpose in these way
   Decoders treat the new end reason as `unknown`, pass the error codes through,
   and ignore the recording fields. They reject a `null` `turn_detection` in the
   session view, which Prism sends only when the client asks for it.
+- **Ahead of the pin.** `audio_transcript` on `conversation.item.truncate`,
+  the words the caller heard, which Prism keeps, trimmed, as the reply's text.
+  Move the pin once the engine change that adds it is merged.
 - **Optional for older images.** Fields current servers always send stay
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,

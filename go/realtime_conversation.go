@@ -232,7 +232,7 @@ func (r *ConversationRunner) Run(ctx context.Context) (result error) {
 			return failure(ErrInput, "interrupted playback exceeds uint32 milliseconds")
 		}
 		return start(func() error {
-			e := r.Session.ReportPlayback(running, PlaybackInterrupted{o.ref, uint32(o.played)})
+			e := r.Session.ReportPlayback(running, PlaybackInterrupted{Output: o.ref, AudioEndMS: uint32(o.played)})
 			var f *RealtimeFault
 			if errors.As(e, &f) && f.Scope == "event" && f.Code == "truncate_not_current" {
 				return nil

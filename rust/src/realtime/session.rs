@@ -720,11 +720,13 @@ impl RealtimeSession {
             PlaybackReport::Interrupted {
                 output,
                 audio_end_ms,
+                audio_transcript,
             } => {
-                let mut c = Command::new(
-                    Kind::Truncate,
-                    json!({"item_id":output.item_id,"content_index":output.content_index,"audio_end_ms":audio_end_ms}),
-                );
+                let mut body = json!({"item_id":output.item_id,"content_index":output.content_index,"audio_end_ms":audio_end_ms});
+                if let Some(words) = audio_transcript {
+                    body["audio_transcript"] = json!(words);
+                }
+                let mut c = Command::new(Kind::Truncate, body);
                 c.reference = Some(output.response.clone());
                 c.output = Some(output);
                 c
