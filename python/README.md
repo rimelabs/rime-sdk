@@ -336,6 +336,25 @@ Closing the client cancels all its operations. Audio sources must yield without
 blocking the event loop. Connection, acceptance, and completion limits still
 apply when the overall timeout is disabled.
 
+## Compatibility
+
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Event payload unions and `Literal` types, such as `SpeechEndReason`, can gain
+  members. Give a `match` on them a fallback case (`case _:`) instead of
+  `assert_never`.
+- Dataclasses can gain fields with defaults. New fields always follow the
+  existing ones, so positional arguments keep their meaning.
+- Methods you call can gain keyword arguments with defaults.
+
+Protocols you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain required methods, and the SDK never passes
+their methods new arguments. A new capability arrives as an optional method
+that the SDK checks for on your object.
+
 ## Help and licenses
 
 See the [TTS guide](https://github.com/rimelabs/rime-sdk/blob/main/python/docs/tts.md),
