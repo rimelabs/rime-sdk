@@ -1,0 +1,19 @@
+.github/workflows/api-compatibility.yml
+  s_b7cd185a546708::t_cd5a25ea9292c3 75-76,81,85-86,88-96,99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8c158c4e6e433dac101e36a736b3d0565f03195e",
+  "prompts": {},
+  "sessions": {
+    "s_b7cd185a546708": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f6c1463-0d53-47ee-85e4-83598a1e3407",
+        "model": "unknown"
+      },
+      "human_author": "naszzz <57818535+naszzz@users.noreply.github.com>"
+    }
+  }
+}
