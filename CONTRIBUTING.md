@@ -158,8 +158,14 @@ are not breaking changes. Keep new API extensible in the same way:
   write a literal of a non-exhaustive type.
 - Python: add dataclass fields after the existing ones, with a default.
 - TypeScript: add options as optional properties.
-- Go: add options as struct fields. Never add a method to an interface that
-  callers implement; define a separate interface and check for it.
+- Go: add options as struct fields; the Go README asks callers to use keyed
+  literals, so a new field does not break them.
+- All SDKs: never add a required method to an interface, protocol or trait that
+  callers implement (`ConversationSource`, `ConversationOutput`,
+  `ConversationPlayback`), or pass its methods new arguments. Add an optional
+  capability that the SDK checks for instead: a separate Go interface, an
+  optional Python method or TypeScript member, or a Rust trait method with a
+  default implementation.
 
 [RELEASING.md](RELEASING.md) says which changes need a `!` title.
 

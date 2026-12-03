@@ -338,7 +338,7 @@ apply when the overall timeout is disabled.
 
 ## Compatibility
 
-Releases list every breaking change under **Breaking changes** in the
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
 changelog, with migration steps: a removed or renamed name, a changed
 signature or return type, a changed error, or different behavior. The
 additions below are not breaking changes. Write code that accepts them:
@@ -348,7 +348,12 @@ additions below are not breaking changes. Write code that accepts them:
   `assert_never`.
 - Dataclasses can gain fields with defaults. New fields always follow the
   existing ones, so positional arguments keep their meaning.
-- Methods can gain keyword arguments with defaults.
+- Methods you call can gain keyword arguments with defaults.
+
+Protocols you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain required methods, and the SDK never passes
+their methods new arguments. A new capability arrives as an optional method
+that the SDK checks for on your object.
 
 ## Help and licenses
 

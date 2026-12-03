@@ -358,7 +358,7 @@ limits still apply when the overall timeout is disabled.
 
 ## Compatibility
 
-Releases list every breaking change under **Breaking changes** in the
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
 changelog, with migration steps: a removed or renamed name, a changed
 signature or return type, a changed error, or different behavior. The
 additions below are not breaking changes. Write code that accepts them:
@@ -368,6 +368,10 @@ additions below are not breaking changes. Write code that accepts them:
   `never` check.
 - Objects the SDK returns can gain properties.
 - Options objects can gain optional properties.
+
+Interfaces you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain required members. A new capability arrives
+as an optional member that the SDK checks for on your object.
 
 ## Help and licenses
 

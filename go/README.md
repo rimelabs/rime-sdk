@@ -379,7 +379,7 @@ apply when the overall timeout is disabled.
 
 ## Compatibility
 
-Releases list every breaking change under **Breaking changes** in the
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
 changelog, with migration steps: a removed or renamed name, a changed
 signature or return type, a changed error, or different behavior. The
 additions below are not breaking changes. Write code that accepts them:
