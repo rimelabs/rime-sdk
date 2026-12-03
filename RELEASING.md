@@ -134,9 +134,18 @@ that supports every API used by the copied examples. Verify that the release
 version satisfies this minimum before running the published-example checks.
 
 Compare public APIs with the last published tag, including alpha releases.
-Changes to return types, public struct fields, enum fields, or error kinds can
-break callers. Use a `!` PR title and put a `BREAKING CHANGE:` footer with
-migration steps in the PR body. Before squash merging, copy that footer into
+Each package README's **Compatibility** section lists the additions that are
+not breaking: new union members and enum-like values, new fields on structs and
+dataclasses (Python: after the existing fields, with a default), new fields or
+variants on Rust `#[non_exhaustive]` types, and new optional parameters or
+options. Use `feat:` for those.
+
+Anything else that can stop a caller's code compiling, or change what it does,
+is breaking. Examples: a removed or renamed name; a changed signature, return
+type, error kind or error classification; a Python dataclass field inserted
+before others; a method added to an interface callers implement; a field or
+variant added to a Rust type without `#[non_exhaustive]`. Use a `!` PR title and
+put a `BREAKING CHANGE:` footer with migration steps in the PR body. Before squash merging, copy that footer into
 the commit body. Check that the generated release PR includes those steps
 before you merge it.
 

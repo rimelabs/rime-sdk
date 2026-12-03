@@ -377,6 +377,25 @@ all its operations. Sources must honor their context; the SDK cannot stop a
 blocked source function. Connection, acceptance, and completion limits still
 apply when the overall timeout is disabled.
 
+## Compatibility
+
+Releases list every breaking change under **Breaking changes** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Exported structs can gain fields. Use keyed struct literals, such as
+  `rime.Config{APIKey: key}`; positional literals stop compiling when a field
+  is added. `go vet` reports unkeyed literals of imported structs.
+- `RealtimeEvent`, `PlaybackReport`, `TranscriptionUpdate`, `ReviewDecision` and
+  `ReviewTimeout` can gain types. Give a type switch on them a `default` case.
+- String values, such as `SpeechStopped.EndReason`, can gain values.
+
+Interfaces you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain methods. A new capability arrives as a
+separate interface that the SDK detects on your value. Functions do not gain
+parameters; new options are struct fields.
+
 ## Help and licenses
 
 See the [examples](https://github.com/rimelabs/rime-sdk/tree/main/go/examples)

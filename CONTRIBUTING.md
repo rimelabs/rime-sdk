@@ -148,6 +148,21 @@ When this checkout is nested inside another Go workspace, run module checks with
 `GOWORK=off` to avoid inheriting its `go.work`. The Go release archive includes
 the README with TTS and STT documentation and the `examples/transcribe` command.
 
+## Public API changes
+
+Each package README's **Compatibility** section promises that some additions
+are not breaking changes. Keep new API extensible in the same way:
+
+- Rust: mark new public structs and enums `#[non_exhaustive]`. Give a type that
+  callers build a constructor or builder, since callers outside the crate cannot
+  write a literal of a non-exhaustive type.
+- Python: add dataclass fields after the existing ones, with a default.
+- TypeScript: add options as optional properties.
+- Go: add options as struct fields. Never add a method to an interface that
+  callers implement; define a separate interface and check for it.
+
+[RELEASING.md](RELEASING.md) says which changes need a `!` title.
+
 ## Documentation
 
 Keep the package READMEs focused on users of the installed SDKs. Show package

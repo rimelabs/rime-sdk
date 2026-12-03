@@ -330,6 +330,21 @@ Dropping the transcript or calling `transcript.cancel()` requests cancellation;
 its operations. Connection, acceptance, and completion limits still apply when
 the overall timeout is disabled.
 
+## Compatibility
+
+Releases list every breaking change under **Breaking changes** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Types marked `#[non_exhaustive]` can gain fields or variants. Build them with
+  their constructors or builders, end struct patterns with `..`, and give a
+  `match` on an enum a wildcard arm.
+- Builders and types can gain methods.
+
+Adding a field or variant to a public type without `#[non_exhaustive]` is a
+breaking change, and the changelog lists it with migration steps.
+
 ## Help and licenses
 
 See the [examples](https://github.com/rimelabs/rime-sdk/tree/main/rust/examples)
