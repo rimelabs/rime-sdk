@@ -50,17 +50,19 @@ jobs:
       - run: cargo install --locked cargo-semver-checks@0.52.0
       - id: check
         working-directory: rust
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           base="rust-v$(jq -r .rust ../.release-please-manifest.json)"
           # Patch level lists every lint. A failed lint that needs a new major
           # version is a breaking change; minor-level lints are additions.
-          cargo semver-checks check-release --baseline-rev "$base" --release-type patch > report.txt 2>&1 || true
-          if grep -qE 'requires new major version' report.txt; then result=breaking
-          elif grep -qE 'Summary +no semver update required|Summary +semver requires new minor version' report.txt; then result=compatible
+          cargo semver-checks check-release --baseline-rev "$base" --release-type patch > "$RUNNER_TEMP/report.txt" 2>&1 || true
+          if grep -qE 'requires new major version' "$RUNNER_TEMP/report.txt"; then result=breaking
+          elif grep -qE 'Summary +no semver update required|Summary +semver requires new minor version' "$RUNNER_TEMP/report.txt"; then result=compatible
           else result=unknown; fi
-          cat report.txt
+          cat "$RUNNER_TEMP/report.txt"
           echo "result=$result" >> "$GITHUB_OUTPUT"
-          { echo "## Rust: $result against $base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Rust: $result against $base"; echo '```text'; tail -c 60000 "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   go:
     needs: changes
@@ -82,12 +84,12 @@ jobs:
           # gorelease follows Go's rules: new struct fields and new types in a
           # sealed interface are compatible; a method added to an interface
           # callers implement is not.
-          if ! gorelease -base="$base" > report.txt 2>&1 && ! grep -q '^## ' report.txt; then result=unknown
-          elif grep -qi '^## incompatible changes' report.txt; then result=breaking
+          if ! gorelease -base="$base" > "$RUNNER_TEMP/report.txt" 2>&1 && ! grep -q '^## ' "$RUNNER_TEMP/report.txt"; then result=unknown
+          elif grep -qi '^## incompatible changes' "$RUNNER_TEMP/report.txt"; then result=breaking
           else result=compatible; fi
-          cat report.txt
+          cat "$RUNNER_TEMP/report.txt"
           echo "result=$result" >> "$GITHUB_OUTPUT"
-          { echo "## Go: $result against go/$base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Go: $result against go/$base"; echo '```text'; tail -c 60000 "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   python:
     needs: changes
@@ -106,15 +108,17 @@ jobs:
           # Griffe reports a changed module attribute value as breaking. Literal
           # type aliases such as SpeechEndReason gain members by policy, so
           # those findings are listed but not counted.
-          uvx --from griffe==2.4.1 griffe check rimelabs_sdk --search python/src --against "$base" --format oneline > report.txt 2>&1 || true
-          # One finding per line, as path:line: object: kind.
-          counted=$(grep -E ':[0-9]+: ' report.txt | grep -vc 'Attribute value was changed' || true)
-          if grep -qiE 'error|traceback' report.txt && ! grep -qE ':[0-9]+: ' report.txt; then result=unknown
-          elif [ "$counted" -gt 0 ]; then result=breaking
-          else result=compatible; fi
-          cat report.txt
+          uvx --from griffe==2.4.1 griffe check rimelabs_sdk --search python/src --against "$base" --format oneline > "$RUNNER_TEMP/report.txt" 2>&1 && status=0 || status=$?
+          echo "griffe exit $status"
+          # Exit 1 lists findings, one per line, as path:line: object: kind.
+          counted=$(grep -E ':[0-9]+: ' "$RUNNER_TEMP/report.txt" | grep -vc 'Attribute value was changed' || true)
+          if [ "$status" -eq 0 ]; then result=compatible
+          elif [ "$status" -eq 1 ] && [ "$counted" -gt 0 ]; then result=breaking
+          elif [ "$status" -eq 1 ] && grep -qE ':[0-9]+: ' "$RUNNER_TEMP/report.txt"; then result=compatible
+          else result=unknown; fi
+          cat "$RUNNER_TEMP/report.txt"
           echo "result=$result" >> "$GITHUB_OUTPUT"
-          { echo "## Python: $result against $base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Python: $result against $base"; echo '```text'; tail -c 60000 "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   typescript:
     needs: changes
@@ -139,11 +143,11 @@ jobs:
           for tree in ../base .; do
             (cd "$tree" && npm ci --ignore-scripts && npm run build --prefix typescript)
           done
-          diff -ru -x '*.js' -x '*.map' ../base/typescript/dist typescript/dist > report.txt || true
-          if [ -s report.txt ]; then result=review; else result=compatible; fi
-          cat report.txt
+          diff -ru -x '*.js' -x '*.map' ../base/typescript/dist typescript/dist > "$RUNNER_TEMP/report.txt" || true
+          if [ -s "$RUNNER_TEMP/report.txt" ]; then result=review; else result=compatible; fi
+          cat "$RUNNER_TEMP/report.txt"
           echo "result=$result" >> "$GITHUB_OUTPUT"
-          { echo "## TypeScript: $result against $base"; echo '```diff'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## TypeScript: $result against $base"; echo '```diff'; tail -c 60000 "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   report:
     needs: [rust, go, python, typescript]
