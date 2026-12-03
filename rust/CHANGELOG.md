@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.0-alpha.21](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.20...rust-v0.1.0-alpha.21) (2026-12-03)
+
+
+### Features
+
+* add Prism context terms and custom lexicon across SDKs ([#140](https://github.com/rimelabs/rime-sdk/issues/140)) ([4b604f1](https://github.com/rimelabs/rime-sdk/commit/4b604f1e49dc5bc7d6772c757ae9c7542ffa7d90))
+* support client-ended turns in Prism sessions ([#135](https://github.com/rimelabs/rime-sdk/issues/135)) ([bfa696c](https://github.com/rimelabs/rime-sdk/commit/bfa696c7a60891602e41c3c609a1f9b99b427002))
+
+
+### Bug Fixes
+
+* **examples:** keep the Rust and Go recorded Prism examples sending silence until the reply ends ([#139](https://github.com/rimelabs/rime-sdk/issues/139)) ([f48c54e](https://github.com/rimelabs/rime-sdk/commit/f48c54e709bd91fed4ed179069789a5d0d01b187))
+
 ## [0.1.0-alpha.20](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.19...rust-v0.1.0-alpha.20) (2026-11-17)
 
 

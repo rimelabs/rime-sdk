@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.0-alpha.33](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.32...python-v0.1.0-alpha.33) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* Python, TypeScript, and Go only; Rust needs no changes. Python and TypeScript: SpeechEndReason gains "client_commit"; exhaustive handling of it needs a new case. Go: RealtimeConnectOptions and SessionInfo gain ClientEndsTurns; use keyed struct literals.
+
+### Features
+
+* add Prism context terms and custom lexicon across SDKs ([#140](https://github.com/rimelabs/rime-sdk/issues/140)) ([4b604f1](https://github.com/rimelabs/rime-sdk/commit/4b604f1e49dc5bc7d6772c757ae9c7542ffa7d90))
+* support client-ended turns in Prism sessions ([#135](https://github.com/rimelabs/rime-sdk/issues/135)) ([bfa696c](https://github.com/rimelabs/rime-sdk/commit/bfa696c7a60891602e41c3c609a1f9b99b427002))
+
+
+### Documentation
+
+* update STT language catalog and decode cadence for STT v2.2 ([#147](https://github.com/rimelabs/rime-sdk/issues/147)) ([a7785e1](https://github.com/rimelabs/rime-sdk/commit/a7785e185d322972daabf6720db0a760e77e3f0e))
+
 ## [0.1.0-alpha.32](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.31...python-v0.1.0-alpha.32) (2026-11-17)
 
 
