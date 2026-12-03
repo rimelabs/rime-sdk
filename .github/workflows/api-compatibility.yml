@@ -1,0 +1,184 @@
+name: API compatibility
+# Reports, per SDK, whether a pull request breaks the public API of the last
+# release, using the rules in each package README's Compatibility section.
+# Report only: it never fails a pull request. See RELEASING.md.
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: api-compatibility-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.paths.outputs.python }}
+      typescript: ${{ steps.paths.outputs.typescript }}
+      go: ${{ steps.paths.outputs.go }}
+      rust: ${{ steps.paths.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # A change to this workflow checks every SDK, so the change is tested.
+          workflow=$(git diff --name-only "$BASE" HEAD -- .github/workflows/api-compatibility.yml)
+          for sdk in python typescript go rust; do
+            if [ -n "$workflow" ] || git diff --name-only "$BASE" HEAD -- "$sdk/" | grep -q .; then
+              echo "$sdk=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$sdk=false" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+  rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install --locked cargo-semver-checks@0.52.0
+      - id: check
+        working-directory: rust
+        run: |
+          base="rust-v$(jq -r .rust ../.release-please-manifest.json)"
+          # Patch level lists every lint. A failed lint that needs a new major
+          # version is a breaking change; minor-level lints are additions.
+          cargo semver-checks check-release --baseline-rev "$base" --release-type patch > report.txt 2>&1 || true
+          if grep -qE 'requires new major version' report.txt; then result=breaking
+          elif grep -qE 'Summary +no semver update required|Summary +semver requires new minor version' report.txt; then result=compatible
+          else result=unknown; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          { echo "## Rust: $result against $base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: go/go.sum
+      - run: go install golang.org/x/exp/cmd/gorelease@v0.0.0-20261201173642-769317750722
+      - id: check
+        working-directory: go
+        run: |
+          base="v$(jq -r .go ../.release-please-manifest.json)"
+          # gorelease follows Go's rules: new struct fields and new types in a
+          # sealed interface are compatible; a method added to an interface
+          # callers implement is not.
+          if ! gorelease -base="$base" > report.txt 2>&1 && ! grep -q '^## ' report.txt; then result=unknown
+          elif grep -qi '^## incompatible changes' report.txt; then result=breaking
+          else result=compatible; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          { echo "## Go: $result against go/$base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  python:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - id: check
+        run: |
+          base="python-v$(jq -r .python .release-please-manifest.json)"
+          # Griffe reports a changed module attribute value as breaking. Literal
+          # type aliases such as SpeechEndReason gain members by policy, so
+          # those findings are listed but not counted.
+          uvx --from griffe==2.4.1 griffe check rimelabs_sdk --search python/src --against "$base" --format oneline > report.txt 2>&1 || true
+          # One finding per line, as path:line: object: kind.
+          counted=$(grep -E ':[0-9]+: ' report.txt | grep -vc 'Attribute value was changed' || true)
+          if grep -qiE 'error|traceback' report.txt && ! grep -qE ':[0-9]+: ' report.txt; then result=unknown
+          elif [ "$counted" -gt 0 ]; then result=breaking
+          else result=compatible; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          { echo "## Python: $result against $base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  typescript:
+    needs: changes
+    if: needs.changes.outputs.typescript == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: check
+        run: |
+          base="typescript-v$(jq -r .typescript .release-please-manifest.json)"
+          # No tool classifies TypeScript breaks reliably, so this lists the
+          # declaration changes for review. Union members and optional
+          # properties are additions; see typescript/README.md.
+          git worktree add --detach ../base "$base"
+          for tree in ../base .; do
+            (cd "$tree" && npm ci --ignore-scripts && npm run build --prefix typescript)
+          done
+          diff -ru -x '*.js' -x '*.map' ../base/typescript/dist typescript/dist > report.txt || true
+          if [ -s report.txt ]; then result=review; else result=compatible; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          { echo "## TypeScript: $result against $base"; echo '```diff'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  report:
+    needs: [rust, go, python, typescript]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+          RUST: ${{ needs.rust.outputs.result }}
+          GO: ${{ needs.go.outputs.result }}
+          PYTHON: ${{ needs.python.outputs.result }}
+          TYPESCRIPT: ${{ needs.typescript.outputs.result }}
+          RUST_JOB: ${{ needs.rust.result }}
+          GO_JOB: ${{ needs.go.result }}
+          PYTHON_JOB: ${{ needs.python.result }}
+          TYPESCRIPT_JOB: ${{ needs.typescript.result }}
+        run: |
+          breaking=()
+          {
+            echo "## API compatibility"
+            echo "| SDK | Result |"
+            echo "| --- | --- |"
+            for sdk in Rust Go Python TypeScript; do
+              var=$(echo "$sdk" | tr a-z A-Z)
+              job="${var}_JOB"
+              result="${!var}"
+              if [ -z "$result" ]; then
+                if [ "${!job}" = skipped ]; then result=unchanged; else result="job ${!job}"; fi
+              fi
+              echo "| $sdk | $result |"
+              [ "$result" = breaking ] && breaking+=("$sdk")
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          bang=false
+          [[ "$TITLE" =~ ^[a-z]+(\([^\)]*\))?\!: ]] && bang=true
+          if [ ${#breaking[@]} -gt 0 ] && [ "$bang" = false ]; then
+            echo "::warning title=Breaking change without !::${breaking[*]} breaks the last release's API. Use a ! title and a BREAKING CHANGE footer that names ${breaking[*]}, or keep the change compatible."
+          elif [ ${#breaking[@]} -gt 0 ]; then
+            echo "::notice title=Breaking SDKs::Name ${breaking[*]} at the start of the BREAKING CHANGE footer."
+          elif [ "$bang" = true ]; then
+            echo "::warning title=! without a detected break::No SDK reports a break. Check the TypeScript diff, then drop the ! if the change only adds API."
+          fi
