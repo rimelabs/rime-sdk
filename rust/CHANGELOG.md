@@ -3,10 +3,6 @@
 ## [0.1.0-alpha.21](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.20...rust-v0.1.0-alpha.21) (2026-12-03)
 
 
-### ⚠ BREAKING CHANGES
-
-* Python, TypeScript, and Go only; Rust needs no changes. Python and TypeScript: SpeechEndReason gains "client_commit"; exhaustive handling of it needs a new case. Go: RealtimeConnectOptions and SessionInfo gain ClientEndsTurns; use keyed struct literals.
-
 ### Features
 
 * add Prism context terms and custom lexicon across SDKs ([#140](https://github.com/rimelabs/rime-sdk/issues/140)) ([4b604f1](https://github.com/rimelabs/rime-sdk/commit/4b604f1e49dc5bc7d6772c757ae9c7542ffa7d90))
