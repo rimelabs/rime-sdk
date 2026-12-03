@@ -1,0 +1,19 @@
+python/src/rimelabs_sdk/tts/_lexicon.py
+  s_b7cd185a546708::t_f9cced0712293b 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0f850160289c16306802b8ffc3fd29e21c6d7ee2",
+  "prompts": {},
+  "sessions": {
+    "s_b7cd185a546708": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f6c1463-0d53-47ee-85e4-83598a1e3407",
+        "model": "unknown"
+      },
+      "human_author": "naszzz <57818535+naszzz@users.noreply.github.com>"
+    }
+  }
+}
