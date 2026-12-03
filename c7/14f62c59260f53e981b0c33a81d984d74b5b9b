@@ -1,0 +1,45 @@
+rust/README.md
+  s_b7cd185a546708::t_728826054f71a2 192,265,300-302,305,379-383,407-428,852,944-945
+rust/examples/realtime_live.rs
+  s_b7cd185a546708::t_81595761deff4b 47
+rust/examples/realtime_recorded.rs
+  s_b7cd185a546708::t_642d8878d698d2 34
+rust/examples/realtime_tools.rs
+  s_b7cd185a546708::t_83bb99532450cc 11-14,18-19
+rust/examples/transcribe.rs
+  s_b7cd185a546708::t_42dc69a791d203 53-55,58
+rust/src/lexicon.rs
+  s_b7cd185a546708::t_66cd7b96aedda2 6
+rust/src/pcm.rs
+  s_b7cd185a546708::t_25279d3eb0f241 5,21-28
+rust/src/realtime/history.rs
+  s_b7cd185a546708::t_117b57a80ddd11 6,17,20,30,42,53-91
+rust/src/realtime/types.rs
+  s_b7cd185a546708::t_32d23bcf244aa8 18,36-55,58,75,84-141,177,188,199,206-214,260,271,282-302,305,537,544-552,1181,1184,1192,1202-1223
+rust/src/stt/mod.rs
+  s_b7cd185a546708::t_bb9643d5652728 23,34,105,108,114,120,128-144
+rust/src/stt/transcribe.rs
+  s_b7cd185a546708::t_6246a2e36dc780 49,58-68
+rust/src/timestamps.rs
+  s_b7cd185a546708::t_4215e60e53eeec 8,20,30,38-65
+rust/tests/public_type_compat.rs
+  s_b7cd185a546708::t_0108c1171f06e0 1-119
+rust/tests/realtime_pattern_compat.rs
+  s_b7cd185a546708::t_3507345cfbc6f0 55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c714f62c59260f53e981b0c33a81d984d74b5b9b",
+  "prompts": {},
+  "sessions": {
+    "s_b7cd185a546708": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f6c1463-0d53-47ee-85e4-83598a1e3407",
+        "model": "unknown"
+      },
+      "human_author": "naszzz <57818535+naszzz@users.noreply.github.com>"
+    }
+  }
+}
