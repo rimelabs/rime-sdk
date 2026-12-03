@@ -11,7 +11,7 @@ class PronunciationEntry:
     """A word or phrase and its space-separated X-SAMPA pronunciation."""
 
     spelling: str
-    pronunciation: str
+    phonemes: str
 
 
 def snapshot(entries: Sequence[PronunciationEntry]) -> tuple[PronunciationEntry, ...]:

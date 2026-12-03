@@ -13,6 +13,7 @@ import (
 // The application owns the source and its device or file.
 type ConversationSource interface {
 	Read(context.Context) (AudioChunk, error)
+	Format() string
 }
 
 // ConversationOutput is one independent playback receipt. Write and End must not

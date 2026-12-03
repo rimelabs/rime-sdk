@@ -54,6 +54,8 @@ func (b *bridge) queue(v message) error {
 		return fmt.Errorf("audio bridge output queue is full")
 	}
 }
+func (b *bridge) Format() string { return "" }
+
 func (b *bridge) Read(ctx context.Context) (rime.AudioChunk, error) {
 	select {
 	case data, ok := <-b.audio:
