@@ -1,7 +1,8 @@
 name: API compatibility
 # Reports, per SDK, whether a pull request breaks the public API of the last
 # release, using the rules in each package README's Compatibility section.
-# Report only: it never fails a pull request. See RELEASING.md.
+# Report only: it never fails a pull request. Steps after checkout continue on
+# error, and an SDK whose tool could not run is reported as unknown.
 on:
   pull_request:
     branches: [main]
@@ -47,8 +48,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+        continue-on-error: true
       - run: cargo install --locked cargo-semver-checks@0.52.0
+        continue-on-error: true
       - id: check
+        continue-on-error: true
         working-directory: rust
         env:
           CARGO_TERM_COLOR: never
@@ -75,11 +79,14 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-go@v5
+        continue-on-error: true
         with:
           go-version: stable
           cache-dependency-path: go/go.sum
       - run: go install golang.org/x/exp/cmd/apidiff@v0.0.0-20261201173642-769317750722
+        continue-on-error: true
       - id: check
+        continue-on-error: true
         working-directory: go
         run: |
           base="go/v$(jq -r .go ../.release-please-manifest.json)"
@@ -109,7 +116,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
+        continue-on-error: true
       - id: check
+        continue-on-error: true
         run: |
           base="python-v$(jq -r .python .release-please-manifest.json)"
           # Griffe reports a changed module attribute value as breaking. Literal
@@ -138,9 +147,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
+        continue-on-error: true
         with:
           node-version: '22'
       - id: check
+        continue-on-error: true
         run: |
           base="typescript-v$(jq -r .typescript .release-please-manifest.json)"
           # No tool classifies TypeScript breaks reliably, so this lists the
@@ -182,7 +193,9 @@ jobs:
               job="${var}_JOB"
               result="${!var}"
               if [ -z "$result" ]; then
-                if [ "${!job}" = skipped ]; then result=unchanged; else result="job ${!job}"; fi
+                # Setup and check steps never fail a job; a step that failed
+                # leaves no result.
+                if [ "${!job}" = skipped ]; then result=unchanged; else result="unknown (see the $sdk job log)"; fi
               fi
               echo "| $sdk | $result |"
               [ "$result" = breaking ] && breaking+=("$sdk")
