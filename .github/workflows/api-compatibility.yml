@@ -58,6 +58,7 @@ jobs:
           if grep -qE 'requires new major version' report.txt; then result=breaking
           elif grep -qE 'Summary +no semver update required|Summary +semver requires new minor version' report.txt; then result=compatible
           else result=unknown; fi
+          cat report.txt
           echo "result=$result" >> "$GITHUB_OUTPUT"
           { echo "## Rust: $result against $base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -84,6 +85,7 @@ jobs:
           if ! gorelease -base="$base" > report.txt 2>&1 && ! grep -q '^## ' report.txt; then result=unknown
           elif grep -qi '^## incompatible changes' report.txt; then result=breaking
           else result=compatible; fi
+          cat report.txt
           echo "result=$result" >> "$GITHUB_OUTPUT"
           { echo "## Go: $result against go/$base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -110,6 +112,7 @@ jobs:
           if grep -qiE 'error|traceback' report.txt && ! grep -qE ':[0-9]+: ' report.txt; then result=unknown
           elif [ "$counted" -gt 0 ]; then result=breaking
           else result=compatible; fi
+          cat report.txt
           echo "result=$result" >> "$GITHUB_OUTPUT"
           { echo "## Python: $result against $base"; echo '```text'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -138,6 +141,7 @@ jobs:
           done
           diff -ru -x '*.js' -x '*.map' ../base/typescript/dist typescript/dist > report.txt || true
           if [ -s report.txt ]; then result=review; else result=compatible; fi
+          cat report.txt
           echo "result=$result" >> "$GITHUB_OUTPUT"
           { echo "## TypeScript: $result against $base"; echo '```diff'; tail -c 60000 report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
