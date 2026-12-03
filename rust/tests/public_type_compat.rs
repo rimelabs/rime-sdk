@@ -1,0 +1,119 @@
+//! Public request and result type compatibility.
+//!
+//! Public structs and enums are non-exhaustive so that later fields and variants
+//! do not break callers. Compile this outside the SDK crate to protect the
+//! supported ways to build and read them: constructors, `with_` setters,
+//! assignment to public fields, patterns with `..`, and wildcard match arms.
+
+use rimelabs_sdk::realtime::{
+    AudioChunk, HistoryItem, HistoryRole, PrismFiller, RealtimeTimeouts, ReviewDecision,
+    ReviewSettings, ReviewTimeout, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
+};
+use rimelabs_sdk::stt::{
+    Transcription, TranscriptionMode, TranscriptionOutputContract, TranscriptionUpdate,
+};
+use rimelabs_sdk::{
+    PcmFormat, PronunciationEntry, TimestampResult, TimestampStatus, WordTimestamp,
+};
+use std::time::Duration;
+
+#[test]
+fn request_types_build_with_constructors_and_setters() {
+    let format = PcmFormat::new(24_000, 1);
+    assert_eq!((format.sample_rate, format.channels), (24_000, 1));
+    let chunk = AudioChunk::new(vec![0u8; 4], format);
+    assert_eq!(chunk.data.len(), 4);
+
+    let entry = PronunciationEntry::new("kubectl", "k u b");
+    assert_eq!(entry.spelling, "kubectl");
+
+    let tool = ToolDefinition::new("hours", "Store hours", serde_json::Map::new())
+        .with_prism_filler(PrismFiller::Auto(None));
+    assert!(matches!(tool.prism_filler, Some(PrismFiller::Auto(None))));
+
+    let detection = TurnDetection::default()
+        .with_eagerness("high")
+        .with_end_of_turn_timeout_ms(2000)
+        .with_end_of_turn_min_silence_ms(300)
+        .with_interrupt_min_words(2)
+        .with_interrupt_phrases(vec!["stop".into()])
+        .with_acknowledgment_phrases(vec!["okay".into()]);
+    assert_eq!(detection.eagerness.as_deref(), Some("high"));
+    assert_eq!(detection.end_of_turn_min_silence_ms, Some(300));
+    let update = TurnDetectionUpdate::default().with_interrupt_min_words(3);
+    assert_eq!(update.interrupt_min_words, Some(3));
+
+    let mut timeouts = RealtimeTimeouts::default().with_ready(Duration::from_secs(5));
+    timeouts.request = Duration::from_secs(2);
+    assert_eq!(timeouts.ready, Duration::from_secs(5));
+
+    let item = HistoryItem::message(HistoryRole::System, "note").with_id("item_1");
+    assert_eq!(item.id(), Some("item_1"));
+    let call = HistoryItem::function_call("call", "hours", "{}");
+    let result = HistoryItem::function_result("call", "9 to 5").with_id("result");
+    assert_eq!((call.id(), result.id()), (None, Some("result")));
+    let _ = (
+        Truncation::RetentionRatio(0.5),
+        ReviewDecision::Replace("no".into()),
+    );
+    let settings = ReviewSettings::new(1000, ReviewTimeout::Say("one moment".into()));
+    assert_eq!(settings.timeout_ms, 1000);
+}
+
+fn describe_history(item: &HistoryItem) -> String {
+    match item {
+        HistoryItem::Message { role, text, .. } => format!("{role:?}: {text}"),
+        HistoryItem::FunctionCall { name, .. } => format!("call {name}"),
+        HistoryItem::FunctionResult { output, .. } => format!("result {output}"),
+        _ => String::new(),
+    }
+}
+
+fn describe_update(update: &TranscriptionUpdate) -> String {
+    match update {
+        TranscriptionUpdate::Partial { text, .. } => format!("partial {text}"),
+        TranscriptionUpdate::Delta { text, .. } => format!("delta {text}"),
+        TranscriptionUpdate::Final { text, language, .. } => format!("final {language} {text}"),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn results_build_for_tests_and_match_with_rest_patterns() {
+    assert_eq!(
+        describe_history(&HistoryItem::message(HistoryRole::User, "hi")),
+        "User: hi"
+    );
+    assert_eq!(
+        describe_update(&TranscriptionUpdate::partial("he")),
+        "partial he"
+    );
+    assert_eq!(
+        describe_update(&TranscriptionUpdate::delta("llo")),
+        "delta llo"
+    );
+    assert_eq!(
+        describe_update(&TranscriptionUpdate::final_result("hello", "en")),
+        "final en hello"
+    );
+
+    let mut transcription = Transcription::new("hello", "en");
+    transcription.request_id = Some("request".into());
+    assert_eq!(transcription.request_id.as_deref(), Some("request"));
+
+    let result = TimestampResult::new(
+        TimestampStatus::new(0, ""),
+        vec![WordTimestamp::new("hello", 0.0, 0.4)],
+    );
+    assert_eq!(result.spans[0].end, 0.4);
+
+    let mode = match TranscriptionMode::default() {
+        TranscriptionMode::Written => "written",
+        _ => "other",
+    };
+    let contract = match TranscriptionOutputContract::default() {
+        TranscriptionOutputContract::RevisedHypotheses => "revised",
+        _ => "other",
+    };
+    assert_eq!((mode, contract), ("written", "revised"));
+}

@@ -189,7 +189,7 @@ use rimelabs_sdk::{TranscriptionOptions, TranscriptionOutputContract};
 let options = TranscriptionOptions::new("en")
     .output_contract(TranscriptionOutputContract::AppendFragments);
 // Pass options to client.stt().stream(source, options).
-// Append TranscriptionUpdate::Delta { text } exactly.
+// Append TranscriptionUpdate::Delta { text, .. } exactly.
 ```
 
 When upgrading, exhaustive matches on `TranscriptionUpdate` must include the
@@ -262,7 +262,7 @@ Import `PcmFormat`, `TranscriptionMode`, and `TranscriptionOptions` from `rimela
 | `TranscriptionOptions::new(language)` | Spoken BCP-47 language tag from the 13-language [STT catalog](https://docs.rime.ai/docs/stt/recognition#language) (such as `"en"` or `"es"`); passed unchanged to the service. | Yes | None; no SDK automatic detection. |
 | `.mode(mode)` | `TranscriptionMode::Written` normalizes written text; `Verbatim` prefers spoken wording (not supported for Indonesian `"id"`). | No | `Written` |
 | `.context_terms(terms)` | `Vec<String>` recognition hints, such as `vec!["Rime".into()]`; hints do not force a match. | No | Empty vector. |
-| `.input_format(format)` | `PcmFormat { sample_rate: 16000, channels: 1 }`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. | No | `PcmFormat::default()`: 16 kHz mono PCM16. |
+| `.input_format(format)` | `PcmFormat::new(16000, 1)`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. | No | `PcmFormat::default()`: 16 kHz mono PCM16. |
 | `.timeout(budget)` | `Some(Duration)` overall budget, including source/consumer pauses; `None` disables it. Zero is invalid. | No | `None`; independent of the client timeout. |
 
 ### Example: transcribe a recording
@@ -297,11 +297,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = async {
         while let Some(update) = transcript.next().await {
             match update? {
-                TranscriptionUpdate::Delta { text } => println!("delta: {text}"),
-                TranscriptionUpdate::Partial { text } => println!("partial: {text}"),
-                TranscriptionUpdate::Final { text, language } => {
+                TranscriptionUpdate::Delta { text, .. } => println!("delta: {text}"),
+                TranscriptionUpdate::Partial { text, .. } => println!("partial: {text}"),
+                TranscriptionUpdate::Final { text, language, .. } => {
                     println!("final ({language}): {text}")
                 }
+                _ => {}
             }
         }
         Ok::<(), Error>(())
@@ -375,10 +376,11 @@ Prism is available from `0.1.0-alpha.9`. Request IDs, reply labels, session upda
 When you upgrade from alpha.9, `info()` returns an owned `SessionInfo` snapshot.
 Store it before borrowing its fields.
 
-`RealtimeEvent`'s variants with named fields and the structs the SDK returns
-(`SessionEvent`, `SessionInfo`, `RealtimeFault`, `RealtimeIdleTimeout`,
-`ReviewRequest`, `ResponseUsage`, and `ResponseTruncation`) are
-`#[non_exhaustive]`, so later Prism fields do not break your code. `InputReady`
+Every public struct with public fields, and every public enum, is
+`#[non_exhaustive]`, so later fields and variants do not break your code. This
+includes `RealtimeEvent`'s variants with named fields and the structs the SDK
+returns (`SessionEvent`, `SessionInfo`, `RealtimeFault`, `RealtimeIdleTimeout`,
+`ReviewRequest`, `ResponseUsage`, and `ResponseTruncation`). `InputReady`
 and `Fault(..)` are unchanged; `Fault` wraps the non-exhaustive `RealtimeFault`. Match them with `..`, for example
 `RealtimeEvent::SpeechStopped { end_reason, .. }`. To build values in tests, use
 the constructors and set optional fields afterwards:
@@ -402,6 +404,28 @@ info.voice = "aurora".into();
 events, and each listed struct has a `new` constructor. Events that hold response, output, or tool references come only from a
 session. Migration: replace struct literals of these types with the
 constructors, and add `..` to patterns that list every field.
+
+Types you build for requests have constructors too, and optional settings have
+`with_` setters:
+
+| Type | Build it with |
+| --- | --- |
+| `AudioChunk` | `AudioChunk::new(data, PcmFormat::default())` |
+| `PcmFormat` | `PcmFormat::new(24_000, 1)` or `PcmFormat::default()` |
+| `PronunciationEntry` | `PronunciationEntry::new(spelling, pronunciation)` |
+| `ToolDefinition` | `ToolDefinition::new(name, description, schema)`, then `.with_prism_filler(..)` |
+| `TurnDetection`, `TurnDetectionUpdate` | `::default()`, then `.with_interrupt_min_words(2)` and similar |
+| `RealtimeTimeouts` | `RealtimeTimeouts::default().with_ready(duration)` and similar |
+| `HistoryItem` | `HistoryItem::message(role, text)`, `function_call(..)`, `function_result(..)`, then `.with_id(id)` |
+| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)` or `PlaybackReport::finished(response, played, tail)` |
+
+Results you may want in tests have constructors as well: `TranscriptionUpdate::partial`,
+`delta` and `final_result`, `Transcription::new`, `WordTimestamp::new`,
+`TimestampStatus::new`, `TimestampResult::new` and `ReviewSettings::new`. Enums
+such as `PrismFiller`, `Truncation`, `ReviewDecision`, `HistoryRole` and
+`TranscriptionMode` are built as before, but a `match` on them needs a wildcard
+arm. Patterns on `TranscriptionUpdate`, `HistoryItem` and `PlaybackReport`
+variants need `..`.
 Service faults now have
 `ErrorKind::Realtime`; reserve `ErrorKind::Stream` handling for connection and
 protocol failures. Check a fault's `scope` to see whether the session ended.
@@ -825,7 +849,7 @@ Requests work without typed-turn readiness. A canceled submitted request can sti
 take effect; the SDK tracks its acknowledgment and does not replay it.
 
 ```text
-let item = session.create_item(HistoryItem::Message { id: None, role: HistoryRole::System, text: "Transferred to billing.".into() }, Some("root")).await?;
+let item = session.create_item(HistoryItem::message(HistoryRole::System, "Transferred to billing."), Some("root")).await?;
 let items = session.get_history().await?;
 session.delete_item(item.item_id()).await?;
 ```
@@ -917,8 +941,8 @@ server. `session.info().version` is an opaque release or commit string.
 
 `TurnDetection` adds `interrupt_min_words`, `interrupt_phrases`,
 `acknowledgment_phrases`, and `end_of_turn_min_silence_ms`. All are optional.
-`RealtimeUpdateOptions::turn_detection(TurnDetectionUpdate { ... })` changes
-the three interrupt settings. Empty phrase lists clear them. Minimum silence
+`RealtimeUpdateOptions::turn_detection(TurnDetectionUpdate::default().with_interrupt_min_words(2))`
+changes the three interrupt settings. Empty phrase lists clear them. Minimum silence
 is fixed at connection and must be less than the maximum silence. The server
 applies phrase matching and rejects invalid combinations. Active replies retain
 their earlier settings.
