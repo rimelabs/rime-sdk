@@ -44,7 +44,7 @@ struct Source {
 }
 impl ConversationSource for Source {
     async fn read(&mut self, stop: CancellationToken) -> Result<Option<AudioChunk>, Error> {
-        tokio::select! {_=stop.cancelled()=>Err(Error::cancelled()),_=self.shared.failed.cancelled()=>Err(input("audio bridge failed")),data=self.audio.recv()=>Ok(data.map(|data|AudioChunk{data:data.into(),format:PcmFormat::default()}))}
+        tokio::select! {_=stop.cancelled()=>Err(Error::cancelled()),_=self.shared.failed.cancelled()=>Err(input("audio bridge failed")),data=self.audio.recv()=>Ok(data.map(|data|AudioChunk::new(data,PcmFormat::default())))}
     }
 }
 struct Output {

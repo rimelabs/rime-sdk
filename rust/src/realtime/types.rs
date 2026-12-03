@@ -15,6 +15,7 @@ pub(super) const MAX_PHRASES: usize = 100;
 
 /// Independent Prism connection, admission, and acknowledgment timeouts.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct RealtimeTimeouts {
     /// Handshake and session creation budget. Defaults to ten seconds.
     pub connect: Duration,
@@ -32,8 +33,29 @@ impl Default for RealtimeTimeouts {
         }
     }
 }
+impl RealtimeTimeouts {
+    /// Set the handshake and session creation budget.
+    #[must_use]
+    pub fn with_connect(mut self, value: Duration) -> Self {
+        self.connect = value;
+        self
+    }
+    /// Set the turn admission budget.
+    #[must_use]
+    pub fn with_ready(mut self, value: Duration) -> Self {
+        self.ready = value;
+        self
+    }
+    /// Set the write and acknowledgment budget.
+    #[must_use]
+    pub fn with_request(mut self, value: Duration) -> Self {
+        self.request = value;
+        self
+    }
+}
 /// Turn detection timing. Omitted fields keep the server default.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct TurnDetection {
     /// Low, medium, high, or auto.
     pub eagerness: Option<String>,
@@ -50,6 +72,7 @@ pub struct TurnDetection {
 }
 /// Mutable turn settings. Omitted fields keep their values.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct TurnDetectionUpdate {
     /// Words needed to interrupt an active reply.
     pub interrupt_min_words: Option<u32>,
@@ -57,6 +80,64 @@ pub struct TurnDetectionUpdate {
     pub interrupt_phrases: Option<Vec<String>>,
     /// Phrases that do not interrupt.
     pub acknowledgment_phrases: Option<Vec<String>>,
+}
+impl TurnDetection {
+    /// Set the eagerness: low, medium, high, or auto.
+    #[must_use]
+    pub fn with_eagerness(mut self, value: impl Into<String>) -> Self {
+        self.eagerness = Some(value.into());
+        self
+    }
+    /// Set the maximum silence, from 1000 through 10000 milliseconds.
+    #[must_use]
+    pub fn with_end_of_turn_timeout_ms(mut self, value: u32) -> Self {
+        self.end_of_turn_timeout_ms = Some(value);
+        self
+    }
+    /// Set the minimum silence before a turn may end.
+    #[must_use]
+    pub fn with_end_of_turn_min_silence_ms(mut self, value: u32) -> Self {
+        self.end_of_turn_min_silence_ms = Some(value);
+        self
+    }
+    /// Set the words needed to interrupt an active reply.
+    #[must_use]
+    pub fn with_interrupt_min_words(mut self, value: u32) -> Self {
+        self.interrupt_min_words = Some(value);
+        self
+    }
+    /// Set the phrases that interrupt without the word threshold. Empty clears the list.
+    #[must_use]
+    pub fn with_interrupt_phrases(mut self, value: Vec<String>) -> Self {
+        self.interrupt_phrases = Some(value);
+        self
+    }
+    /// Set the phrases that do not interrupt. Empty clears the list.
+    #[must_use]
+    pub fn with_acknowledgment_phrases(mut self, value: Vec<String>) -> Self {
+        self.acknowledgment_phrases = Some(value);
+        self
+    }
+}
+impl TurnDetectionUpdate {
+    /// Set the words needed to interrupt an active reply.
+    #[must_use]
+    pub fn with_interrupt_min_words(mut self, value: u32) -> Self {
+        self.interrupt_min_words = Some(value);
+        self
+    }
+    /// Set the phrases that interrupt without the word threshold. Empty clears the list.
+    #[must_use]
+    pub fn with_interrupt_phrases(mut self, value: Vec<String>) -> Self {
+        self.interrupt_phrases = Some(value);
+        self
+    }
+    /// Set the phrases that do not interrupt. Empty clears the list.
+    #[must_use]
+    pub fn with_acknowledgment_phrases(mut self, value: Vec<String>) -> Self {
+        self.acknowledgment_phrases = Some(value);
+        self
+    }
 }
 /// One provisional speech chunk. Its response need not have started yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +174,7 @@ impl ReviewRequest {
 }
 /// A decision on one proposed chunk.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReviewDecision {
     /// Speak the proposed text.
     Allow,
@@ -103,6 +185,7 @@ pub enum ReviewDecision {
 }
 /// Server action when a review has no answer in time.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReviewTimeout {
     /// Stop the reply.
     Stop,
@@ -113,11 +196,21 @@ pub enum ReviewTimeout {
 }
 /// Review settings confirmed by the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReviewSettings {
     /// Server budget for each chunk, in milliseconds.
     pub timeout_ms: u32,
     /// Action when no result arrives in time.
     pub on_timeout: ReviewTimeout,
+}
+impl ReviewSettings {
+    /// Build confirmed review settings, for example in tests.
+    pub fn new(timeout_ms: u32, on_timeout: ReviewTimeout) -> Self {
+        Self {
+            timeout_ms,
+            on_timeout,
+        }
+    }
 }
 type ReviewFuture = Pin<Box<dyn Future<Output = Result<ReviewDecision, crate::Error>> + Send>>;
 /// Session-owned asynchronous review. Callbacks must yield and support cancellation.
@@ -164,6 +257,7 @@ impl Review {
 }
 /// Speech to use while an application tool runs.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum PrismFiller {
     /// No filler speech.
     None,
@@ -174,6 +268,7 @@ pub enum PrismFiller {
 }
 /// An application-owned function. The SDK never executes tools.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ToolDefinition {
     /// Function name.
     pub name: String,
@@ -184,8 +279,30 @@ pub struct ToolDefinition {
     /// Optional speech while the function runs.
     pub prism_filler: Option<PrismFiller>,
 }
+impl ToolDefinition {
+    /// Define a function from its name, description, and JSON schema for arguments.
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        parameters: Map<String, Value>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+            prism_filler: None,
+        }
+    }
+    /// Set the speech to use while the function runs.
+    #[must_use]
+    pub fn with_prism_filler(mut self, value: PrismFiller) -> Self {
+        self.prism_filler = Some(value);
+        self
+    }
+}
 /// History policy when the context fills. Omit it to keep the server default.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Truncation {
     /// Drop oldest turns, retaining 0.8 of available history capacity.
     Auto,
@@ -417,11 +534,21 @@ impl ReplyRequestOptions {
 }
 /// Complete signed little-endian PCM16 frames, at most 192000 bytes.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct AudioChunk {
     /// Raw PCM data without headers.
     pub data: Bytes,
     /// Source sample rate and channel count. Output is 24 kHz mono.
     pub format: PcmFormat,
+}
+impl AudioChunk {
+    /// Wrap raw PCM16 frames in the given format.
+    pub fn new(data: impl Into<Bytes>, format: PcmFormat) -> Self {
+        Self {
+            data: data.into(),
+            format,
+        }
+    }
 }
 /// A retained response in one session. Fields cannot be forged by callers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1051,8 +1178,10 @@ impl RealtimeEvent {
 }
 /// Device playback measurements.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum PlaybackReport {
     /// Discard the unplayed portion of a message.
+    #[non_exhaustive]
     Interrupted {
         /// A known output.
         output: OutputRef,
@@ -1060,6 +1189,7 @@ pub enum PlaybackReport {
         audio_end_ms: u32,
     },
     /// Confirm that a response has fully drained from the device.
+    #[non_exhaustive]
     Finished {
         /// Response reference.
         response: ResponseRef,
@@ -1068,4 +1198,26 @@ pub enum PlaybackReport {
         /// Measured audible tail.
         audible_tail_ms: Option<f64>,
     },
+}
+impl PlaybackReport {
+    /// Report that playback of an output stopped after `audio_end_ms`.
+    pub fn interrupted(output: OutputRef, audio_end_ms: u32) -> Self {
+        Self::Interrupted {
+            output,
+            audio_end_ms,
+        }
+    }
+    /// Report that a response has fully drained from the device, with the
+    /// measured total played time and audible tail when known.
+    pub fn finished(
+        response: ResponseRef,
+        played_ms: Option<f64>,
+        audible_tail_ms: Option<f64>,
+    ) -> Self {
+        Self::Finished {
+            response,
+            played_ms,
+            audible_tail_ms,
+        }
+    }
 }

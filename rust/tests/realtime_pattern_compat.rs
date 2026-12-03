@@ -52,10 +52,7 @@ fn rest_patterns_and_root_exports_compile() {
 #[test]
 fn applications_can_build_events_for_tests() {
     use rimelabs_sdk::{Review, ReviewDecision, TurnDetection};
-    let detection = TurnDetection {
-        interrupt_min_words: Some(2),
-        ..TurnDetection::default()
-    };
+    let detection = TurnDetection::default().with_interrupt_min_words(2);
     assert_eq!(detection.interrupt_min_words, Some(2));
 
     let mut event = SessionEvent::new(

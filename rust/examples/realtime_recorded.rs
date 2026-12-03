@@ -31,10 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .chain(std::iter::repeat(&silence[..]));
         for chunk in chunks {
             session
-                .send_audio(AudioChunk {
-                    data: chunk.to_vec().into(),
-                    format: PcmFormat::default(),
-                })
+                .send_audio(AudioChunk::new(chunk.to_vec(), PcmFormat::default()))
                 .await?;
             tokio::time::sleep(Duration::from_millis(40)).await;
         }

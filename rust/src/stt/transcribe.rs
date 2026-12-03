@@ -46,6 +46,7 @@ impl TranscribeOptions {
 
 /// A completed whole-recording transcription.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Transcription {
     /// Final text; silence may produce an empty string.
     pub text: String,
@@ -53,6 +54,17 @@ pub struct Transcription {
     pub language: String,
     /// Service request identity, when supplied.
     pub request_id: Option<String>,
+}
+impl Transcription {
+    /// Build a result without a request ID, for example in tests. Set
+    /// `request_id` afterwards.
+    pub fn new(text: impl Into<String>, language: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            language: language.into(),
+            request_id: None,
+        }
+    }
 }
 
 impl Stt<'_> {
