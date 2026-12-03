@@ -1,0 +1,29 @@
+CONTRIBUTING.md
+  s_b7cd185a546708::t_d7d055c8ea82db 161-168
+go/README.md
+  s_b7cd185a546708::t_4241bc8e2672c3 382
+python/README.md
+  s_b7cd185a546708::t_407d3cc519093a 341,351-356
+rust/README.md
+  s_b7cd185a546708::t_240427308ff2f2 335,343-346
+typescript/README.md
+  s_b7cd185a546708::t_5eb2109cb4c649 361,372-375
+RELEASING.md
+  s_b7cd185a546708::t_f454edbb907b33 138-141,146-149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d38386ef64a4b5abc80c0dc042807340f05af890",
+  "prompts": {},
+  "sessions": {
+    "s_b7cd185a546708": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f6c1463-0d53-47ee-85e4-83598a1e3407",
+        "model": "unknown"
+      },
+      "human_author": "naszzz <57818535+naszzz@users.noreply.github.com>"
+    }
+  }
+}
