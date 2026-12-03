@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0-alpha.34](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.33...python-v0.1.0-alpha.34) (2026-12-03)
+
+
+### Documentation
+
+* say which API additions are not breaking changes ([#149](https://github.com/rimelabs/rime-sdk/issues/149)) ([2ae520f](https://github.com/rimelabs/rime-sdk/commit/2ae520fef11c699556917f85dbe34ed3da6be9f3))
+
 ## [0.1.0-alpha.33](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.32...python-v0.1.0-alpha.33) (2026-12-03)
 
 

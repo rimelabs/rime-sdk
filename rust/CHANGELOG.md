@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0-alpha.22](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.21...rust-v0.1.0-alpha.22) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **rust:** Rust only; Python, TypeScript, and Go need no changes. Rust code can no longer build AudioChunk, PcmFormat, PronunciationEntry, ToolDefinition, TurnDetection, TurnDetectionUpdate, RealtimeTimeouts, ReviewSettings, Transcription, WordTimestamp, TimestampStatus, TimestampResult, or the HistoryItem, PlaybackReport, and TranscriptionUpdate variants with literals. Use the constructors instead, such as AudioChunk::new(data, format), HistoryItem::message(role, text), PlaybackReport::finished(response, played, tail), and TurnDetection::default().with_interrupt_min_words(2). Add `..` to patterns on HistoryItem, PlaybackReport, and TranscriptionUpdate variants, and a wildcard arm to matches on any public enum, such as TranscriptionUpdate, PrismFiller, Truncation, ReviewDecision, HistoryRole, and TranscriptionMode.
+
+### Features
+
+* **rust:** make every public struct and enum non-exhaustive ([#150](https://github.com/rimelabs/rime-sdk/issues/150)) ([b15f085](https://github.com/rimelabs/rime-sdk/commit/b15f0857020901a580b2dc9538e77d10e9a8b509))
+
 ## [0.1.0-alpha.21](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.20...rust-v0.1.0-alpha.21) (2026-12-03)
 
 
