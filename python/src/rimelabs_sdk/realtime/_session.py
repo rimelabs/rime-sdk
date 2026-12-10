@@ -37,6 +37,7 @@ from ._history import history_id, item_settings
 from ._review import Reviews
 from ._settings import (
     InterruptionPolicies,
+    added_line_setting,
     context_terms_setting,
     custom_lexicon_setting,
     speed_setting,
@@ -497,6 +498,8 @@ class RealtimeSession:
         tools: Sequence[t.ToolDefinition] | None = None,
         context_terms: Sequence[str] | None = None,
         custom_lexicon: Sequence[t.PronunciationEntry] | None = None,
+        barge_in_opener: t.AddedLineSetting | None = None,
+        empty_reply: t.AddedLineSetting | None = None,
         voice: str | None = None,
         interrupt_on_speech: bool | None = None,
         speed: float | None = None,
@@ -532,6 +535,10 @@ class RealtimeSession:
             settings["context_terms"] = context_terms_setting(context_terms)
         if custom_lexicon is not None:
             settings["custom_lexicon"] = custom_lexicon_setting(custom_lexicon)
+        if barge_in_opener is not None:
+            settings["barge_in_opener"] = added_line_setting(barge_in_opener, "barge_in_opener")
+        if empty_reply is not None:
+            settings["empty_reply"] = added_line_setting(empty_reply, "empty_reply")
         if speed is not None:
             settings["speed"] = speed_setting(speed)
         if turn_detection is not None:
@@ -997,6 +1004,8 @@ class RealtimeSession:
                 truncation=view.truncation,
                 request_id=view.request_id,
                 response_metadata=view.response_metadata,
+                barge_in_opener=view.barge_in_opener,
+                empty_reply=view.empty_reply,
                 context_terms=view.context_terms,
                 custom_lexicon=view.custom_lexicon,
             )

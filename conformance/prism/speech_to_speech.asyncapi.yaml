@@ -450,7 +450,7 @@ components:
                 type:
                   const: auto
                 instructions:
-                  $ref: '#/components/schemas/fillerText'
+                  $ref: '#/components/schemas/lineText'
             - type: object
               required: [type, text]
               additionalProperties: false
@@ -458,7 +458,7 @@ components:
                 type:
                   const: text
                 text:
-                  $ref: '#/components/schemas/fillerText'
+                  $ref: '#/components/schemas/lineText'
             - type: object
               required: [type]
               additionalProperties: false
@@ -472,10 +472,33 @@ components:
       # Match Rust Unicode White_Space across Python and JavaScript validators.
       pattern: '[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
 
-    fillerText:
+    lineText:
       allOf:
       - $ref: '#/components/schemas/nonBlankText'
       maxLength: 500
+
+    addedLineSetting:
+      oneOf:
+        - type: object
+          required: [type]
+          additionalProperties: false
+          properties:
+            type:
+              const: auto
+        - type: object
+          required: [type, text]
+          additionalProperties: false
+          properties:
+            type:
+              const: text
+            text:
+              $ref: '#/components/schemas/lineText'
+        - type: object
+          required: [type]
+          additionalProperties: false
+          properties:
+            type:
+              const: none
 
     turnDetection:
       type: object
@@ -557,6 +580,10 @@ components:
           default: []
           items:
             $ref: '#/components/schemas/pronunciationEntry'
+        barge_in_opener:
+          $ref: '#/components/schemas/addedLineSetting'
+        empty_reply:
+          $ref: '#/components/schemas/addedLineSetting'
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
@@ -668,6 +695,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/pronunciationEntry'
+        barge_in_opener:
+          $ref: '#/components/schemas/addedLineSetting'
+        empty_reply:
+          $ref: '#/components/schemas/addedLineSetting'
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
@@ -1926,7 +1957,7 @@ components:
           - const: say
         timeout_line:
           allOf:
-          - $ref: '#/components/schemas/fillerText'
+          - $ref: '#/components/schemas/lineText'
       if:
         properties:
           on_timeout:

@@ -1,3 +1,4 @@
+mod added_lines;
 mod context_terms_and_lexicon;
 mod conversation;
 mod errors;

@@ -7,6 +7,7 @@ import type {
   TurnDetectionUpdate,
   Review,
   ReviewDecision,
+  AddedLineSetting,
 } from "./types.js";
 import type { SessionSettings, TurnSettings } from "./protocol.js";
 import { snapshot, type PronunciationEntry } from "../tts/lexicon.js";
@@ -123,21 +124,12 @@ export function reviewSettings(
     !["stop", "speak", "say"].includes(policy.action)
   )
     throw new RimeInputError("review.onTimeout must be stop, speak, or say");
-  if (policy.action === "say") {
-    if (
-      typeof policy.text !== "string" ||
-      !/\P{White_Space}/u.test(policy.text) ||
-      [...policy.text].length > 500
-    )
-      throw new RimeInputError(
-        "review timeout text must be nonblank and at most 500 characters",
-      );
+  if (policy.action === "say")
     return {
       timeout_ms: timeout,
       on_timeout: "say",
-      timeout_line: toolString(policy.text),
+      timeout_line: lineText(policy.text, "review timeout text"),
     };
-  }
   if ("text" in policy && policy.text !== undefined)
     throw new RimeInputError("Only say accepts timeout text");
   return { timeout_ms: timeout, on_timeout: policy.action };
@@ -205,27 +197,61 @@ function fillerSettings(value: PrismFiller): PrismFiller {
     throw new RimeInputError(
       "Prism filler has fields not allowed for its type",
     );
-  const text = field === null ? undefined : value[field];
-  if (kind === "text" || text !== undefined) {
-    // Rust str::trim uses Unicode White_Space, which differs from JS trim.
-    if (
-      typeof text !== "string" ||
-      !/\P{White_Space}/u.test(text) ||
-      [...text].length > 500
-    )
-      throw new RimeInputError(
-        "Prism filler text must be nonblank and at most 500 characters",
-      );
-    // Unicode mode matches lone surrogates but preserves valid UTF-16 pairs.
-    if (/[\uD800-\uDFFF]/u.test(text))
-      throw new RimeInputError("Prism filler text must be valid UTF-8");
-  }
+  const given = field === null ? undefined : value[field];
+  const text =
+    kind === "text" || given !== undefined
+      ? lineText(given, "Prism filler text")
+      : undefined;
   if (kind === "text") return { type: "text", text: text as string };
   if (kind === "auto")
     return text === undefined
       ? { type: "auto" }
       : { type: "auto", instructions: text };
   return { type: "none" };
+}
+
+/** Encode an added line with the same local checks as a filler's; Prism
+ * owns the contract and refuses anything else outside it. */
+export function addedLineSetting(
+  value: AddedLineSetting,
+  name: string,
+): NonNullable<SessionSettings["barge_in_opener"]> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError(`${name} must be an added line object`);
+  const kind = value.type;
+  // unknown only describes what Prism reported; it is not a setting.
+  if (kind !== "auto" && kind !== "text" && kind !== "none")
+    throw new RimeInputError(`${name} type must be auto, text, or none`);
+  if (
+    Object.entries(value).some(
+      ([key, item]) =>
+        item !== undefined &&
+        key !== "type" &&
+        (key !== "text" || kind !== "text"),
+    )
+  )
+    throw new RimeInputError(`${name} has fields not allowed for its type`);
+  return kind === "text"
+    ? { type: kind, text: lineText(value.text, `${name} text`) }
+    : { type: kind };
+}
+
+/** Text Prism says as given, under its one rule for filler, review and added
+ * lines: nonblank, at most 500 Unicode scalar values, and valid UTF-8. */
+function lineText(value: unknown, name: string): string {
+  // Rust str::trim uses Unicode White_Space, which differs from JS trim.
+  if (
+    typeof value !== "string" ||
+    !/\P{White_Space}/u.test(value) ||
+    [...value].length > 500
+  )
+    throw new RimeInputError(
+      `${name} must be nonblank and at most 500 characters`,
+    );
+  // Unicode mode matches lone surrogates but preserves valid UTF-16 pairs.
+  if (/[\uD800-\uDFFF]/u.test(value))
+    throw new RimeInputError(`${name} must be valid UTF-8`);
+  return value;
 }
 
 export function toolSettings(

@@ -10,6 +10,7 @@ import { RealtimeSession } from "./session.js";
 import { RealtimeConnection } from "./transport.js";
 import type { RealtimeConnectOptions, RealtimeTimeouts } from "./types.js";
 import {
+  addedLineSetting,
   contextTermsSetting,
   customLexiconSetting,
   toolSettings,
@@ -107,6 +108,13 @@ export class Realtime {
       settings.context_terms = contextTermsSetting(options.contextTerms);
     if (options.customLexicon !== undefined)
       settings.custom_lexicon = customLexiconSetting(options.customLexicon);
+    if (options.bargeInOpener !== undefined)
+      settings.barge_in_opener = addedLineSetting(
+        options.bargeInOpener,
+        "bargeInOpener",
+      );
+    if (options.emptyReply !== undefined)
+      settings.empty_reply = addedLineSetting(options.emptyReply, "emptyReply");
     if (options.truncation !== undefined)
       settings.truncation = truncationSettings(options.truncation);
     if (options.speed !== undefined)

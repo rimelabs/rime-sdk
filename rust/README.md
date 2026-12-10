@@ -793,6 +793,50 @@ A supplied list replaces the whole list; an empty one clears it.
 `SessionInfo::context_terms` and `SessionInfo::custom_lexicon` are the lists
 Prism confirmed, or `None` on a server that does not publish them.
 
+### Barge-in opener and empty reply
+
+Available in the next SDK release, with a Prism release that takes these
+fields. Older releases refuse them with `invalid_client_event`, so the SDK sends
+each only when you set it.
+
+Prism adds two lines of its own to a spoken reply. After the caller cuts a reply
+off, the next one opens with a short line such as "Hmm.". When the model writes
+nothing and calls no tool, the reply says "Sorry, could you say that again?".
+`barge_in_opener` and `empty_reply` choose each line:
+
+- `AddedLineSetting::Auto`: Prism's line, in the session's language. The default.
+- `AddedLineSetting::Text(line)`: this line, said as given. Nonblank, at most
+  500 characters.
+- `AddedLineSetting::None`: no line. A reply with nothing to say then completes
+  with empty text and no audio; after a barge-in it says only the opener.
+
+```rust,no_run
+use rimelabs_sdk::{
+    AddedLineSetting, Client, Error, RealtimeConnectOptions, RealtimeUpdateOptions,
+};
+
+async fn connect_with_lines(client: &Client) -> Result<(), Error> {
+    let session = client
+        .realtime()
+        .connect(
+            RealtimeConnectOptions::default()
+                .barge_in_opener(AddedLineSetting::Text("Sorry, go ahead.".into()))
+                .empty_reply(AddedLineSetting::None),
+        )
+        .await?;
+    let info = session
+        .update(RealtimeUpdateOptions::default().empty_reply(AddedLineSetting::Auto))
+        .await?;
+    println!("{:?} {:?}", info.barge_in_opener, info.empty_reply);
+    Ok(())
+}
+```
+
+Any update can change either line; a reply keeps the settings in force when it
+starts. `SessionInfo::barge_in_opener` and `SessionInfo::empty_reply` are the
+lines Prism confirmed, `Auto` from a server that does not publish them, and
+`Unknown` for a type this SDK release does not know, which cannot be sent.
+
 ### Conversation runner and examples
 
 `ConversationRunner::new(session, source, playback)` accepts application-owned

@@ -9,6 +9,7 @@ from ._conversation import (
 )
 from ._session import RealtimeSession, ResponseHold
 from ._types import (
+    AddedLineSetting,
     Allow,
     AudioChunk,
     AudioDelta,
@@ -76,6 +77,7 @@ from ._types import (
 )
 
 __all__ = [
+    "AddedLineSetting",
     "Allow",
     "AudioChunk",
     "AudioDelta",
