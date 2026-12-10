@@ -22,6 +22,11 @@ func rtText(s string, limit int) error {
 	return nil
 }
 
+// rtLineText checks text Prism says or has the model follow: a filler, a
+// review timeout line or an added line. Prism holds the same rule and has the
+// final say.
+func rtLineText(s string) error { return rtText(s, 500) }
+
 func rtInputText(s string) error {
 	if !utf8.ValidString(s) || strings.TrimSpace(s) == "" {
 		return failure(ErrInput, "text must be valid, nonblank UTF-8")
@@ -144,9 +149,9 @@ func rtTools(tools []ToolDefinition) ([]any, error) {
 			case "none":
 				valid = f.Text == "" && f.Instructions == ""
 			case "text":
-				valid = f.Instructions == "" && rtText(f.Text, 500) == nil
+				valid = f.Instructions == "" && rtLineText(f.Text) == nil
 			case "auto":
-				valid = f.Text == "" && (f.Instructions == "" || rtText(f.Instructions, 500) == nil)
+				valid = f.Text == "" && (f.Instructions == "" || rtLineText(f.Instructions) == nil)
 			}
 			if !valid {
 				return nil, failure(ErrInput, "invalid tool filler")
@@ -181,6 +186,32 @@ func rtCustomLexicon(lexicon []PronunciationEntry) ([]rtObject, error) {
 		wire = append(wire, rtObject{"spelling": entry.Spelling, "pronunciation": entry.Pronunciation})
 	}
 	return wire, nil
+}
+
+// rtAddedLines puts the added line settings the caller set into settings,
+// with the same checks as a tool's PrismFiller. Unset ones stay out, since
+// older Prism releases refuse these fields.
+func rtAddedLines(settings rtObject, bargeInOpener, emptyReply *AddedLineSetting) error {
+	for _, line := range []struct {
+		key, option string
+		setting     *AddedLineSetting
+	}{{"barge_in_opener", "BargeInOpener", bargeInOpener}, {"empty_reply", "EmptyReply", emptyReply}} {
+		if line.setting == nil {
+			continue
+		}
+		valid := false
+		switch line.setting.Type {
+		case "auto", "none":
+			valid = line.setting.Text == ""
+		case "text":
+			valid = rtLineText(line.setting.Text) == nil
+		}
+		if !valid {
+			return failure(ErrInput, line.option+" must be auto, none, or text with a nonblank line of at most 500 characters")
+		}
+		settings[line.key] = *line.setting
+	}
+	return nil
 }
 
 func rtTruncation(value Truncation) (any, error) {
@@ -239,6 +270,9 @@ func rtPatch(o RealtimeUpdateOptions) (rtObject, error) {
 			return nil, err
 		}
 		settings["custom_lexicon"] = lexicon
+	}
+	if err := rtAddedLines(settings, o.BargeInOpener, o.EmptyReply); err != nil {
+		return nil, err
 	}
 	detection := rtObject{}
 	if o.InterruptOnSpeech != nil {
@@ -405,6 +439,9 @@ func rtSettings(o RealtimeConnectOptions) (string, rtObject, RealtimeTimeouts, e
 			return "", nil, t, err
 		}
 		settings["custom_lexicon"] = lexicon
+	}
+	if err := rtAddedLines(settings, o.BargeInOpener, o.EmptyReply); err != nil {
+		return "", nil, t, err
 	}
 	for k, v := range map[string]string{"voice": o.Voice, "instructions": o.Instructions} {
 		if v != "" {

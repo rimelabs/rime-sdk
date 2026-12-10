@@ -102,6 +102,17 @@ type Truncation struct {
 	Ratio float64
 }
 
+// AddedLineSetting says what Prism says for a line it adds to a spoken reply
+// on its own. Type "auto" is Prism's line, in the session's language, and the
+// default; "text" is Text, said as given; "none" is no line. Text is only for
+// "text": nonblank and at most 500 characters. Session info holds Type
+// "unknown" for a type this SDK release does not recognize, which cannot be
+// sent.
+type AddedLineSetting struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
 // PrismFiller selects none, text, or auto speech during a tool call.
 type PrismFiller struct {
 	Type         string `json:"type"`
@@ -142,6 +153,14 @@ type RealtimeConnectOptions struct {
 	// keys up to 64 characters without the prism_ prefix, values up to 512.
 	// Change them with SetResponseMetadata.
 	ResponseMetadata map[string]string
+	// BargeInOpener is what a spoken reply opens with after the caller cut the
+	// previous one off; Prism's auto line is short, such as "Hmm.". EmptyReply
+	// is what a spoken reply says when the model wrote nothing and called no
+	// tool; auto is "Sorry, could you say that again?". With EmptyReply "none",
+	// such a reply completes with empty text and no audio, and after a barge-in
+	// says only the opener. A reply keeps the settings in force when it starts.
+	// Nil sends nothing, since older Prism releases refuse these fields.
+	BargeInOpener, EmptyReply *AddedLineSetting
 	// ContextTerms are words and phrases speech-to-text favors in the caller's
 	// turns, such as "Skyvale". Nil sends none, since older Prism releases refuse it.
 	ContextTerms []string
@@ -213,6 +232,8 @@ type RealtimeUpdateOptions struct {
 	Tools             []ToolDefinition
 	ContextTerms      []string
 	CustomLexicon     []PronunciationEntry
+	BargeInOpener     *AddedLineSetting
+	EmptyReply        *AddedLineSetting
 	Voice             *string
 	InterruptOnSpeech *bool
 }
@@ -243,6 +264,9 @@ type SessionInfo struct {
 	// ClientEndsTurns is true when the client starts and ends each user turn;
 	// Prism then detects none.
 	ClientEndsTurns bool
+	// BargeInOpener and EmptyReply are the added lines Prism last confirmed. A
+	// server that does not publish them uses auto, so they read as auto then.
+	BargeInOpener, EmptyReply AddedLineSetting
 	// ContextTerms holds the words speech-to-text favors, as Prism last confirmed
 	// them; nil when the server does not publish them.
 	ContextTerms []string

@@ -266,6 +266,22 @@ pub enum PrismFiller {
     /// Generated speech with optional instructions, at most 500 scalar values.
     Auto(Option<String>),
 }
+/// What Prism says for a line it adds to a spoken reply on its own: the
+/// barge-in opener or the empty-reply line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AddedLineSetting {
+    /// Prism's line, in the session's language. The default.
+    #[default]
+    Auto,
+    /// This line, said as given: nonblank, at most 500 Unicode scalar values.
+    Text(String),
+    /// No line.
+    None,
+    /// In session info, a type that this SDK release does not recognize. It
+    /// cannot be sent.
+    Unknown,
+}
 /// An application-owned function. The SDK never executes tools.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -329,6 +345,8 @@ pub struct RealtimeConnectOptions {
     pub(crate) response_metadata: Option<Labels>,
     pub(crate) context_terms: Option<Vec<String>>,
     pub(crate) custom_lexicon: Option<Vec<PronunciationEntry>>,
+    pub(crate) barge_in_opener: Option<AddedLineSetting>,
+    pub(crate) empty_reply: Option<AddedLineSetting>,
 }
 impl Default for RealtimeConnectOptions {
     fn default() -> Self {
@@ -348,6 +366,8 @@ impl Default for RealtimeConnectOptions {
             response_metadata: None,
             context_terms: None,
             custom_lexicon: None,
+            barge_in_opener: None,
+            empty_reply: None,
         }
     }
 }
@@ -435,6 +455,20 @@ impl RealtimeConnectOptions {
         self.custom_lexicon = Some(value);
         self
     }
+    /// What a spoken reply opens with after the caller cut the previous one
+    /// off; Prism's own line is short, such as "Hmm.". Omission sends nothing,
+    /// since older Prism releases refuse the field.
+    pub fn barge_in_opener(mut self, value: AddedLineSetting) -> Self {
+        self.barge_in_opener = Some(value);
+        self
+    }
+    /// What a spoken reply says when the model wrote nothing and called no
+    /// tool; Prism's own line is "Sorry, could you say that again?". Omission
+    /// sends nothing, since older Prism releases refuse the field.
+    pub fn empty_reply(mut self, value: AddedLineSetting) -> Self {
+        self.empty_reply = Some(value);
+        self
+    }
 }
 /// Partial settings for an existing session. Omitted fields keep their values.
 #[derive(Clone, Debug, Default)]
@@ -445,6 +479,8 @@ pub struct RealtimeUpdateOptions {
     pub(crate) tools: Option<Vec<ToolDefinition>>,
     pub(crate) context_terms: Option<Vec<String>>,
     pub(crate) custom_lexicon: Option<Vec<PronunciationEntry>>,
+    pub(crate) barge_in_opener: Option<AddedLineSetting>,
+    pub(crate) empty_reply: Option<AddedLineSetting>,
     pub(crate) voice: Option<String>,
     pub(crate) interrupt: Option<bool>,
     pub(crate) truncation: Option<Truncation>,
@@ -483,6 +519,18 @@ impl RealtimeUpdateOptions {
     /// Replace the complete custom lexicon. An empty list clears it.
     pub fn custom_lexicon(mut self, value: Vec<PronunciationEntry>) -> Self {
         self.custom_lexicon = Some(value);
+        self
+    }
+    /// Change what a spoken reply opens with after the caller cut the previous
+    /// one off. A reply keeps the setting in force when it starts.
+    pub fn barge_in_opener(mut self, value: AddedLineSetting) -> Self {
+        self.barge_in_opener = Some(value);
+        self
+    }
+    /// Change what a spoken reply says when the model wrote nothing and called
+    /// no tool. A reply keeps the setting in force when it starts.
+    pub fn empty_reply(mut self, value: AddedLineSetting) -> Self {
+        self.empty_reply = Some(value);
         self
     }
     /// Change voice. An empty string selects the deployment default.
@@ -668,6 +716,12 @@ pub struct SessionInfo {
     pub response_metadata: Option<Labels>,
     /// True when the client starts and ends each user turn; Prism then detects none.
     pub client_ends_turns: bool,
+    /// What a spoken reply opens with after a barge-in, as Prism last
+    /// confirmed it; `Auto` when the server does not publish it.
+    pub barge_in_opener: AddedLineSetting,
+    /// What a spoken reply with no words and no tool call says, as Prism last
+    /// confirmed it; `Auto` when the server does not publish it.
+    pub empty_reply: AddedLineSetting,
     /// The words speech-to-text favors, as Prism last confirmed them.
     pub context_terms: Option<Vec<String>>,
     /// How replies say words, as Prism last confirmed it.
@@ -700,6 +754,8 @@ impl SessionInfo {
             request_id: None,
             response_metadata: None,
             client_ends_turns: false,
+            barge_in_opener: AddedLineSetting::Auto,
+            empty_reply: AddedLineSetting::Auto,
             context_terms: None,
             custom_lexicon: None,
         }

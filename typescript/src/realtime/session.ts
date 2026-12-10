@@ -20,6 +20,7 @@ import * as p from "./protocol.js";
 import { historyId, itemSettings } from "./history.js";
 import {
   InterruptionPolicies,
+  addedLineSetting,
   contextTermsSetting,
   customLexiconSetting,
   toolSettings,
@@ -588,6 +589,13 @@ export class RealtimeSession {
       settings.context_terms = contextTermsSetting(options.contextTerms);
     if (options.customLexicon !== undefined)
       settings.custom_lexicon = customLexiconSetting(options.customLexicon);
+    if (options.bargeInOpener !== undefined)
+      settings.barge_in_opener = addedLineSetting(
+        options.bargeInOpener,
+        "bargeInOpener",
+      );
+    if (options.emptyReply !== undefined)
+      settings.empty_reply = addedLineSetting(options.emptyReply, "emptyReply");
     if (options.interruptOnSpeech !== undefined) {
       if (typeof options.interruptOnSpeech !== "boolean")
         throw new RimeInputError("interruptOnSpeech must be a boolean");
@@ -1149,6 +1157,8 @@ export class RealtimeSession {
           truncation: view.truncation,
           requestId: view.requestId,
           responseMetadata: view.responseMetadata,
+          bargeInOpener: view.bargeInOpener,
+          emptyReply: view.emptyReply,
           contextTerms: view.contextTerms,
           customLexicon: view.customLexicon,
         });

@@ -129,6 +129,22 @@ pub(super) fn review_settings(value: &ReviewSettings) -> Result<Value, Error> {
     };
     Ok(result)
 }
+/// An added line in its wire form. The SDK checks the text as it checks a
+/// filler's; Prism stays the authority on it.
+pub(super) fn added_line(name: &str, value: &AddedLineSetting) -> Result<Value, Error> {
+    match value {
+        AddedLineSetting::Auto => Ok(json!({"type": "auto"})),
+        AddedLineSetting::Text(line) => {
+            text(line, 500)?;
+            Ok(json!({"type": "text", "text": line}))
+        }
+        AddedLineSetting::None => Ok(json!({"type": "none"})),
+        AddedLineSetting::Unknown => Err(Error::new(
+            ErrorKind::Input,
+            format!("{name} must be auto, text or none"),
+        )),
+    }
+}
 /// The entries in order and unchanged. Prism refuses an update over its limits
 /// or with bad X-SAMPA.
 fn custom_lexicon_settings(entries: &[PronunciationEntry]) -> Value {
@@ -169,6 +185,12 @@ pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     }
     if !detection.as_object().expect("detection object").is_empty() {
         result["turn_detection"] = detection;
+    }
+    if let Some(value) = &o.barge_in_opener {
+        result["barge_in_opener"] = added_line("barge_in_opener", value)?
+    }
+    if let Some(value) = &o.empty_reply {
+        result["empty_reply"] = added_line("empty_reply", value)?
     }
     Ok(result)
 }
@@ -273,6 +295,13 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
     }
     if let Some(entries) = &o.custom_lexicon {
         result["custom_lexicon"] = custom_lexicon_settings(entries)
+    }
+    // Older Prism releases refuse undeclared fields, so send these only when set.
+    if let Some(value) = &o.barge_in_opener {
+        result["barge_in_opener"] = added_line("barge_in_opener", value)?
+    }
+    if let Some(value) = &o.empty_reply {
+        result["empty_reply"] = added_line("empty_reply", value)?
     }
     for (key, value) in [("voice", &o.voice), ("instructions", &o.instructions)] {
         if let Some(s) = value {

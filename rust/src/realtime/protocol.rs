@@ -137,6 +137,27 @@ fn custom_lexicon(value: &Value) -> Result<Vec<crate::PronunciationEntry>, Error
         })
         .collect()
 }
+/// An added line as Prism confirmed it. Absent reads as auto, as Prism does,
+/// and a type this release does not know as unknown. Prism owns the text
+/// rules, so the text is kept as sent.
+fn added_line(view: &Map<String, Value>, name: &str) -> Result<AddedLineSetting, Error> {
+    let Some(value) = view.get(name) else {
+        return Ok(AddedLineSetting::Auto);
+    };
+    let field = format!("session.{name}");
+    let setting = value.as_object().ok_or_else(|| invalid(&field))?;
+    match setting.get("type").and_then(Value::as_str) {
+        Some("auto") => Ok(AddedLineSetting::Auto),
+        Some("text") => setting
+            .get("text")
+            .and_then(Value::as_str)
+            .map(|text| AddedLineSetting::Text(text.to_owned()))
+            .ok_or_else(|| invalid(&format!("{field}.text"))),
+        Some("none") => Ok(AddedLineSetting::None),
+        Some(_) => Ok(AddedLineSetting::Unknown),
+        None => Err(invalid(&format!("{field}.type"))),
+    }
+}
 fn strings(value: &Value) -> Result<Vec<String>, Error> {
     value
         .as_array()
@@ -215,6 +236,8 @@ fn view(v: &Value) -> Result<SessionInfo, Error> {
         request_id: optional(&v["request_id"])?,
         response_metadata: None,
         client_ends_turns: false,
+        barge_in_opener: added_line(o, "barge_in_opener")?,
+        empty_reply: added_line(o, "empty_reply")?,
         context_terms: o.get("context_terms").map(context_terms).transpose()?,
         custom_lexicon: o.get("custom_lexicon").map(custom_lexicon).transpose()?,
     };

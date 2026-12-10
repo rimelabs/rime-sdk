@@ -35,6 +35,8 @@ export interface SessionSettings {
   }[];
   context_terms?: string[];
   custom_lexicon?: { spelling: string; pronunciation: string }[];
+  barge_in_opener?: { type: "auto" | "none" } | { type: "text"; text: string };
+  empty_reply?: SessionSettings["barge_in_opener"];
   voice?: string;
   instructions?: string;
   prism_response_metadata?: t.Labels;
@@ -68,6 +70,8 @@ export interface SessionPatch {
   tools?: SessionSettings["tools"];
   context_terms?: SessionSettings["context_terms"];
   custom_lexicon?: SessionSettings["custom_lexicon"];
+  barge_in_opener?: SessionSettings["barge_in_opener"];
+  empty_reply?: SessionSettings["empty_reply"];
   turn_detection?: Partial<TurnSettings>;
 }
 export interface SessionView {
@@ -79,6 +83,8 @@ export interface SessionView {
   id: string;
   requestId: string | null;
   responseMetadata: t.Labels | null;
+  bargeInOpener: t.AddedLineSetting;
+  emptyReply: t.AddedLineSetting;
   contextTerms: readonly string[] | null;
   customLexicon: readonly PronunciationEntry[] | null;
   voice: string;
@@ -387,6 +393,19 @@ function receivedReview(value: unknown): t.ReviewSettings {
     onTimeout: Object.freeze({ action: review.on_timeout as "stop" | "speak" }),
   });
 }
+const AUTO_LINE: t.AddedLineSetting = Object.freeze({ type: "auto" });
+/** Prism echoes both added lines; one an older server leaves out reads as
+ * `auto`, the line that server says. A type this SDK does not know reads as
+ * `unknown`. Text is kept as sent: Prism, not the SDK, owns its limits. */
+function receivedAddedLine(value: unknown, field: string): t.AddedLineSetting {
+  if (value === undefined) return AUTO_LINE;
+  const line = object(value, field);
+  const type = string(line.type, `${field}.type`);
+  if (type === "auto" || type === "none") return Object.freeze({ type });
+  if (type === "text")
+    return Object.freeze({ type, text: string(line.text, `${field}.text`) });
+  return Object.freeze({ type: "unknown" });
+}
 function contextTerms(value: unknown): readonly string[] {
   if (!Array.isArray(value)) invalid("session.context_terms");
   return Object.freeze(
@@ -506,6 +525,11 @@ function session(value: unknown): SessionView {
               "session.prism_response_metadata",
             ),
           ),
+    bargeInOpener: receivedAddedLine(
+      view.barge_in_opener,
+      "session.barge_in_opener",
+    ),
+    emptyReply: receivedAddedLine(view.empty_reply, "session.empty_reply"),
     contextTerms:
       view.context_terms === undefined
         ? null

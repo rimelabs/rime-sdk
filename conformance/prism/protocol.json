@@ -2424,6 +2424,194 @@
     "expected_kind": "session.updated"
   },
   {
+    "name": "session added lines on creation",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "text",
+          "text": "Sorry, go ahead."
+        },
+        "empty_reply": {
+          "type": "none"
+        }
+      }
+    },
+    "expected_kind": "session.created",
+    "expected_barge_in_opener": {
+      "type": "text",
+      "text": "Sorry, go ahead."
+    },
+    "expected_empty_reply": {
+      "type": "none"
+    }
+  },
+  {
+    "name": "session added lines on update",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "none"
+        },
+        "empty_reply": {
+          "type": "text",
+          "text": "Sorry, I missed that."
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "none"
+    },
+    "expected_empty_reply": {
+      "type": "text",
+      "text": "Sorry, I missed that."
+    }
+  },
+  {
+    "name": "session added lines omitted by older servers read as auto",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "auto"
+    },
+    "expected_empty_reply": {
+      "type": "auto"
+    }
+  },
+  {
+    "name": "session added line with a future type",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "instructions",
+          "instructions": "Apologize briefly."
+        },
+        "empty_reply": {
+          "type": "auto"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "unknown"
+    },
+    "expected_empty_reply": {
+      "type": "auto"
+    }
+  },
+  {
+    "name": "session added line keeps known fields beside future ones",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "text",
+          "text": "Sorry, go ahead.",
+          "future_server_field": true
+        },
+        "empty_reply": {
+          "type": "none",
+          "future_server_field": true
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "text",
+      "text": "Sorry, go ahead."
+    },
+    "expected_empty_reply": {
+      "type": "none"
+    }
+  },
+  {
+    "name": "null session added line",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "string session added line",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "empty_reply": "none"
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session added line without a type",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "empty_reply": {
+          "text": "Sorry?"
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session added line with a nonstring type",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": 1
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session text added line without text",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "text"
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session text added line with nonstring text",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "empty_reply": {
+          "type": "text",
+          "text": 1
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
     "name": "session context terms and custom lexicon on creation",
     "event": {
       "type": "session.created",

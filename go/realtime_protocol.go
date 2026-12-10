@@ -156,6 +156,32 @@ func rtLabels(metadata rtObject) map[string]string {
 	}
 	return labels
 }
+
+// addedLine reads an added line setting as Prism confirmed it. Absent reads
+// as auto, as Prism reads it, and a type this release does not recognize as
+// "unknown". Prism owns the text rule, so the text is kept as sent.
+func (decoder *rtDecoder) addedLine(view rtObject, key string) AddedLineSetting {
+	value, present := view[key]
+	if !present {
+		return AddedLineSetting{Type: "auto"}
+	}
+	setting, ok := value.(map[string]any)
+	if !ok {
+		decoder.bad("session." + key)
+	}
+	kind, ok := setting["type"].(string)
+	if !ok {
+		decoder.bad("session." + key + ".type")
+	}
+	result := AddedLineSetting{Type: rtEnum(kind, "auto", "text", "none")}
+	if result.Type == "text" {
+		if result.Text, ok = setting["text"].(string); !ok {
+			decoder.bad("session." + key + ".text")
+		}
+	}
+	return result
+}
+
 func rtEnum(s string, values ...string) string {
 	for _, v := range values {
 		if s == v {
@@ -192,7 +218,7 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 			policy = ReviewTimeoutSpeak{}
 		case "say":
 			text := decoder.string(review["timeout_line"])
-			if rtText(text, 500) != nil {
+			if rtLineText(text) != nil {
 				decoder.bad("session.prism_review.timeout_line")
 			}
 			policy = ReviewTimeoutSay{Text: text}
@@ -228,6 +254,8 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 	if v, ok := o["prism_response_metadata"]; ok {
 		s.ResponseMetadata = rtLabels(decoder.object(v))
 	}
+	s.BargeInOpener = decoder.addedLine(o, "barge_in_opener")
+	s.EmptyReply = decoder.addedLine(o, "empty_reply")
 	if v, ok := o["context_terms"]; ok {
 		terms, ok := v.([]any)
 		if !ok {

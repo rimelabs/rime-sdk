@@ -769,6 +769,49 @@ A supplied slice replaces the whole list; a non-nil empty slice clears it.
 confirmed, empty but not `nil` when cleared, and `nil` on a server that does not
 publish them.
 
+### Barge-in opener and empty reply
+
+Prism adds two lines of its own to a spoken reply: an opener after the caller
+cut the previous reply off, such as "Hmm.", and a fallback when the model wrote
+nothing and called no tool, "Sorry, could you say that again?".
+`BargeInOpener` and `EmptyReply` choose each one with an `AddedLineSetting`:
+
+| `Type` | Line |
+| --- | --- |
+| `"auto"` | Prism's line, in the session's language. The default. |
+| `"text"` | `Text`, said as given: nonblank, at most 500 characters. |
+| `"none"` | No line. An empty reply completes with empty text and no audio. |
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
+    BargeInOpener: &rime.AddedLineSetting{Type: "text", Text: "Sorry, go ahead."},
+    EmptyReply:    &rime.AddedLineSetting{Type: "none"},
+})
+if err != nil {
+    return err
+}
+info, err := session.Update(ctx, rime.RealtimeUpdateOptions{
+    EmptyReply: &rime.AddedLineSetting{Type: "text", Text: "Sorry, I missed that."},
+})
+if err != nil {
+    return err
+}
+fmt.Println(info.EmptyReply.Text) // Sorry, I missed that.
+```
+
+A reply keeps the settings in force when it starts. After a barge-in with
+`EmptyReply` `"none"`, an empty reply says only the opener, which is spoken
+before the reply is known to be empty.
+
+Available in the next SDK release, with a Prism release that takes these
+fields. Older releases refuse them with `invalid_client_event`, so the SDK sends
+each only when it is not `nil`. Prism also refuses a bad setting with
+`invalid_client_event`, and the update changes nothing; the SDK checks the same
+rules first and returns `ErrInput`.
+`SessionInfo.BargeInOpener` and `SessionInfo.EmptyReply` are the settings Prism
+confirmed, `"auto"` on a server that does not publish them, and `"unknown"` for
+a type this SDK release does not recognize.
+
 ### Conversation runner and examples
 
 `ConversationRunner` accepts application-owned `ConversationSource` and

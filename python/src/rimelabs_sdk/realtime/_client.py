@@ -32,6 +32,7 @@ from ._protocol import SessionSettings, truncation_settings
 from ._protocol import response_metadata as _response_metadata
 from ._session import RealtimeSession
 from ._settings import (
+    added_line_setting,
     context_terms_setting,
     custom_lexicon_setting,
     review_settings,
@@ -40,6 +41,7 @@ from ._settings import (
     turn_settings,
 )
 from ._types import (
+    AddedLineSetting,
     JsonValue,
     Labels,
     RealtimeTimeouts,
@@ -179,6 +181,8 @@ class Realtime:
         tools: Sequence[ToolDefinition] = (),
         context_terms: Sequence[str] | None = None,
         custom_lexicon: Sequence[PronunciationEntry] | None = None,
+        barge_in_opener: AddedLineSetting | None = None,
+        empty_reply: AddedLineSetting | None = None,
         interrupt_on_speech: bool = True,
         turn_detection: TurnDetection | None = None,
         client_ends_turns: bool = False,
@@ -208,6 +212,11 @@ class Realtime:
         request_id is sent as the upgrade's x-request-id. It must be nonblank printable ASCII, or
         connect raises RimeInputError. Prism replaces IDs longer than 128 characters.
         A gateway can replace shorter IDs too. info.request_id reports the ID Prism actually used.
+
+        barge_in_opener is what a spoken reply opens with after the caller cut the previous one
+        off, and empty_reply what a spoken reply says when the model wrote nothing and called no
+        tool. Omitted, each stays out of the request, since older Prism releases refuse them, and
+        Prism uses its own line. session.update can change either.
         """
         self._client._check_loop()
         self._client._check_open()
@@ -239,6 +248,10 @@ class Realtime:
             settings["context_terms"] = context_terms_setting(context_terms)
         if custom_lexicon is not None:
             settings["custom_lexicon"] = custom_lexicon_setting(custom_lexicon)
+        if barge_in_opener is not None:
+            settings["barge_in_opener"] = added_line_setting(barge_in_opener, "barge_in_opener")
+        if empty_reply is not None:
+            settings["empty_reply"] = added_line_setting(empty_reply, "empty_reply")
         if truncation is not None:
             settings["truncation"] = truncation_settings(truncation)
         if speed is not None:

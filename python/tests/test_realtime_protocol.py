@@ -67,6 +67,10 @@ def test_shared_protocol_decoding(case):
             assert result.payload.session.custom_lexicon == (
                 None if expected is None else tuple(PronunciationEntry(**e) for e in expected)
             )
+        for name in ("barge_in_opener", "empty_reply"):
+            if f"expected_{name}" in case:
+                expected = r.AddedLineSetting(**case[f"expected_{name}"])
+                assert getattr(result.payload.session, name) == expected
         if "expected_reason" in case:
             assert isinstance(result.payload, r.ResponseEnded)
             assert result.payload.reason == case["expected_reason"]

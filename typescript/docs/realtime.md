@@ -167,6 +167,8 @@ Use `session.setResponseMetadata` to replace reply labels.
 | `tools` | No | `[]`. Each tool requires `name` and a JSON Schema `parameters` object. `description` defaults to `""`. |
 | `contextTerms` | No | Omitted sends none. Words speech-to-text favors; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
 | `customLexicon` | No | Omitted sends none. How replies say words; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
+| `bargeInOpener` | No | Omitted sends none, and Prism uses its own line. What a reply opens with after the caller cut the last one off; see [Barge-in opener and empty reply](#barge-in-opener-and-empty-reply). |
+| `emptyReply` | No | Omitted sends none, and Prism uses its own line. What a reply says when the model wrote nothing; see [Barge-in opener and empty reply](#barge-in-opener-and-empty-reply). |
 | `interruptOnSpeech` | No | `true`. Requests interruption when the server confirms user speech. |
 | `turnDetection` | No | Omitted settings use the server's turn timing defaults. |
 | `clientEndsTurns` | No | `false`. `true` makes your application start and end each user turn; see [Client-ended turns](#client-ended-turns). |
@@ -288,8 +290,9 @@ await session.continueReply(parent);
 ```
 
 `RealtimeUpdateOptions` has optional `instructions`, `tools`, `contextTerms`,
-`customLexicon`, `voice`, `interruptOnSpeech`, and `signal` fields. Omitted
-fields and `undefined` keep their values. `null` is not accepted.
+`customLexicon`, `bargeInOpener`, `emptyReply`, `voice`, `interruptOnSpeech`,
+and `signal` fields. Omitted fields and `undefined` keep their values. `null`
+is not accepted.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -339,6 +342,44 @@ say, and the update changes nothing.
 A supplied list replaces the whole list; `[]` clears it. `session.info.contextTerms`
 and `session.info.customLexicon` are the lists Prism confirmed, or `null` on a
 server that does not publish them.
+
+## Barge-in opener and empty reply
+
+Available in the next SDK release, with a Prism release that takes these
+fields. Older releases refuse them, so the SDK sends each only when you set it.
+
+Prism adds two lines of its own to a spoken reply. `bargeInOpener` is what a
+reply opens with after the caller cut the previous one off, such as "Hmm.".
+`emptyReply` is what a reply says when the model wrote nothing and called no
+tool, such as "Sorry, could you say that again?". Each takes an
+`AddedLineSetting`:
+
+- `{ type: "auto" }`: Prism's line, in the session's language. The default.
+- `{ type: "text", text: "Sorry, go ahead." }`: this line, said as given.
+  It must be nonblank and at most 500 characters.
+- `{ type: "none" }`: no line. With `emptyReply` `none`, an empty reply
+  completes with empty text and no audio; after a barge-in it says only the
+  opener.
+
+```ts
+const session = await client.realtime.connect({
+  bargeInOpener: { type: "text", text: "Sorry, go ahead." },
+  emptyReply: { type: "none" },
+});
+const info = await session.update({ emptyReply: { type: "auto" } });
+console.log(info.emptyReply); // { type: "auto" }
+```
+
+An added line arrives in `text.delta` events like the model's words, and the
+model sees it in later turns. A reply keeps the settings in force when it
+starts. The SDK throws `RimeInputError` before sending another type, or blank
+or overlong text. Prism has the final say: it refuses a setting outside its
+contract with `RimeRealtimeError` code `invalid_client_event`, and the update
+changes nothing.
+
+`session.info.bargeInOpener` and `session.info.emptyReply` are the settings
+Prism confirmed. A server that does not publish them reads as `auto`, and a
+type this SDK release does not know reads as `unknown`.
 
 ## Choose an operation
 

@@ -161,6 +161,8 @@ Use `session.set_response_metadata` to replace reply labels.
 | `tools: Sequence[ToolDefinition]` | No | `()`. Sends an empty tool list when omitted. |
 | `context_terms: Sequence[str] \| None` | No | `None` sends none. Words speech-to-text favors; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
 | `custom_lexicon: Sequence[PronunciationEntry] \| None` | No | `None` sends none. How replies say words; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
+| `barge_in_opener: AddedLineSetting \| None` | No | `None` sends none, and Prism uses its own line. What a spoken reply opens with after the caller cut the last one off; see [Barge-in opener and empty reply](#barge-in-opener-and-empty-reply). |
+| `empty_reply: AddedLineSetting \| None` | No | `None` sends none, and Prism uses its own line. What a spoken reply says when the model wrote nothing and called no tool; see [Barge-in opener and empty reply](#barge-in-opener-and-empty-reply). |
 | `interrupt_on_speech: bool` | No | `True`. Requests interruption when the server confirms user speech. |
 | `turn_detection: TurnDetection \| None` | No | Omitted settings use the server's turn timing defaults. |
 | `client_ends_turns: bool` | No | `False`. `True` makes your application start and end each user turn; see [Client-ended turns](#client-ended-turns). |
@@ -723,6 +725,39 @@ if isinstance(event.payload, ResponseEnded) and event.payload.truncation is not 
     summary = event.payload.truncation
     print(summary.items_left_out, summary.first_kept_item_id)
 ```
+
+## Barge-in opener and empty reply
+
+Available in the next SDK release, with a Prism release that takes these
+fields. Older releases refuse them, so the SDK sends each only when you set it.
+
+```python
+from rimelabs_sdk import realtime as r
+
+async with client.realtime.connect(
+    barge_in_opener=r.AddedLineSetting(type="text", text="Sorry, go ahead."),
+) as session:
+    info = await session.update(empty_reply=r.AddedLineSetting(type="none"))
+    print(info.empty_reply.type)  # none
+```
+
+Prism adds two lines of its own to a spoken reply. `barge_in_opener` is what
+the reply opens with after the caller cut the previous one off, by default a
+short line such as "Hmm.". `empty_reply` is what the reply says when the model
+wrote nothing and called no tool, by default "Sorry, could you say that
+again?". Each takes an `AddedLineSetting`:
+
+- `type="auto"`: Prism's line, in the session's language. This is the default.
+- `type="text"`: `text`, said as given. Prism refuses blank text or text over
+  500 characters; the SDK checks both before sending.
+- `type="none"`: no line. With `empty_reply` set to `none`, a reply that says
+  nothing completes with empty text and no audio. After a barge-in it still
+  says the opener, which plays before the reply is known to be empty.
+
+A reply keeps the settings in force when it starts. `session.info.barge_in_opener`
+and `session.info.empty_reply` are the settings Prism confirmed. A server that
+does not publish them reads as `auto`, the line it uses. A type this SDK release
+does not recognize reads as `unknown`, which cannot be sent.
 
 ## Context terms and custom lexicon
 
