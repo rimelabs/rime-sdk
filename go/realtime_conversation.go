@@ -61,9 +61,31 @@ type rtPlayOutput struct {
 	sealed, measured, cut bool
 	played                float64
 }
+
+// rtOnSpeech is what the caller's speech does to a reply's local playback.
+type rtOnSpeech uint8
+
+const (
+	// rtOnSpeechUnset falls back to the session's setting.
+	rtOnSpeechUnset rtOnSpeech = iota
+	rtOnSpeechCut
+	// rtOnSpeechPlayOn follows a session setting that keeps replies playing.
+	rtOnSpeechPlayOn
+	// rtOnSpeechProtected is a greeting or reply that is not interruptible,
+	// which Prism plays to its end.
+	rtOnSpeechProtected
+)
+
+func rtSessionOnSpeech(interrupt bool) rtOnSpeech {
+	if interrupt {
+		return rtOnSpeechCut
+	}
+	return rtOnSpeechPlayOn
+}
+
 type rtPlayReply struct {
 	hold                          *ResponseHold
-	interruptOnSpeech             bool
+	onSpeech                      rtOnSpeech
 	ref                           ResponseRef
 	outputs                       []*rtPlayOutput
 	ended, interrupted, reporting bool
@@ -89,7 +111,7 @@ func (reply *rtPlayReply) pendingPlayback() bool {
 func rtSpeechInterrupts(replies []*rtPlayReply) bool {
 	for i := len(replies) - 1; i >= 0; i-- {
 		if replies[i].pendingPlayback() {
-			return replies[i].interruptOnSpeech
+			return replies[i].onSpeech == rtOnSpeechCut
 		}
 	}
 	return false
@@ -372,16 +394,16 @@ func (r *ConversationRunner) Run(ctx context.Context) (result error) {
 					delete(blocked, history[0])
 					history = history[1:]
 				}
-				interruptOnSpeech := r.Session.Info().InterruptOnSpeech
-				if p.interruptOnSpeech != nil {
-					interruptOnSpeech = *p.interruptOnSpeech
+				onSpeech := p.onSpeech
+				if onSpeech == rtOnSpeechUnset {
+					onSpeech = rtSessionOnSpeech(r.Session.Info().InterruptOnSpeech)
 				}
 				interrupted := wasInterrupted(id)
 				hold, err := r.Session.HoldResponse(running, p.Response)
 				if err != nil {
 					return err
 				}
-				replies = append(replies, &rtPlayReply{hold: hold, ref: p.Response, interrupted: interrupted, interruptOnSpeech: interruptOnSpeech})
+				replies = append(replies, &rtPlayReply{hold: hold, ref: p.Response, interrupted: interrupted, onSpeech: onSpeech})
 				if interrupted {
 					blocked[id] = true
 					if e := start(func() error { return r.Session.Cancel(running, p.Response) }); e != nil {
@@ -390,11 +412,12 @@ func (r *ConversationRunner) Run(ctx context.Context) (result error) {
 				}
 			case SpeechStarted:
 				// With client-ended turns, speech starts only at StartTurn, which
-				// always cuts the reply off.
+				// always cuts. Prism plays a protected reply to its end, so it
+				// plays on here.
 				if rtSpeechInterrupts(replies) || r.Session.Info().ClientEndsTurns {
 					var eligible []*rtPlayReply
 					for _, reply := range replies {
-						if reply.pendingPlayback() {
+						if reply.pendingPlayback() && reply.onSpeech != rtOnSpeechProtected {
 							eligible = append(eligible, reply)
 						}
 					}

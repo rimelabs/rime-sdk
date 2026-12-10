@@ -70,6 +70,28 @@ def test_shared_protocol_decoding(case):
         if "expected_reason" in case:
             assert isinstance(result.payload, r.ResponseEnded)
             assert result.payload.reason == case["expected_reason"]
+        if "expected_idle_reason" in case:
+            assert isinstance(result.payload, protocol.SessionIdleTimeout)
+            assert result.payload.reason == case["expected_idle_reason"]
+        if "expected_cause" in case:
+            assert isinstance(result.payload, r.ResponseStarted)
+            assert result.payload.cause == case["expected_cause"]
+        if "expected_greeting" in case:
+            expected = case["expected_greeting"]
+            assert result.payload.session.greeting == (
+                None if expected is None else r.Greeting(**expected)
+            )
+        if "expected_silence_prompts" in case:
+            expected = case["expected_silence_prompts"]
+            assert result.payload.session.silence_prompts == (
+                None
+                if expected is None
+                else r.SilencePrompts(
+                    after_ms=expected["after_ms"],
+                    prompts=tuple(r.SpokenLine(**line) for line in expected["prompts"]),
+                    then=expected.get("then"),
+                )
+            )
         if "expected_kept_text" in case:
             assert isinstance(result.payload, r.ItemTruncated)
             assert result.payload.kept_text == case["expected_kept_text"]

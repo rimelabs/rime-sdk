@@ -19,3 +19,5 @@ mod lifetime;
 mod features;
 
 mod client_turns;
+
+mod greeting_and_silence_prompts;

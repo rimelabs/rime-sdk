@@ -195,6 +195,74 @@
     "valid": false
   },
   {
+    "name": "nudge says words as written",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": "I'm transferring you now.",
+        "interruptible": false
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "nudge with an instruction that is not interruptible",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "prism_instruction": "Read the disclosure.",
+        "interruptible": false
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "say rejects an object",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": { "text": "Hi." }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "say rejects blank text",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": " "
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "interruptible rejects a string",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": "Hi.",
+        "interruptible": "no"
+      }
+    },
+    "valid": false
+  },
+  {
     "name": "turn detection: omitted timing",
     "schema": "turnDetection",
     "value": {},
@@ -1264,5 +1332,272 @@
     "schema": "errorCode",
     "value": "conversation_already_has_active_response",
     "valid": true
+  },
+  {
+    "name": "greeting with text",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Thanks for calling Skyvale."
+    },
+    "valid": true
+  },
+  {
+    "name": "greeting with an instruction",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "instruction": "Greet the caller.",
+      "interruptible": true
+    },
+    "valid": true
+  },
+  {
+    "name": "greeting that cannot be interrupted",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "This call is recorded.",
+      "interruptible": false
+    },
+    "valid": true
+  },
+  {
+    "name": "greeting rejects text with an instruction",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Hi.",
+      "instruction": "Greet the caller."
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting requires text or an instruction",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "interruptible": false
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting rejects blank text",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": " "
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting rejects a nonboolean interruptible",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Hi.",
+      "interruptible": "no"
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting rejects null",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": null,
+    "valid": false
+  },
+  {
+    "name": "greeting rejects unknown fields",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Hi.",
+      "wait_for_caller_ms": 3000
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "instruction": "Ask if the caller is still there."
+        },
+        {
+          "text": "Goodbye."
+        }
+      ],
+      "then": "end"
+    },
+    "valid": true
+  },
+  {
+    "name": "silence prompts default then",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 5000,
+      "prompts": [
+        {
+          "text": "Are you still there?"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "silence prompts turned off",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": null,
+    "valid": true
+  },
+  {
+    "name": "silence prompts reject a short wait",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 4999,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject a long wait",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 60001,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject a fractional wait",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000.5,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts require a prompt",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": []
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts allow at most five prompts",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompt rejects text with an instruction",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?",
+          "instruction": "Ask."
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompt rejects a bare string",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        "Hello?"
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject an unknown then",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ],
+      "then": "hang_up"
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject the former instructions field",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "instructions": [
+        "Ask."
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting response cause",
+    "schema": "responseMetadata",
+    "value": {
+      "prism_cause": "greeting"
+    },
+    "valid": true
+  },
+  {
+    "name": "silence prompt response cause",
+    "schema": "responseMetadata",
+    "value": {
+      "prism_cause": "silence_prompt",
+      "prism_instruction_item_id": "item-4"
+    },
+    "valid": true
+  },
+  {
+    "name": "session view silence prompts require then",
+    "schema": "sessionView/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
   }
 ]

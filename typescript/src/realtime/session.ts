@@ -25,6 +25,7 @@ import {
   toolSettings,
   turnSettings,
   speechSpeed,
+  silencePromptSettings,
 } from "./settings.js";
 import { Reviews } from "./review.js";
 
@@ -36,14 +37,27 @@ const NOT_READY = new Set([
 ]);
 const LIMIT = 128;
 const closeErrors = new WeakSet<object>();
-const responseInterruptions = new WeakMap<t.ResponseRef, boolean>();
+/**
+ * @internal What the caller's speech does to a reply's local playback.
+ * "cut" and "play-on" follow the session's `interruptOnSpeech`. "protected" is
+ * a greeting or reply that is not interruptible, which Prism plays to its end.
+ */
+export type OnSpeech = "cut" | "play-on" | "protected";
+const responseOnSpeech = new WeakMap<t.ResponseRef, OnSpeech>();
 
-/** @internal Read the policy captured before queuing the response event. */
-export function responseInterruptsSpeech(
+function sessionOnSpeech(interruptOnSpeech: boolean): OnSpeech {
+  return interruptOnSpeech ? "cut" : "play-on";
+}
+
+/** @internal Read the rule captured before queuing the response event. */
+export function responseOnSpeechRule(
   session: RealtimeSession,
   response: t.ResponseRef,
-): boolean {
-  return responseInterruptions.get(response) ?? session.info.interruptOnSpeech;
+): OnSpeech {
+  return (
+    responseOnSpeech.get(response) ??
+    sessionOnSpeech(session.info.interruptOnSpeech)
+  );
 }
 
 /** @internal Recognize only failures created by intentional session closure. */
@@ -59,6 +73,9 @@ interface Pending {
   target?: string;
   itemId?: string;
   interruptOnSpeech?: boolean;
+  /** A reply request's `interruptible`: false, Prism plays the reply to its
+   * end, so local playback keeps it too. */
+  interruptible?: boolean;
 }
 class ResponseState {
   readonly done = new Flag();
@@ -124,6 +141,10 @@ export class RealtimeSession {
   private readonly tasks = new Set<Promise<unknown>>();
   private converter: InputConverter | null = null;
   private readonly reviews?: Reviews;
+  // The first update fixes the greeting. Keep what the client sent, so a
+  // server echo without `interruptible` cannot make the runner cut it. Only
+  // false keeps it playing: unset, Prism lets the caller cut it off.
+  private greetingInterruptible = true;
 
   /** @internal Use client.realtime.connect(). */
   constructor(
@@ -172,6 +193,7 @@ export class RealtimeSession {
     } finally {
       deadline.dispose();
     }
+    this.greetingInterruptible = settings.greeting?.interruptible !== false;
     const event = await this.request(
       p.requests.update,
       { session: settings },
@@ -267,7 +289,7 @@ export class RealtimeSession {
           this.evictedResponses.delete(
             this.evictedResponses.values().next().value!,
           );
-        responseInterruptions.delete(state.ref);
+        responseOnSpeech.delete(state.ref);
         ordinary--;
       }
     }
@@ -434,6 +456,10 @@ export class RealtimeSession {
         request.kind === "session.update"
           ? (body.session as p.SessionPatch).turn_detection?.interrupt_response
           : undefined,
+      interruptible:
+        request.kind === "response.create"
+          ? (body.response as { interruptible?: boolean })?.interruptible
+          : undefined,
     });
     const deadline = scope(
       [this.lifetime.signal],
@@ -574,6 +600,11 @@ export class RealtimeSession {
       settings.turn_detection = turnSettings(options.turnDetection);
     if (options.truncation !== undefined)
       settings.truncation = p.truncationSettings(options.truncation);
+    if (options.silencePrompts !== undefined)
+      settings.silence_prompts =
+        options.silencePrompts === "off"
+          ? null
+          : silencePromptSettings(options.silencePrompts);
     for (const name of ["instructions", "voice"] as const) {
       const value = options[name];
       if (value !== undefined) {
@@ -633,6 +664,21 @@ export class RealtimeSession {
     if (options.instruction != null) {
       text(options.instruction);
       body.prism_instruction = options.instruction;
+    }
+    if (options.say != null) {
+      if (options.instruction != null)
+        throw new RimeInputError("Set either say or instruction, not both");
+      if (options.toolCall != null)
+        throw new RimeInputError(
+          "say cannot report a tool call: the model writes the report",
+        );
+      text(options.say);
+      body.say = options.say;
+    }
+    if (options.interruptible != null) {
+      if (typeof options.interruptible !== "boolean")
+        throw new RimeInputError("interruptible must be a boolean");
+      body.interruptible = options.interruptible;
     }
     if (options.toolCall != null) {
       const state = this.response(options.toolCall);
@@ -1112,7 +1158,9 @@ export class RealtimeSession {
         this.reviews.request(payload);
         return;
       case "session.idle_timeout":
-        this.fail(new t.RealtimeIdleTimeout(payload.idleTimeoutS));
+        this.fail(
+          new t.RealtimeIdleTimeout(payload.idleTimeoutS, payload.reason),
+        );
         return;
       case "session.created":
         if (this.sessionId === null) {
@@ -1132,6 +1180,10 @@ export class RealtimeSession {
           ...(view.speed === undefined ? {} : { speed: view.speed }),
           ...(version === undefined ? {} : { version }),
           ...(view.review === undefined ? {} : { review: view.review }),
+          ...(view.greeting === null ? {} : { greeting: view.greeting }),
+          ...(view.silencePrompts === null
+            ? {}
+            : { silencePrompts: view.silencePrompts }),
           model: "prism",
           voice: view.voice,
           interruptOnSpeech:
@@ -1228,9 +1280,19 @@ export class RealtimeSession {
         )
           throw new RimeStreamError("Duplicate response.created");
         this.admitProtection();
-        responseInterruptions.set(
+        // Prism keeps playing a greeting or a reply that cannot be
+        // interrupted, so local playback must keep it too. The request
+        // decides before any settings revision does.
+        const holds =
+          (payload.cause === "greeting" && !this.greetingInterruptible) ||
+          this.pending.get(echo ?? "")?.interruptible === false;
+        responseOnSpeech.set(
           ref,
-          this.interruptionPolicies.resolve(payload.settingsRevision),
+          holds
+            ? "protected"
+            : sessionOnSpeech(
+                this.interruptionPolicies.resolve(payload.settingsRevision),
+              ),
         );
         this.responses.set(ref.responseId, new ResponseState(ref));
         for (const state of this.responses.values()) state.changed.set();
@@ -1359,7 +1421,7 @@ export class RealtimeSession {
           await this.reviews?.close();
         } finally {
           for (const state of this.responses.values())
-            responseInterruptions.delete(state.ref);
+            responseOnSpeech.delete(state.ref);
           this.responses.clear();
           this.evictedResponses.clear();
           for (const hold of this.responseHolds) hold.release();

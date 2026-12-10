@@ -1,6 +1,6 @@
 use super::{
-    AudioChunk, OutputRef, PlaybackReport, RealtimeEvent, RealtimeSession, ResponseRef,
-    SessionEvent,
+    session::OnSpeech, AudioChunk, OutputRef, PlaybackReport, RealtimeEvent, RealtimeSession,
+    ResponseRef, SessionEvent,
 };
 use crate::{Error, ErrorKind};
 use futures_util::{
@@ -102,7 +102,7 @@ struct Output<O> {
 }
 struct Reply<O> {
     hold: Option<super::ResponseHold>,
-    interrupt_on_speech: bool,
+    on_speech: OnSpeech,
     reference: ResponseRef,
     outputs: Vec<Output<O>>,
     ended: bool,
@@ -290,7 +290,7 @@ impl<O: ConversationOutput> PlaybackState<O> {
                 }
                 self.replies.push(Reply {
                     hold: None,
-                    interrupt_on_speech: session.response_interrupt_on_speech(response)?,
+                    on_speech: session.response_on_speech(response)?,
                     reference: response.clone(),
                     outputs: vec![],
                     ended: false,
@@ -300,23 +300,26 @@ impl<O: ConversationOutput> PlaybackState<O> {
                 });
             }
             RealtimeEvent::SpeechStarted { .. } | RealtimeEvent::ResponseAbandoned { .. } => {
-                let interrupt_on_speech = self
+                let speech_cuts = self
                     .replies
                     .iter()
                     .rev()
                     .find(|reply| reply.pending_playback())
-                    .is_some_and(|reply| reply.interrupt_on_speech);
+                    .is_some_and(|reply| reply.on_speech == OnSpeech::Cut);
                 // With client-ended turns, speech starts only at start_turn, which
-                // always cuts the reply off.
+                // always cuts. Prism plays a protected reply to its end, so it
+                // plays on here.
                 let all = matches!(&event.payload, RealtimeEvent::SpeechStarted { .. })
-                    && (interrupt_on_speech || session.info().client_ends_turns);
+                    && (speech_cuts || session.info().client_ends_turns);
                 if let RealtimeEvent::ResponseAbandoned { response } = &event.payload {
                     self.interrupted.insert(response.response_id.clone());
                 }
                 let mut outputs = vec![];
                 for reply in &mut self.replies {
                     if !reply.interrupted
-                        && ((all && reply.pending_playback())
+                        && ((all
+                            && reply.pending_playback()
+                            && reply.on_speech != OnSpeech::Protected)
                             || blocked(
                                 &reply.reference.response_id,
                                 &self.parents,
@@ -610,7 +613,7 @@ pub(super) fn assert_measured_playback_is_not_interrupted<P: ConversationPlaybac
         state.replies.push(Reply {
             hold: None,
             reference: response,
-            interrupt_on_speech: true,
+            on_speech: OnSpeech::Cut,
             outputs: vec![Output {
                 stream: playback.open(&reference).unwrap(),
                 reference,

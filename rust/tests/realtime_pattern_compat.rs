@@ -47,6 +47,28 @@ fn rest_patterns_and_root_exports_compile() {
     truncation.first_kept_item_id = Some("item".into());
     assert_eq!(truncation.items_left_out, 2);
     let _ = RealtimeIdleTimeout::new(300.0);
+    let idle = RealtimeIdleTimeout::new(15.0).with_reason("silence_prompts");
+    assert_eq!(idle.reason, "silence_prompts");
+}
+
+#[test]
+fn greeting_and_silence_prompts_build_outside_the_crate() {
+    use rimelabs_sdk::{
+        Greeting, RealtimeConnectOptions, RealtimeUpdateOptions, SilencePrompts,
+        SilencePromptsThen, SpokenLine,
+    };
+    let greeting =
+        Greeting::new(SpokenLine::Text("This call is recorded.".into())).interruptible(false);
+    assert_eq!(greeting.interruptible, Some(false));
+    let prompts = SilencePrompts::new(15000, vec![SpokenLine::Instruction("Ask.".into())])
+        .then(SilencePromptsThen::End);
+    assert_eq!(prompts.after_ms, 15000);
+    assert_eq!(prompts.then, Some(SilencePromptsThen::End));
+    let _ = RealtimeConnectOptions::default()
+        .greeting(greeting)
+        .silence_prompts(prompts.clone());
+    let _ = RealtimeUpdateOptions::default().silence_prompts(prompts);
+    let _ = RealtimeUpdateOptions::default().silence_prompts_off();
 }
 
 #[test]

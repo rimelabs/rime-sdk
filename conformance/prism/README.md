@@ -8,13 +8,14 @@ recognize the former `prsm` names.
 ## Source
 
 The fixtures follow `interfaces/speech_to_speech.asyncapi.yaml` in
-`rimelabs/rime` at `60de2768f9409fbd10a1cc629ed35e2e861d1dfd`, the latest change
+`rimelabs/rime` at `31e7b1d5e155c9da6b98bb5f13b49eeb2aebce57`, the latest change
 to that file when they were last updated. Update this one pin when you bring in
 newer server changes. The fixture differs from that file on purpose in these ways:
 
-- **Not yet supported by the SDK.** Recording controls: `prism_recording`,
-  `prism_effective_recording`, and `recording_not_allowed`. Decoders pass the
-  error code through and ignore the recording fields.
+- **Not yet supported by the SDK.** The session's `prism_recording`,
+  `prism_effective_recording`, `language`, and `reasoning`, and the error codes
+  `recording_not_allowed` and `invalid_language`. Decoders pass the error codes
+  through and ignore these session fields.
 - **Optional for older images.** Fields current servers always send stay
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,
@@ -179,3 +180,29 @@ fields they do not declare. Prism owns the limits: the 1024-byte term budget,
 blank terms, 500 entries, and X-SAMPA checks. The SDKs return its refusal as
 sent. The shared cases distinguish an absent list from an empty one and accept
 unknown fields in a lexicon entry.
+
+## Greeting and silence prompts
+
+`session.update` and the session view carry `greeting` and `silence_prompts`
+(`rimelabs/rime#4331`, `rimelabs/rime#4356`). Each line is `{"text"}` or
+`{"instruction"}`, never both. Prism checks that itself and refuses with
+`invalid_session`; the fixture states it as a `oneOf` so local peers catch an
+SDK that sends both. A later update may set `silence_prompts` to `null` to turn
+the prompts off, the only session field besides `turn_detection` that accepts
+`null`. Replies Prism starts for them carry `prism_cause` `greeting` or
+`silence_prompt`. With `then` `end`, the session ends after the last prompt with
+`session.idle_timeout` reason `silence_prompts`, whose `idle_timeout_s` is the
+prompts' `after_ms` in seconds. Decoders still reject other idle reasons.
+
+A nudge's `response.create` carries `say` and `interruptible`
+(`rimelabs/rime#4526`). Prism refuses `say` with `prism_instruction` or
+`prism_call_id`; the SDKs refuse both pairs before sending.
+
+The SDKs send each of these only when the caller sets it, because older Prism
+releases refuse fields they do not declare. An unset `interruptible` or `then`
+stays out too, so Prism's default applies, and decoders leave one that Prism
+leaves out unset. Prism owns the limits: `after_ms`
+(5000 to 60000), the number of prompts (1 to 5), `then`, and the blank and
+length checks on a line. The SDKs send what the caller sets and return Prism's
+refusal as sent. Decoders keep values outside today's limits and report an
+unknown `then` as `unknown`.

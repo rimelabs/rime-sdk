@@ -173,6 +173,8 @@ Use `session.setResponseMetadata` to replace reply labels.
 | `timeouts` | No | `{ connectS: 10, readyS: 30, requestS: 10 }`. Each field is optional. Units are seconds. |
 | `model` | No | `"prism"`, the only accepted value. |
 | `requestId` | No | Sent as `x-request-id`. It must be nonblank printable ASCII, or the SDK throws `RimeInputError`. Prism replaces IDs longer than 128 characters. A gateway can replace shorter IDs too. Read `session.info.requestId` for the ID Prism actually used. |
+| `greeting` | No | Omitted: Prism waits for the caller to speak first. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
+| `silencePrompts` | No | Omitted: a silent caller hears nothing until the idle timeout. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
 | `responseMetadata` | No | Labels every reply carries in `response.started.metadata`, such as `{ step: "3" }`: up to 16 strings, keys up to 64 characters and values up to 512, no key starting with `prism_`. Prism refuses labels that break these limits, or keys starting with `prism_`, with `RimeRealtimeError` code `invalid_session`. |
 | `signal` | No | An `AbortSignal` that cancels connection setup. It does not cancel an established session. |
 
@@ -288,8 +290,9 @@ await session.continueReply(parent);
 ```
 
 `RealtimeUpdateOptions` has optional `instructions`, `tools`, `contextTerms`,
-`customLexicon`, `voice`, `interruptOnSpeech`, and `signal` fields. Omitted
-fields and `undefined` keep their values. `null` is not accepted.
+`customLexicon`, `voice`, `interruptOnSpeech`, `silencePrompts`, and `signal`
+fields. Omitted fields and `undefined` keep their values. `null` is not
+accepted; pass `silencePrompts: "off"` to turn the silence prompts off.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -349,7 +352,7 @@ Every method returns a promise. Arguments without `?` are required.
 | `update(options?)` | Changes supplied settings without reconnecting; returns `SessionInfo` after acknowledgment. |
 | `sendText(text, options?)` | Starts a typed user turn after readiness; returns `ResponseRef` at response creation. |
 | `sendAudio(chunk, options?)` | Sends microphone audio with transport backpressure. |
-| `requestReply(options?)` | Requests a reply without new user input; returns `ResponseRef`. Options can include `instruction` and `toolCall`. |
+| `requestReply(options?)` | Requests a reply without new user input; returns `ResponseRef`. Options can include `instruction`, `say`, `interruptible`, and `toolCall`. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `addMessage(role, text, options?)` | Adds user or assistant history without a reply; returns `ItemRef` after acknowledgment. |
 | `getHistory(options?)` | Returns the ordered `readonly HistoryItem[]` that the next reply would see. |
 | `createItem(item, options?)` | Adds a message, past tool call, or tool result without a reply; returns `ItemRef` after acknowledgment. Options can include `previousItemId`. |
@@ -613,8 +616,11 @@ is never replayed. The SDK retries typed-turn admission only after named refusal
 that confirm the request made no change.
 
 `RealtimeIdleTimeout` means Prism closed an idle session. Its `idleTimeoutS`
-is the limit reported by Prism. Pending methods and the event iterator reject
-with this error. Reconnect to start a new conversation.
+is the limit reported by Prism. Its `reason` is `"idle_timeout"`, or
+`"silence_prompts"` when the caller stayed silent through every silence prompt
+with `then: "end"`; `idleTimeoutS` is then the silence before each prompt.
+Pending methods and the event iterator reject with this error. Reconnect to
+start a new conversation.
 
 Protocol faults appear as `error` events and can also reject an affected method
 with `RimeRealtimeError`. Its `.fault` has `code`, `message`, `scope`, nullable
@@ -845,6 +851,92 @@ in force.
 The new turn settings need a supporting Prism image. They are omitted unless
 supplied, including minimum silence `0`. An older server can reject an explicit
 new setting. The SDK returns that error and does not remove the setting or retry.
+
+## Greeting and silence prompts
+
+Available in the next SDK release, with a Prism release that takes these
+fields. Older releases refuse them, so the SDK sends each only when you set it.
+
+`greeting` makes Prism speak first. `silencePrompts` makes Prism check on a
+caller who goes quiet, and can end the call after the last prompt.
+
+```ts
+const session = await client.realtime.connect({
+  greeting: {
+    text: "This call is recorded. How can I help?",
+    interruptible: false,
+  },
+  silencePrompts: {
+    afterMs: 15000,
+    prompts: [
+      { instruction: "Ask if the caller is still there." },
+      { text: "I'll end the call now. Goodbye." },
+    ],
+    then: "end",
+  },
+});
+await session.update({
+  silencePrompts: { afterMs: 30000, prompts: [{ text: "Still there?" }] },
+});
+await session.update({ silencePrompts: "off" });
+```
+
+Each line sets exactly one of `text` or `instruction`. Prism speaks `text` as
+written, after the same text normalization as a reply, so `"$5"` is read as
+"five dollars". The model writes the line from an `instruction`.
+
+The greeting is fixed at connection. Its `response.started` has
+`cause: "greeting"`, and the first `input.ready` comes after it has played. It
+is interruptible by default. With `interruptible: false`, Prism finishes it and
+then answers what the caller said over it; use this for content the caller must
+hear, such as a recording notice. The conversation runner then keeps playing it
+when the caller speaks.
+
+`afterMs` is an integer from 5000 to 60000. `prompts` holds 1 to 5 lines, spoken
+in order, each after `afterMs` of silence. Each has `cause: "silence_prompt"`.
+The caller's speech, or a reply that is not a prompt or a tool continuation,
+starts them over from the first. With `then: "end"`, Prism closes the session
+after the last prompt, and the session fails with `RealtimeIdleTimeout` whose `reason` is `"silence_prompts"`. Make the
+last prompt a goodbye. The default, `"wait"`, leaves the idle timeout to close it.
+
+An update with different `silencePrompts` replaces them and starts them over.
+The same ones change nothing, and `"off"` turns them off. The SDK checks the
+shape of each line and throws `RimeInputError` without sending. Prism owns the
+limits: it refuses an `afterMs`, a number of prompts, or a `then` outside them
+with `RimeRealtimeError` code `invalid_client_event`, and blank or overlong text
+with code `invalid_session`. With `clientEndsTurns: true`, Prism refuses silence
+prompts and a greeting with `interruptible: false` with code `invalid_session`.
+`session.info.greeting` and
+`session.info.silencePrompts` are the settings Prism confirmed, with
+`interruptible` and `then` filled in. Each is absent when the session has none.
+A `then` that this SDK release does not recognize is `"unknown"`.
+
+## Say a line in a reply
+
+Available in the next SDK release, with a Prism release that takes
+`response.say` and `response.interruptible`. Older releases refuse them, so the
+SDK sends each only when you set it.
+
+`requestReply({ say })` has Prism speak your words without new caller input,
+such as a notice before a transfer. `interruptible: false` keeps the caller
+from cutting the reply off.
+
+```ts
+await session.requestReply({
+  say: "I'm transferring you to billing now.",
+  interruptible: false,
+});
+```
+
+Prism says `say` as written, without the model, after the same text
+normalization as a reply. Set `say` or `instruction`, not both, and don't pair
+`say` with `toolCall`, because the model writes a tool's report. The SDK throws
+`RimeInputError` for these and sends nothing. `interruptible` works with
+`instruction` too, or with neither. With `interruptible: false`, the reply
+plays to its end, Prism answers what the caller said once it has played, and
+the conversation runner keeps playing it when the caller speaks. With
+`clientEndsTurns: true`, Prism refuses `interruptible: false` with code
+`invalid_instruction`, because starting a turn cuts any reply off.
 
 ## Server metadata and transcript corrections
 

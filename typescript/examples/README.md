@@ -29,5 +29,9 @@ the npm script name. The recording must be mono PCM16 at 16 kHz. The default
 fixture is only available inside the repository. Copied examples need a published
 SDK version that meets the requirement in `package.json`.
 
+`npm run prism:greeting` needs the next SDK release and a Prism release that
+takes `greeting` and `silencePrompts`. It sends no audio, so Prism greets you,
+speaks two silence prompts 15 seconds apart, and ends the call.
+
 The example tests use repository test helpers and fixtures. Run them inside the
 repository with `npm test --workspace rime-sdk-examples`.

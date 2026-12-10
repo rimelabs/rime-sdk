@@ -60,6 +60,7 @@ type rtWire struct {
 	createdID                               string
 	interruptKnown                          bool
 	kind, eventID, requestID, target, token string
+	idleReason                              string
 	index                                   uint64
 	idleTimeoutS                            float64
 	info                                    SessionInfo
@@ -164,6 +165,60 @@ func rtEnum(s string, values ...string) string {
 	}
 	return "unknown"
 }
+
+// spokenLine reads {"text"} or {"instruction"}, exactly one, nonempty.
+func (decoder *rtDecoder) spokenLine(o rtObject, field string) SpokenLine {
+	text, hasText := o["text"]
+	instruction, hasInstruction := o["instruction"]
+	var line SpokenLine
+	switch {
+	case hasText && !hasInstruction:
+		line.Text = decoder.string(text)
+	case hasInstruction && !hasText:
+		line.Instruction = decoder.string(instruction)
+	}
+	if line.Text == "" && line.Instruction == "" {
+		decoder.bad(field)
+	}
+	return line
+}
+
+func (decoder *rtDecoder) greeting(v any) *Greeting {
+	o := decoder.object(v)
+	line := decoder.spokenLine(o, "session.greeting")
+	greeting := &Greeting{Text: line.Text, Instruction: line.Instruction}
+	// Prism fills in interruptible. The SDK holds no default, so an absent one
+	// stays nil.
+	if value, present := o["interruptible"]; present {
+		b, ok := value.(bool)
+		if !ok {
+			decoder.bad("session.greeting.interruptible")
+		}
+		greeting.Interruptible = &b
+	}
+	return greeting
+}
+
+// silencePrompts reads the prompts as Prism confirmed them. Prism owns their
+// limits, so values outside today's are kept.
+func (decoder *rtDecoder) silencePrompts(v any) *SilencePrompts {
+	o := decoder.object(v)
+	result := &SilencePrompts{AfterMS: decoder.integer(o["after_ms"])}
+	prompts, ok := o["prompts"].([]any)
+	if !ok {
+		decoder.bad("session.silence_prompts.prompts")
+	}
+	for _, prompt := range prompts {
+		result.Prompts = append(result.Prompts, decoder.spokenLine(decoder.object(prompt), "session.silence_prompts.prompts"))
+	}
+	// Prism fills in then. The SDK holds no default, so an absent one stays
+	// empty.
+	if value, present := o["then"]; present {
+		result.Then = SilencePromptsThen(rtEnum(decoder.string(value), string(SilencePromptsWait), string(SilencePromptsEnd)))
+	}
+	return result
+}
+
 func (decoder *rtDecoder) view(v any) SessionInfo {
 	o := decoder.object(v)
 	s := SessionInfo{SessionID: decoder.id(o["id"]), Model: "prism", InterruptOnSpeech: true}
@@ -251,6 +306,13 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 				Pronunciation: decoder.string(entry["pronunciation"]),
 			})
 		}
+	}
+	if v, ok := o["greeting"]; ok {
+		s.Greeting = decoder.greeting(v)
+	}
+	// An off update leaves the prompts absent; null means the same.
+	if v := o["silence_prompts"]; v != nil {
+		s.SilencePrompts = decoder.silencePrompts(v)
 	}
 	if v, ok := o["prism_effective_interrupt_response"]; ok {
 		b, ok := v.(bool)
@@ -421,7 +483,8 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 	case "input_audio_buffer.cleared":
 		w.kind = "audio.cleared"
 	case "session.idle_timeout":
-		if decoder.string(o["reason"]) != "idle_timeout" {
+		w.idleReason = decoder.string(o["reason"])
+		if w.idleReason != "idle_timeout" && w.idleReason != "silence_prompts" {
 			decoder.bad("reason")
 		}
 		timeout, ok := o["idle_timeout_s"].(float64)
@@ -498,6 +561,10 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 					cause = "tools"
 				case "proactive":
 					cause = "proactive"
+				case "greeting":
+					cause = "greeting"
+				case "silence_prompt":
+					cause = "silence_prompt"
 				default:
 					cause = "unknown"
 				}

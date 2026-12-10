@@ -15,7 +15,7 @@ pub(super) struct Wire {
     pub target: String,
     pub index: u64,
     pub token: Option<String>,
-    pub idle_timeout_s: Option<f64>,
+    pub idle_timeout: Option<RealtimeIdleTimeout>,
     pub instruction_item_id: Option<String>,
     pub usage: Option<ResponseUsage>,
     pub info: Option<SessionInfo>,
@@ -169,6 +169,56 @@ fn review_settings(value: &Value) -> Result<ReviewSettings, Error> {
     super::client::review_settings(&settings).map_err(|_| invalid("review settings"))?;
     Ok(settings)
 }
+fn spoken_line(value: &Value, name: &str) -> Result<SpokenLine, Error> {
+    let o = object(value)?;
+    match (o.get("text"), o.get("instruction")) {
+        (Some(text), None) => Ok(SpokenLine::Text(string(text)?)),
+        (None, Some(instruction)) => Ok(SpokenLine::Instruction(string(instruction)?)),
+        _ => Err(invalid(name)),
+    }
+}
+fn greeting(value: &Value) -> Result<Greeting, Error> {
+    let line = spoken_line(value, "session.greeting")?;
+    // Prism fills in interruptible. The SDK holds no default, so an absent
+    // one stays None.
+    let interruptible = value
+        .get("interruptible")
+        .map(|v| {
+            v.as_bool()
+                .ok_or_else(|| invalid("session.greeting.interruptible"))
+        })
+        .transpose()?;
+    Ok(Greeting {
+        line,
+        interruptible,
+    })
+}
+fn silence_prompts(value: &Value) -> Result<SilencePrompts, Error> {
+    object(value)?;
+    let after_ms = u32::try_from(integer(&value["after_ms"])?)
+        .map_err(|_| invalid("session.silence_prompts.after_ms"))?;
+    let prompts = value["prompts"]
+        .as_array()
+        .ok_or_else(|| invalid("session.silence_prompts.prompts"))?
+        .iter()
+        .map(|line| spoken_line(line, "session.silence_prompts.prompts"))
+        .collect::<Result<_, _>>()?;
+    // Prism fills in then. The SDK holds no default, so an absent one stays
+    // None.
+    let then = match value.get("then").map(Value::as_str) {
+        None => None,
+        Some(Some("wait")) => Some(SilencePromptsThen::Wait),
+        Some(Some("end")) => Some(SilencePromptsThen::End),
+        Some(Some(_)) => Some(SilencePromptsThen::Unknown),
+        Some(None) => return Err(invalid("session.silence_prompts.then")),
+    };
+    // Prism owns the limits, so values outside today's are kept.
+    Ok(SilencePrompts {
+        after_ms,
+        prompts,
+        then,
+    })
+}
 fn view(v: &Value) -> Result<SessionInfo, Error> {
     let o = object(v)?;
     let mut s = SessionInfo {
@@ -217,6 +267,12 @@ fn view(v: &Value) -> Result<SessionInfo, Error> {
         client_ends_turns: false,
         context_terms: o.get("context_terms").map(context_terms).transpose()?,
         custom_lexicon: o.get("custom_lexicon").map(custom_lexicon).transpose()?,
+        greeting: o.get("greeting").map(greeting).transpose()?,
+        silence_prompts: o
+            .get("silence_prompts")
+            .filter(|value| !value.is_null())
+            .map(silence_prompts)
+            .transpose()?,
     };
     if let Some(v) = o.get("voice") {
         s.voice = string(v)?
@@ -347,7 +403,7 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
         target: String::new(),
         index: 0,
         token: None,
-        idle_timeout_s: None,
+        idle_timeout: None,
         instruction_item_id: None,
         usage: None,
         info: None,
@@ -382,7 +438,8 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
             });
         }
         "session.idle_timeout" => {
-            if string(&v["reason"])? != "idle_timeout" {
+            let reason = string(&v["reason"])?;
+            if !["idle_timeout", "silence_prompts"].contains(&reason.as_str()) {
                 return Err(invalid("reason"));
             }
             let timeout = v["idle_timeout_s"]
@@ -392,7 +449,7 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                 return Err(invalid("idle_timeout_s"));
             }
             w.kind = "session.idle_timeout".into();
-            w.idle_timeout_s = Some(timeout);
+            w.idle_timeout = Some(RealtimeIdleTimeout::new(timeout).with_reason(reason));
         }
         "conversation.item.created" => {
             w.created_id = optional(&v["item"]["id"])?;
@@ -522,6 +579,8 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                     Some("user_text") => "text",
                     Some("tool_continuation") => "tools",
                     Some("proactive") => "proactive",
+                    Some("greeting") => "greeting",
+                    Some("silence_prompt") => "silence_prompt",
                     _ => "unknown",
                 }
                 .into();

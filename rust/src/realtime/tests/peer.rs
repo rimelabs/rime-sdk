@@ -30,6 +30,9 @@ pub(super) struct Peer {
     request_id: Arc<Mutex<Option<String>>>,
     /// Refuse session updates with invalid_session.
     refuse: Arc<AtomicBool>,
+    /// Pass requests after the first update that violate the schema to the
+    /// test, which answers them as Prism would, instead of failing it.
+    pass_invalid: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 impl Drop for Peer {
@@ -73,6 +76,8 @@ impl Peer {
         let header = request_id.clone();
         let refuse = Arc::new(AtomicBool::new(false));
         let refusing = refuse.clone();
+        let pass_invalid = Arc::new(AtomicBool::new(false));
+        let passing_invalid = pass_invalid.clone();
         let task = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let mut ws = accept_hdr_async(socket, |r: &Request, response: Response| {
@@ -113,7 +118,11 @@ impl Peer {
                  message=ws.next(), if !(pause && initialized)=>{
                     let Some(Ok(Message::Text(message)))=message else{break};
                     let v:Value=serde_json::from_str(&message).unwrap();
-                    super::schema::validate_request(&v);
+                    // The first update always meets the schema: only the request
+                    // under test may break it.
+                    if !(initialized && passing_invalid.load(Ordering::Relaxed)) {
+                        super::schema::validate_request(&v);
+                    }
                     if v["type"]=="session.update" && (!initialized || v["session"].get("prism_response_metadata").is_some()) {
                         initialized=true;
                         let mut session=initial_session.clone();
@@ -133,6 +142,7 @@ impl Peer {
             updates,
             request_id,
             refuse,
+            pass_invalid,
             task,
         }
     }
@@ -158,6 +168,9 @@ impl Peer {
     }
     pub fn refuse_updates(&self) {
         self.refuse.store(true, Ordering::Relaxed)
+    }
+    pub fn pass_invalid_requests(&self) {
+        self.pass_invalid.store(true, Ordering::Relaxed)
     }
     pub fn request_id(&self) -> Option<String> {
         self.request_id.lock().unwrap().clone()

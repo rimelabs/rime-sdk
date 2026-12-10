@@ -1,14 +1,22 @@
 import { RimeInputError, RimeResourceLimitError } from "../errors.js";
 import type {
+  Greeting,
   JsonValue,
   PrismFiller,
+  SilencePrompts,
+  SpokenLine,
   ToolDefinition,
   TurnDetection,
   TurnDetectionUpdate,
   Review,
   ReviewDecision,
 } from "./types.js";
-import type { SessionSettings, TurnSettings } from "./protocol.js";
+import type {
+  SessionSettings,
+  TurnSettings,
+  WireSilencePrompts,
+  WireSpokenLine,
+} from "./protocol.js";
 import { snapshot, type PronunciationEntry } from "../tts/lexicon.js";
 
 /** Copy the terms in order. Prism refuses an update that breaks
@@ -97,6 +105,73 @@ export function turnSettings(
     result[wire] = phrases.map(toolString);
   }
   return result;
+}
+
+/** Copy one line. Prism checks that it is nonblank and fits its context. */
+function spokenLine(
+  value: SpokenLine,
+  name: string,
+  extra: readonly string[] = [],
+): WireSpokenLine {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError(`${name} must be an object`);
+  const field = value.text === undefined ? "instruction" : "text";
+  const text = value[field];
+  if (
+    (value.text === undefined) === (value.instruction === undefined) ||
+    typeof text !== "string"
+  )
+    throw new RimeInputError(
+      `${name} must set either text or instruction, as a string`,
+    );
+  if (
+    Object.entries(value).some(
+      ([key, item]) =>
+        item !== undefined && key !== field && !extra.includes(key),
+    )
+  )
+    throw new RimeInputError(`${name} has fields Prism does not take`);
+  // Unicode mode matches lone surrogates but preserves valid UTF-16 pairs.
+  if (/[\uD800-\uDFFF]/u.test(text))
+    throw new RimeInputError(`${name} must be valid UTF-8`);
+  return field === "text" ? { text } : { instruction: text };
+}
+
+export function greetingSettings(
+  value: Greeting,
+): NonNullable<SessionSettings["greeting"]> {
+  const line = spokenLine(value, "greeting", ["interruptible"]);
+  // An unset interruptible stays out, so Prism's default applies.
+  const { interruptible } = value;
+  if (interruptible === undefined) return line;
+  if (typeof interruptible !== "boolean")
+    throw new RimeInputError("greeting.interruptible must be a boolean");
+  return { ...line, interruptible };
+}
+
+export function silencePromptSettings(
+  value: SilencePrompts,
+): WireSilencePrompts {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError("silencePrompts must be an object");
+  // Prism owns the limits on afterMs, the number of prompts, and then, and
+  // refuses values outside them with invalid_client_event.
+  const { afterMs, prompts, then } = value;
+  if (!Number.isInteger(afterMs))
+    throw new RimeInputError("silencePrompts.afterMs must be an integer");
+  if (!Array.isArray(prompts))
+    throw new RimeInputError("silencePrompts.prompts must be an array");
+  if (then !== undefined && typeof then !== "string")
+    throw new RimeInputError("silencePrompts.then must be a string");
+  return {
+    after_ms: afterMs,
+    // Array.from visits the holes of a sparse array, which map() skips.
+    prompts: Array.from(prompts, (line) =>
+      spokenLine(line, "silencePrompts.prompts"),
+    ),
+    // An unset then stays out, so Prism's default applies.
+    ...(then === undefined ? {} : { then }),
+  };
 }
 
 export function reviewSettings(

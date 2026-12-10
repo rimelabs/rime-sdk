@@ -54,6 +54,10 @@ type RealtimeSession struct {
 	interruptionPolicies []rtInterruptionPolicy
 	lastSettingsRevision *uint64
 	terminal             error
+
+	// uninterruptibleGreeting is true when the caller's speech must not cut the
+	// greeting: Prism keeps speaking it, so playback must too.
+	uninterruptibleGreeting bool
 }
 
 // ResponseHold retains response metadata. Call Release when the owner is done.
@@ -122,6 +126,8 @@ type rtCommand struct {
 	accepted                      *ResponseRef
 	ack                           *rtWire
 	digest                        [32]byte
+	// uninterruptible marks a reply request with interruptible false.
+	uninterruptible bool
 }
 type rtResponse struct {
 	holds                      []*ResponseHold
@@ -234,6 +240,19 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 	if v.Review != nil {
 		settings := *v.Review
 		v.Review = &settings
+	}
+	if v.Greeting != nil {
+		greeting := *v.Greeting
+		if greeting.Interruptible != nil {
+			b := *greeting.Interruptible
+			greeting.Interruptible = &b
+		}
+		v.Greeting = &greeting
+	}
+	if v.SilencePrompts != nil {
+		prompts := *v.SilencePrompts
+		prompts.Prompts = slices.Clone(prompts.Prompts)
+		v.SilencePrompts = &prompts
 	}
 	if v.EndOfTurnMinSilenceMS != nil {
 		n := *v.EndOfTurnMinSilenceMS
@@ -458,7 +477,22 @@ func (s *RealtimeSession) RequestReplyWithOptions(ctx context.Context, o ReplyOp
 		}
 		b["prism_instruction"] = o.Instruction
 	}
-	c := &rtCommand{kind: "reply", body: rtObject{"response": b}}
+	if o.Say != "" {
+		if o.Instruction != "" {
+			return ResponseRef{}, failure(ErrInput, "set either Say or Instruction, not both")
+		}
+		if o.ToolCall != nil {
+			return ResponseRef{}, failure(ErrInput, "Say cannot report a tool call: the model writes the report")
+		}
+		if e := rtInputText(o.Say); e != nil {
+			return ResponseRef{}, e
+		}
+		b["say"] = o.Say
+	}
+	if o.Interruptible != nil {
+		b["interruptible"] = *o.Interruptible
+	}
+	c := &rtCommand{kind: "reply", body: rtObject{"response": b}, uninterruptible: o.Interruptible != nil && !*o.Interruptible}
 	if o.ToolCall != nil {
 		c.call = *o.ToolCall
 		b["prism_call_id"] = c.call.callID
@@ -1163,7 +1197,7 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		return w.beginReview(*e.review)
 	}
 	if e.kind == "session.idle_timeout" {
-		timeout := &RealtimeIdleTimeout{IdleTimeoutS: e.idleTimeoutS}
+		timeout := &RealtimeIdleTimeout{IdleTimeoutS: e.idleTimeoutS, Reason: e.idleReason}
 		return &Error{Kind: ErrTimeout, Message: timeout.Error(), Cause: timeout}
 	}
 	var matched []*rtCommand
@@ -1208,11 +1242,17 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		w.ready = false
 		w.latest = ""
 	case ResponseStarted:
-		policy, err := w.s.interruptionPolicy(p.SettingsRevision)
-		if err != nil {
-			return err
+		// Prism plays a greeting or a reply that cannot be interrupted to its
+		// end, so local playback keeps it too. The request decides before any
+		// settings revision does.
+		p.onSpeech = rtOnSpeechProtected
+		if !(p.Cause == "greeting" && w.s.uninterruptibleGreeting) && !slices.ContainsFunc(matched, func(c *rtCommand) bool { return c.uninterruptible }) {
+			interrupt, err := w.s.interruptionPolicy(p.SettingsRevision)
+			if err != nil {
+				return err
+			}
+			p.onSpeech = rtSessionOnSpeech(interrupt)
 		}
-		p.interruptOnSpeech = &policy
 		e.payload = p
 		w.epoch++
 		id := p.Response.responseID
