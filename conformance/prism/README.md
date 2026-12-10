@@ -12,10 +12,10 @@ The fixtures follow `interfaces/speech_to_speech.asyncapi.yaml` in
 to that file when they were last updated. Update this one pin when you bring in
 newer server changes. The fixture differs from that file on purpose in these ways:
 
-- **Not yet supported by the SDK.** Recording controls: `prism_recording`,
-  `prism_effective_recording`, and `recording_not_allowed`. The session's
-  `language` and `invalid_language`. The session's `reasoning`. Decoders pass
-  the error codes through and ignore these session fields.
+- **Not yet supported by the SDK.** The session's `prism_recording`,
+  `prism_effective_recording`, `language`, and `reasoning`, and the error codes
+  `recording_not_allowed` and `invalid_language`. Decoders pass the error codes
+  through and ignore these session fields.
 - **Optional for older images.** Fields current servers always send stay
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,

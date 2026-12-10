@@ -30,8 +30,8 @@ pub(super) struct Peer {
     request_id: Arc<Mutex<Option<String>>>,
     /// Refuse session updates with invalid_session.
     refuse: Arc<AtomicBool>,
-    /// Pass requests that violate the schema to the test, which answers them
-    /// as Prism would, instead of failing it.
+    /// Pass requests after the first update that violate the schema to the
+    /// test, which answers them as Prism would, instead of failing it.
     pass_invalid: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
@@ -118,7 +118,9 @@ impl Peer {
                  message=ws.next(), if !(pause && initialized)=>{
                     let Some(Ok(Message::Text(message)))=message else{break};
                     let v:Value=serde_json::from_str(&message).unwrap();
-                    if !passing_invalid.load(Ordering::Relaxed) {
+                    // The first update always meets the schema: only the request
+                    // under test may break it.
+                    if !(initialized && passing_invalid.load(Ordering::Relaxed)) {
                         super::schema::validate_request(&v);
                     }
                     if v["type"]=="session.update" && (!initialized || v["session"].get("prism_response_metadata").is_some()) {

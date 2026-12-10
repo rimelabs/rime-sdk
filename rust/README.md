@@ -560,8 +560,9 @@ async fn switch_to_billing(
 }
 ```
 
-`RealtimeUpdateOptions` has `instructions`, `tools`, `voice`, and
-`interrupt_on_speech` builders. Call only the builders for settings to change.
+`RealtimeUpdateOptions` has `instructions`, `tools`, `voice`,
+`interrupt_on_speech`, `silence_prompts`, and `silence_prompts_off` builders.
+Call only the builders for settings to change.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.

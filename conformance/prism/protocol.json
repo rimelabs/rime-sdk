@@ -2736,6 +2736,19 @@
     "expected_silence_prompts": null
   },
   {
+    "name": "session greeting rejects neither text nor instruction",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "interruptible": false
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
     "name": "session greeting rejects a null interruptible",
     "event": {
       "type": "session.updated",
