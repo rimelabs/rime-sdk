@@ -814,15 +814,14 @@ class RealtimeSession:
             if report.output not in state.outputs:
                 raise RimeInputError("Unknown output reference")
             async with self._truncate_lock:
-                await self._request(
-                    p.TRUNCATE,
-                    {
-                        "item_id": report.output.item_id,
-                        "content_index": report.output.content_index,
-                        "audio_end_ms": report.audio_end_ms,
-                    },
-                    report.output.item_id,
-                )
+                body = {
+                    "item_id": report.output.item_id,
+                    "content_index": report.output.content_index,
+                    "audio_end_ms": report.audio_end_ms,
+                }
+                if report.audio_transcript is not None:
+                    body["audio_transcript"] = report.audio_transcript
+                await self._request(p.TRUNCATE, body, report.output.item_id)
         else:
             state = self._response(report.response)
             try:

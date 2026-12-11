@@ -466,7 +466,7 @@ export type ResponseEvent =
   | ToolCall
   | ResponseEnded;
 /** A playback report was recorded. Retained history text can differ from audible
- * text: replies with tool calls retain all words. */
+ * text: without a reported transcript, replies with tool calls retain all words. */
 export interface ItemTruncated {
   readonly kind: "item.truncated";
   readonly itemId: string;
@@ -488,6 +488,10 @@ export interface PlaybackInterrupted {
   readonly kind: "interrupted";
   readonly output: OutputRef;
   readonly audioEndMs: number;
+  /** The words the caller heard, for example a transcript of the audio that
+   * played. Prism keeps them, trimmed, as the reply's text; empty or blank
+   * words count as not given. With `audioEndMs` 0 they are ignored. */
+  readonly audioTranscript?: string;
 }
 export interface PlaybackFinished {
   readonly kind: "finished";

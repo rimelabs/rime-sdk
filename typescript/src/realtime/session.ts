@@ -985,10 +985,18 @@ export class RealtimeSession {
         throw new RimeInputError(
           "audioEndMs must be an unsigned 32-bit integer",
         );
+      if (
+        report.audioTranscript !== undefined &&
+        typeof report.audioTranscript !== "string"
+      )
+        throw new RimeInputError("audioTranscript must be a string");
       const body = {
         item_id: report.output.itemId,
         content_index: report.output.contentIndex,
         audio_end_ms: report.audioEndMs,
+        ...(report.audioTranscript === undefined
+          ? {}
+          : { audio_transcript: report.audioTranscript }),
       };
       return this.operation(options, (signal) =>
         this.locked(this.truncateLock, signal, async () => {

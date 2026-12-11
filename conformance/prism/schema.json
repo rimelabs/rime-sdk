@@ -1264,5 +1264,56 @@
     "schema": "errorCode",
     "value": "conversation_already_has_active_response",
     "valid": true
+  },
+  {
+    "name": "truncate with the words heard",
+    "schema": "conversationItemTruncateEvent",
+    "value": {
+      "type": "conversation.item.truncate",
+      "event_id": "truncate-request",
+      "item_id": "retained-item",
+      "content_index": 0,
+      "audio_end_ms": 1200,
+      "audio_transcript": "Your payment amount is"
+    },
+    "valid": true
+  },
+  {
+    "name": "truncate without the words heard",
+    "schema": "conversationItemTruncateEvent",
+    "value": {
+      "type": "conversation.item.truncate",
+      "event_id": "truncate-request",
+      "item_id": "retained-item",
+      "content_index": 0,
+      "audio_end_ms": 1200
+    },
+    "valid": true
+  },
+  {
+    "name": "truncate rejects null words heard",
+    "schema": "conversationItemTruncateEvent",
+    "value": {
+      "type": "conversation.item.truncate",
+      "event_id": "truncate-request",
+      "item_id": "retained-item",
+      "content_index": 0,
+      "audio_end_ms": 1200,
+      "audio_transcript": null
+    },
+    "valid": false
+  },
+  {
+    "name": "truncate rejects words heard that are not text",
+    "schema": "conversationItemTruncateEvent",
+    "value": {
+      "type": "conversation.item.truncate",
+      "event_id": "truncate-request",
+      "item_id": "retained-item",
+      "content_index": 0,
+      "audio_end_ms": 1200,
+      "audio_transcript": 42
+    },
+    "valid": false
   }
 ]

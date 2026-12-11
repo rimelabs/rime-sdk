@@ -580,7 +580,11 @@ func (s *RealtimeSession) ReportPlayback(ctx context.Context, report PlaybackRep
 	var c *rtCommand
 	switch r := report.(type) {
 	case PlaybackInterrupted:
-		c = &rtCommand{kind: "truncate", ref: r.Output.response, output: r.Output, body: rtObject{"item_id": r.Output.itemID, "content_index": r.Output.contentIndex, "audio_end_ms": r.AudioEndMS}}
+		body := rtObject{"item_id": r.Output.itemID, "content_index": r.Output.contentIndex, "audio_end_ms": r.AudioEndMS}
+		if r.AudioTranscript != nil {
+			body["audio_transcript"] = *r.AudioTranscript
+		}
+		c = &rtCommand{kind: "truncate", ref: r.Output.response, output: r.Output, body: body}
 	case PlaybackFinished:
 		for _, p := range []*float64{r.PlayedMS, r.AudibleTailMS} {
 			if p != nil && (math.IsNaN(*p) || math.IsInf(*p, 0) || *p < 0) {

@@ -6,8 +6,9 @@
 //! assignment to public fields, patterns with `..`, and wildcard match arms.
 
 use rimelabs_sdk::realtime::{
-    AudioChunk, HistoryItem, HistoryRole, PrismFiller, RealtimeTimeouts, ReviewDecision,
-    ReviewSettings, ReviewTimeout, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
+    AudioChunk, HistoryItem, HistoryRole, OutputRef, PlaybackReport, PrismFiller, RealtimeTimeouts,
+    ReviewDecision, ReviewSettings, ReviewTimeout, ToolDefinition, Truncation, TurnDetection,
+    TurnDetectionUpdate,
 };
 use rimelabs_sdk::stt::{
     Transcription, TranscriptionMode, TranscriptionOutputContract, TranscriptionUpdate,
@@ -58,6 +59,17 @@ fn request_types_build_with_constructors_and_setters() {
     );
     let settings = ReviewSettings::new(1000, ReviewTimeout::Say("one moment".into()));
     assert_eq!(settings.timeout_ms, 1000);
+}
+
+// Only Prism events carry an OutputRef, so this checks that the report builds
+// outside the crate without running it.
+fn heard_words_report(output: OutputRef) -> PlaybackReport {
+    PlaybackReport::interrupted(output, 1200).with_audio_transcript("Your payment amount")
+}
+
+#[test]
+fn an_interrupted_report_builds_with_the_words_heard() {
+    let _: fn(OutputRef) -> PlaybackReport = heard_words_report;
 }
 
 fn describe_history(item: &HistoryItem) -> String {

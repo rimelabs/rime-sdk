@@ -882,7 +882,8 @@ pub enum RealtimeEvent {
         /// Reported playback time in milliseconds.
         audio_end_ms: u64,
         /// None when unavailable, including during generation; empty when no words
-        /// remain. Tool-call replies retain all words, which can differ from audible text.
+        /// remain. Without a reported transcript, tool-call replies retain all words,
+        /// which can differ from audible text.
         kept_text: Option<String>,
     },
     /// A typed or proactive turn can be submitted.
@@ -1187,6 +1188,11 @@ pub enum PlaybackReport {
         output: OutputRef,
         /// Measured played time.
         audio_end_ms: u32,
+        /// The words the caller heard, for example a transcript of the audio
+        /// that played; Prism keeps them, trimmed, as the reply's text, and
+        /// counts empty or blank words as not given. With `audio_end_ms` 0 it
+        /// ignores them.
+        audio_transcript: Option<String>,
     },
     /// Confirm that a response has fully drained from the device.
     #[non_exhaustive]
@@ -1205,7 +1211,23 @@ impl PlaybackReport {
         Self::Interrupted {
             output,
             audio_end_ms,
+            audio_transcript: None,
         }
+    }
+    /// Send the words the caller heard with an interrupted report.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the report is `Interrupted`.
+    #[must_use]
+    pub fn with_audio_transcript(mut self, words: impl Into<String>) -> Self {
+        match &mut self {
+            Self::Interrupted {
+                audio_transcript, ..
+            } => *audio_transcript = Some(words.into()),
+            _ => panic!("with_audio_transcript applies to Interrupted"),
+        }
+        self
     }
     /// Report that a response has fully drained from the device, with the
     /// measured total played time and audible tail when known.

@@ -711,6 +711,57 @@ for (const value of [NaN, Infinity, -1, 0.5, 4294967296, true]) {
   });
 }
 
+for (const audioTranscript of [undefined, "Um, your payment"]) {
+  test(
+    `playback interruption sends the words heard: ${JSON.stringify(audioTranscript)}`,
+    { timeout: 4000 },
+    async (t) => {
+      const { session, peer, events } = await setup(t);
+      await turn(session, peer);
+      peer.message();
+      const output = (await payload(events, "message.started")).output;
+      const stop = watch(
+        session.reportPlayback({
+          kind: "interrupted",
+          output,
+          audioEndMs: 123,
+          ...(audioTranscript === undefined ? {} : { audioTranscript }),
+        }),
+      );
+      const truncate = await peer.next("conversation.item.truncate");
+      assert.equal(truncate.audio_transcript, audioTranscript);
+      assert.equal(
+        "audio_transcript" in truncate,
+        audioTranscript !== undefined,
+      );
+      peer.emit("conversation.item.truncated", {
+        item_id: output.itemId,
+        content_index: 0,
+        audio_end_ms: 123,
+        prism_request_event_id: truncate.event_id,
+        event_id: "cut-1",
+      });
+      await stop;
+    },
+  );
+}
+
+test("playback interruption words heard must be text", async (t) => {
+  const { session, peer, events } = await setup(t);
+  await turn(session, peer);
+  peer.message();
+  const output = (await payload(events, "message.started")).output;
+  await assert.rejects(
+    session.reportPlayback({
+      kind: "interrupted",
+      output,
+      audioEndMs: 1,
+      audioTranscript: 42,
+    }),
+    RimeInputError,
+  );
+});
+
 test("outgoing audio validation, downmixing, resampling, and chunk limit", async (t) => {
   const { session, peer } = await setup(t);
   await assert.rejects(
