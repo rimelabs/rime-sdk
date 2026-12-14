@@ -1053,6 +1053,7 @@ class RealtimeSession:
                 reasoning_effort=view.reasoning_effort,
                 review=view.review,
                 voice=view.voice,
+                language=view.language,
                 interrupt_on_speech=view.interrupt_on_speech
                 if view.interrupt_on_speech is not None
                 else fallback,

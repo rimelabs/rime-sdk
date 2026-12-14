@@ -1200,6 +1200,7 @@ export class RealtimeSession {
             : { silencePrompts: view.silencePrompts }),
           model: "prism",
           voice: view.voice,
+          language: view.language,
           interruptOnSpeech:
             view.interruptOnSpeech ??
             pending?.interruptOnSpeech ??

@@ -556,7 +556,7 @@ func rtSettings(o RealtimeConnectOptions) (string, rtObject, RealtimeTimeouts, e
 	if err := rtAddedLines(settings, o.BargeInOpener, o.EmptyReply); err != nil {
 		return "", nil, t, err
 	}
-	for k, v := range map[string]string{"voice": o.Voice, "instructions": o.Instructions} {
+	for k, v := range map[string]string{"voice": o.Voice, "language": o.Language, "instructions": o.Instructions} {
 		if v != "" {
 			if !utf8.ValidString(v) || strings.TrimSpace(v) == "" {
 				return "", nil, t, failure(ErrInput, "invalid "+k)

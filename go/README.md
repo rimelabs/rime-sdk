@@ -461,7 +461,7 @@ if _, err := session.SendText(ctx, "Hello"); err != nil { return err }
 audio conversion, and cleanup. Prism defaults to
 `wss://prism.api.rime.ai/v1/realtime`. TTS model, voice, endpoint, and timeout
 settings do not apply. `RealtimeConnectOptions` selects the endpoint, voice,
-instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
+language, instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
 is permitted only for localhost. Zero timeouts select 10 seconds for connection,
 30 seconds for admission, and 10 seconds for writes and acknowledgments.
 
@@ -476,6 +476,35 @@ limit of 1000 to 10000 milliseconds. `PrismFiller` selects `none`, `text`, or
 valid, nonblank UTF-8 with at most 500 Unicode scalar values. Omit these settings
 to use server defaults. `session.Info()` returns a copy of the effective published
 settings.
+
+### Choose a language
+
+`Language` sets the language Prism speaks and expects to hear. Prism speaks
+three:
+
+| `Language` | Language | Default voice |
+| --- | --- | --- |
+| `"en"` (default) | English | `aurora` |
+| `"es"` | Spanish | `rosalie` |
+| `"de"` | German | `lina` |
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{Language: "es"})
+if err != nil {
+    return err
+}
+if language := session.Info().Language; language != nil {
+    fmt.Println(*language) // es
+}
+```
+
+Prism takes other forms of these tags, such as `"es-MX"`, and
+`SessionInfo.Language` reports the language it chose. Without `Voice`, the
+session uses that language's default voice. The language is fixed once the
+session starts, so `RealtimeUpdateOptions` has no `Language`; open a new
+session to change it. Prism refuses a language it does not speak with a
+`*RealtimeFault` with code `invalid_language`. Older Prism releases refuse
+`Language` with `invalid_client_event`, and leave `SessionInfo.Language` `nil`.
 
 ### Client-ended turns
 
@@ -672,7 +701,7 @@ session with shorter context. Use the history deletion method to remove items be
 Numbers in `ToolCall.Arguments`, including nested values, use `json.Number` to
 preserve precision. Use `String`, `Int64`, or `Float64` to read the required form.
 
-Voice and session instructions must be nonblank at connection setup. Updates accept empty strings. The SDK imposes
+Voice, language, and session instructions must be nonblank at connection setup. Updates accept empty strings. The SDK imposes
 no length cap on these settings, consistent with the shared Prism schema and
 the Python and TypeScript SDKs. This does not guarantee that the service accepts
 every value.

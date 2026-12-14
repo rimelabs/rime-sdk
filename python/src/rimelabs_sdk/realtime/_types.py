@@ -487,6 +487,9 @@ class SessionInfo:
     # Prism's default, auto, when the server does not publish them.
     barge_in_opener: AddedLineSettingInfo = AddedLineSetting(type="auto")
     empty_reply: AddedLineSettingInfo = AddedLineSetting(type="auto")
+    # The language replies are spoken in, as Prism resolved the session's tag ("es-MX" is
+    # "es"); None when the server does not publish it. It does not change during the session.
+    language: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -310,6 +310,10 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 		}
 		s.Truncation = &t
 	}
+	if v, ok := o["language"]; ok {
+		language := decoder.string(v)
+		s.Language = &language
+	}
 	if v, ok := o["voice"]; ok {
 		s.Voice = decoder.string(v)
 	}

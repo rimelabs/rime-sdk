@@ -146,7 +146,8 @@ func TestRealtimeRequestIDAndResponseMetadata(t *testing.T) {
 func TestRealtimeRefusedLabelsFailOnlyTheCall(t *testing.T) {
 	p := newRealtimePeer(t)
 	_, s := p.setupWith(t, RealtimeConnectOptions{ResponseMetadata: map[string]string{"step": "1"}})
-	p.refuse.Store(true)
+	refusal := "invalid_session"
+	p.refusal.Store(&refusal)
 	var fault *RealtimeFault
 	if e := s.SetResponseMetadata(context.Background(), map[string]string{"step": "2"}); !errors.As(e, &fault) || fault.Code != "invalid_session" {
 		t.Fatalf("refusal %v", e)
