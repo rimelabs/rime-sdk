@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 from .._errors import RimeInputError, RimeResourceLimitError, RimeStreamError, RimeTimeoutError
 from . import _types as t
-from ._session import RealtimeSession, _is_session_close_error, _response_interrupts_speech
+from ._session import RealtimeSession, _is_session_close_error, _OnSpeech, _response_on_speech
 
 
 class ConversationSource(Protocol):
@@ -82,7 +82,7 @@ class _Output:
 @dataclass
 class _Reply:
     ref: t.ResponseRef
-    interrupt_on_speech: bool = True
+    on_speech: _OnSpeech = _OnSpeech.CUT
     outputs: dict[t.OutputRef, _Output] = field(default_factory=dict)
     interrupted: bool = False
     ended: bool = False
@@ -270,7 +270,7 @@ async def run_conversation(
                     interrupted.discard(expired)
                 replies[response_id] = _Reply(
                     payload.response,
-                    interrupt_on_speech=_response_interrupts_speech(session, payload.response),
+                    on_speech=_response_on_speech(session, payload.response),
                     interrupted=was_interrupted(response_id),
                 )
                 if replies[response_id].interrupted:
@@ -293,12 +293,15 @@ async def run_conversation(
                         or any(not output.receipt.done() for output in reply.outputs.values())
                     )
                 ]
-                # With client-ended turns, speech starts only at start_turn, which
-                # always cuts the reply off.
+                # The newest reply still playing decides whether speech cuts them. With
+                # client-ended turns, speech starts only at start_turn, which always
+                # cuts. Prism plays a protected reply to its end, so it plays on here.
                 if eligible and (
-                    eligible[-1].interrupt_on_speech or session.info.client_ends_turns
+                    eligible[-1].on_speech is _OnSpeech.CUT or session.info.client_ends_turns
                 ):
-                    interrupt(eligible)
+                    interrupt(
+                        [reply for reply in eligible if reply.on_speech is not _OnSpeech.PROTECTED]
+                    )
             elif isinstance(payload, t.ResponseAbandoned):
                 if payload.response.response_id in parents:
                     interrupted.add(payload.response.response_id)

@@ -85,6 +85,53 @@ async def test_typed_example_saves_audio_and_checks_status(prism_peer, tmp_path,
         assert peer.closed
 
 
+async def test_greeting_example_saves_audio_until_prism_hangs_up(prism_peer, tmp_path, capsys):
+    peer = prism_peer
+    async with asyncio.timeout(2):
+        task = asyncio.create_task(load_example("realtime/greeting.py").main())
+        while peer.settings is None:
+            await asyncio.sleep(0)
+        assert peer.settings["greeting"] == {
+            "text": "Thanks for calling Skyvale Dental. How can I help?"
+        }
+        assert peer.settings["silence_prompts"]["then"] == "end"
+        # Each reply has its own audio, so the file shows all three in order.
+        replies = (
+            ("greeting", "greeting", b"\x01\x00" * 20),
+            ("check-in", "silence_prompt", b"\x02\x00" * 20),
+            ("goodbye", "silence_prompt", b"\x03\x00" * 20),
+        )
+        for response, cause, audio in replies:
+            peer.emit(
+                "response.created", response={"id": response, "metadata": {"prism_cause": cause}}
+            )
+            coordinates = {"response_id": response, "item_id": response, "output_index": 0}
+            peer.emit(
+                "response.audio.delta",
+                **coordinates,
+                content_index=0,
+                delta=base64.b64encode(audio).decode(),
+            )
+            peer.emit("response.text.done", **coordinates, content_index=0, text=cause)
+            peer.ended(response)
+        # Prism hangs up after the last prompt has played, and the session reports the hang-up
+        # before queued events, so wait until the example has read the last reply.
+        printed = ""
+        while printed.count("[silence_prompt] silence_prompt\n") < 2:
+            printed += capsys.readouterr().out
+            await asyncio.sleep(0)
+        peer.emit("session.idle_timeout", reason="silence_prompts", idle_timeout_s=15)
+        await task
+    printed += capsys.readouterr().out
+    assert (
+        "[greeting] greeting\n[silence_prompt] silence_prompt\n[silence_prompt] silence_prompt\n"
+        in printed
+    )
+    assert "Prism ended the call" in printed
+    assert (tmp_path / "greeting.pcm").read_bytes() == b"".join(audio for *_, audio in replies)
+    assert peer.closed
+
+
 @pytest.mark.parametrize("call_count", [0, 1, 2])
 async def test_tool_example_waits_for_all_results_before_continuing(prism_peer, call_count):
     peer = prism_peer

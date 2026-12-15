@@ -287,6 +287,34 @@ for (const item of cases) {
           decode(raw, "session-1").payload.idleTimeoutS,
           item.expected_idle_timeout_s,
         );
+      if ("expected_idle_reason" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.reason,
+          item.expected_idle_reason,
+        );
+      if ("expected_cause" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.cause,
+          item.expected_cause,
+        );
+      if ("expected_greeting" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.greeting,
+          item.expected_greeting,
+        );
+      if ("expected_silence_prompts" in item) {
+        const expected = item.expected_silence_prompts;
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.silencePrompts,
+          expected === null
+            ? null
+            : {
+                afterMs: expected.after_ms,
+                prompts: expected.prompts,
+                ...("then" in expected ? { then: expected.then } : {}),
+              },
+        );
+      }
     }
   });
   if (item.invalid)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,6 +44,7 @@ type rtControlledPlayback struct {
 	outputs    map[OutputRef]*rtControlledOutput
 	stopped    atomic.Bool
 	interrupts atomic.Int32
+	cut        []OutputRef
 }
 
 func (p *rtControlledPlayback) Open(ref OutputRef) (ConversationOutput, error) {
@@ -57,6 +59,7 @@ func (p *rtControlledPlayback) Interrupt(refs []OutputRef) error {
 	p.interrupts.Add(1)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.cut = append(p.cut, refs...)
 	for _, ref := range refs {
 		select {
 		case p.outputs[ref].receipt <- 12:
@@ -66,6 +69,11 @@ func (p *rtControlledPlayback) Interrupt(refs []OutputRef) error {
 	return nil
 }
 func (p *rtControlledPlayback) Stop(context.Context) error { p.stopped.Store(true); return nil }
+func (p *rtControlledPlayback) cutOutputs() []OutputRef {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.cut)
+}
 func rtOutput(t *testing.T, p *rtControlledPlayback) *rtControlledOutput {
 	t.Helper()
 	select {

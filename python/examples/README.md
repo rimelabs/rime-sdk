@@ -28,6 +28,10 @@ uv run -m tts.save
 uv run --extra audio -m tts.play
 ```
 
+`realtime/greeting.py` needs the next SDK release and a Prism release that takes
+`greeting` and `silence_prompts`. It sends no audio, so Prism greets you, speaks
+two silence prompts 15 seconds apart, and ends the call.
+
 Run Python examples as modules from this directory so their shared imports work.
 For recorded Prism input, pass `--input /absolute/path/to/recording.wav`.
 The recording must be mono PCM16 at 16 kHz. The default fixture is only available

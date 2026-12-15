@@ -17,6 +17,8 @@ import {
   reasoningSettings,
   speechSpeed,
   reviewSettings,
+  greetingSettings,
+  silencePromptSettings,
 } from "./settings.js";
 import { responseMetadata, truncationSettings } from "./protocol.js";
 import type { SessionSettings, TurnSettings } from "./protocol.js";
@@ -116,6 +118,10 @@ export class Realtime {
       settings.reasoning = reasoningSettings(options.reasoningEffort);
     if (options.review !== undefined)
       settings.prism_review = reviewSettings(options.review);
+    if (options.greeting !== undefined)
+      settings.greeting = greetingSettings(options.greeting);
+    if (options.silencePrompts !== undefined)
+      settings.silence_prompts = silencePromptSettings(options.silencePrompts);
     if (options.turnDetection !== undefined)
       Object.assign(detection, turnSettings(options.turnDetection, true));
     if (

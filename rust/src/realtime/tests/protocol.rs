@@ -1,4 +1,4 @@
-use crate::realtime::protocol::decode;
+use crate::realtime::{client, protocol::decode};
 use serde_json::Value;
 
 #[test]
@@ -145,7 +145,31 @@ fn shared_protocol() {
                 );
             }
             if let Some(expected) = c.get("expected_idle_timeout_s") {
-                assert_eq!(event.as_ref().unwrap().idle_timeout_s, expected.as_f64());
+                let idle = event.as_ref().unwrap().idle_timeout.as_ref();
+                assert_eq!(idle.map(|idle| idle.idle_timeout_s), expected.as_f64());
+            }
+            if let Some(expected) = c.get("expected_idle_reason") {
+                let idle = event.as_ref().unwrap().idle_timeout.as_ref();
+                assert_eq!(idle.map(|idle| idle.reason.as_str()), expected.as_str());
+            }
+            if let Some(expected) = c.get("expected_cause") {
+                let Some(crate::realtime::RealtimeEvent::ResponseStarted { cause, .. }) =
+                    &event.as_ref().unwrap().payload
+                else {
+                    panic!("missing response start: {}", c["name"]);
+                };
+                assert_eq!(Some(cause.as_str()), expected.as_str(), "{}", c["name"]);
+            }
+            // Compare decoded settings in their wire form, which the SDK sends.
+            if let Some(expected) = c.get("expected_greeting") {
+                let info = event.as_ref().unwrap().info.as_ref().unwrap();
+                let greeting = info.greeting.as_ref().map(client::greeting);
+                assert_eq!(&greeting.unwrap_or(Value::Null), expected, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_silence_prompts") {
+                let info = event.as_ref().unwrap().info.as_ref().unwrap();
+                let prompts = info.silence_prompts.as_ref().map(client::silence_prompts);
+                assert_eq!(&prompts.unwrap_or(Value::Null), expected, "{}", c["name"]);
             }
             if let Some(expected) = c.get("expected_min_silence_ms") {
                 let Some(crate::realtime::RealtimeEvent::SpeechStopped {

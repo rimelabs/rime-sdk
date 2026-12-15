@@ -560,8 +560,9 @@ async fn switch_to_billing(
 }
 ```
 
-`RealtimeUpdateOptions` has `instructions`, `tools`, `voice`, and
-`interrupt_on_speech` builders. Call only the builders for settings to change.
+`RealtimeUpdateOptions` has `instructions`, `tools`, `voice`,
+`interrupt_on_speech`, `silence_prompts`, and `silence_prompts_off` builders.
+Call only the builders for settings to change.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -624,7 +625,7 @@ their request shape, and replies to speech use session labels.
 | `send_text` | Wait for admission, add a typed turn, and return its response reference. |
 | `send_text_with_options` | Send a typed turn with labels for this reply. |
 | `add_message` | Add user or assistant history without a reply. |
-| `request_reply` | Request a proactive reply, with optional instructions or a recorded tool call. |
+| `request_reply` | Request a proactive reply, with optional instructions, words to say, or a recorded tool call. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `submit_tool_result` | Record an application result. The same result can be submitted again; a changed result fails. |
 | `continue_reply` | Wait for the latest tool response and all its results, then request continuation. |
 | `continue_reply_with_options` | Continue a tool round with labels for this reply. |
@@ -828,6 +829,7 @@ operations need that lock. The runner serializes `open`, `interrupt`, and `stop`
 
 ```sh
 cargo run --example realtime_typed
+cargo run --example realtime_greeting
 cargo run --example realtime_recorded -- utterance.pcm
 cargo run --example realtime_tools
 cargo run --example realtime_live -- 127.0.0.1:8766
@@ -921,6 +923,90 @@ usage event means no count is available. An idle session ends with
 `ErrorKind::Timeout`;
 `Error::realtime_idle_timeout()` returns the server's idle limit in seconds.
 `ResponseUsageRecorded` is an SDK event with an empty `event_id`.
+
+## Greeting and silence prompts
+
+Available in the next SDK release, with a Prism release that takes these fields.
+Older releases refuse them, so the SDK sends each only when you set it.
+
+`.greeting(...)` on `RealtimeConnectOptions` has the assistant speak first.
+Without it, Prism waits for the caller. The greeting is fixed at connection.
+`SpokenLine::Text` is said as written, after Prism normalizes it, so "$5" is
+read as "five dollars". `SpokenLine::Instruction` tells the model what to say.
+Use `.interruptible(false)` for a line the caller must hear, such as a recording
+notice. Prism answers what the caller says during it once it ends, and the
+conversation runner keeps playing it.
+
+`.silence_prompts(...)` has the assistant say the next prompt each time the
+caller stays silent for `after_ms`, from 5000 through 60000 milliseconds. Give one
+to five prompts. The caller speaking, or a reply that is not a prompt or a tool
+continuation, starts them over. With `SilencePromptsThen::End`, Prism ends the
+call after the last prompt, so make it a goodbye. The session then fails with `ErrorKind::Timeout`, and
+`Error::realtime_idle_timeout()` has `reason` `"silence_prompts"`.
+`RealtimeUpdateOptions::silence_prompts(...)` with different prompts replaces them
+and starts them over, the same prompts change nothing, and `.silence_prompts_off()`
+turns them off. Prism owns the limits: it refuses an `after_ms`, a number of
+prompts, or a `then` outside them with `invalid_client_event`, and blank or
+overlong text with `invalid_session`. With `client_ends_turns(true)`, Prism
+refuses silence prompts and `.interruptible(false)` on the greeting with
+`invalid_session`.
+
+`ResponseStarted` has `cause` `"greeting"` or `"silence_prompt"` for these
+replies. `session.info()` reports `greeting` and `silence_prompts` as Prism
+confirmed them, with `SilencePromptsThen::Unknown` for a `then` that this SDK
+release does not recognize. Build `Greeting` and `SilencePrompts` with their
+constructors.
+
+```rust,no_run
+use rimelabs_sdk::{
+    Greeting, RealtimeConnectOptions, SilencePrompts, SilencePromptsThen, SpokenLine,
+};
+
+let options = RealtimeConnectOptions::default()
+    .greeting(Greeting::new(SpokenLine::Text("This call is recorded.".into())).interruptible(false))
+    .silence_prompts(
+        SilencePrompts::new(
+            15000,
+            vec![
+                SpokenLine::Instruction("Ask if the caller is still there.".into()),
+                SpokenLine::Text("I'll end the call now. Goodbye.".into()),
+            ],
+        )
+        .then(SilencePromptsThen::End),
+    );
+```
+
+## Say a line in a reply
+
+Available in the next SDK release, with a Prism release that takes
+`response.say` and `response.interruptible`. Older releases refuse them, so the
+SDK sends each only when you set it.
+
+`ReplyOptions::say(...)` has Prism speak your words without new caller input,
+such as a notice before a transfer. `.interruptible(false)` keeps the caller
+from cutting the reply off.
+
+```rust,no_run
+use rimelabs_sdk::{RealtimeSession, ReplyOptions};
+
+async fn announce_transfer(session: &RealtimeSession) -> Result<(), rimelabs_sdk::Error> {
+    let options = ReplyOptions::default()
+        .say("I'm transferring you to billing now.")
+        .interruptible(false);
+    session.request_reply(options).await?;
+    Ok(())
+}
+```
+
+Prism says the words as written, without the model, after normalizing them as
+a reply. Set `say` or `instruction`, not both, and don't pair `say` with
+`tool_call`, because the model writes a tool's report. These return
+`ErrorKind::Input`, and the SDK sends nothing. `interruptible` works with
+`instruction` too, or with neither. Set to false, the reply plays to its end,
+Prism answers what the caller said once it has played, and the conversation
+runner keeps playing it when the caller speaks. With `client_ends_turns(true)`,
+Prism refuses it with `invalid_instruction`, because starting a turn cuts any
+reply off.
 
 ## History excluded from a reply
 

@@ -605,7 +605,7 @@ their request shape, and replies to speech use session labels.
 | `SendText` | Wait for admission, add a typed turn, and return its response reference. |
 | `SendTextWithOptions` | Send a typed turn with labels for this reply. |
 | `AddMessage` | Add user or assistant history without a reply. |
-| `RequestReply` | Request a proactive reply, with optional instructions or a recorded tool call. |
+| `RequestReply` | Request a proactive reply, with optional instructions, words to say, or a recorded tool call. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `RequestReplyWithOptions` | Request a proactive reply with labels for this reply. |
 | `SubmitToolResult` | Record an application result. The same result can be submitted again; a changed result fails. |
 | `ContinueReply` | Wait for the latest tool response and all its results, then request continuation. |
@@ -800,6 +800,7 @@ serializes `Open`, `Interrupt`, and `Stop`, while source reads run independently
 
 ```sh
 go run ./examples/realtime/typed
+go run ./examples/realtime/greeting
 go run ./examples/realtime/recorded utterance.pcm
 go run ./examples/realtime/tools
 go run ./examples/realtime/live 127.0.0.1:8766
@@ -891,7 +892,79 @@ if cut, ok := event.Payload.(rime.ItemTruncated); ok && cut.KeptText != nil {
 `ResponseEnded.Usage` holds input, output, and total token counts and the
 context window when Prism counted the reply. It is nil when no count is
 available. An idle session ends with `ErrTimeout`; use `errors.As` with
-`*RealtimeIdleTimeout` to read `IdleTimeoutS`.
+`*RealtimeIdleTimeout` to read `IdleTimeoutS` and `Reason`. `Reason` is
+`idle_timeout`, or `silence_prompts` after the last
+[silence prompt](#greeting-and-silence-prompts) with `SilencePromptsEnd`; then
+`IdleTimeoutS` is the silence before each prompt.
+
+## Greeting and silence prompts
+
+Available in the next SDK release, with a Prism release that takes these
+fields. Older releases refuse them, so the SDK sends each only when you set it.
+
+```go
+notice := false
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
+    Greeting: &rime.Greeting{Text: "This call is recorded. How can I help?", Interruptible: &notice},
+    SilencePrompts: &rime.SilencePrompts{AfterMS: 15000, Prompts: []rime.SpokenLine{
+        {Instruction: "Ask if the caller is still there."},
+        {Text: "I'll end the call now. Goodbye."},
+    }, Then: rime.SilencePromptsEnd},
+})
+```
+
+A line sets exactly one of `Text`, spoken as written after normalization, and
+`Instruction`, which the model follows to write it. The first `InputReady`
+comes after the greeting has played; its reply's `Cause` is `greeting`. Leave
+`Interruptible` nil to let the caller cut in. Set it to false for words the
+caller must hear: Prism answers what they say during the greeting after it ends,
+and the conversation runner keeps playing it. Only the connection sets the
+greeting.
+
+Silence prompts wait `AfterMS`, 5000 through 60000, then say the next of 1
+through 5 prompts; each reply's `Cause` is `silence_prompt`. The caller's speech,
+or a reply that is not a prompt or a tool continuation, starts them over.
+`SilencePromptsEnd` closes the call after the last prompt, so it should say
+goodbye; the default waits for the idle timeout.
+`RealtimeUpdateOptions.SilencePrompts` with different prompts replaces them and
+starts over, the same prompts change nothing, and `rime.SilencePromptsOff{}`
+turns them off. The SDK returns `ErrInput` for a line with both or neither
+field, and sends nothing. Prism owns the limits: it
+refuses an `AfterMS`, a number of prompts, or a `Then` outside them with
+`invalid_client_event`, and blank or overlong text with `invalid_session`.
+With `ClientEndsTurns`, Prism refuses silence prompts and a greeting that is not
+interruptible with `invalid_session`.
+`SessionInfo.Greeting` and `SessionInfo.SilencePrompts` hold what Prism
+confirmed, or nil when the session has none. A `Then` that this SDK release
+does not recognize is `"unknown"`.
+
+## Say a line in a reply
+
+Available in the next SDK release, with a Prism release that takes
+`response.say` and `response.interruptible`. Older releases refuse them, so the
+SDK sends each only when you set it.
+
+`ReplyOptions.Say` has Prism speak your words without new caller input, such as
+a notice before a transfer. `Interruptible` set to false keeps the caller from
+cutting the reply off.
+
+```go
+hold := false
+_, err = session.RequestReply(ctx, rime.ReplyOptions{
+    Say:           "I'm transferring you to billing now.",
+    Interruptible: &hold,
+})
+```
+
+Prism says `Say` as written, without the model, after normalizing it as a
+reply. Set `Say` or `Instruction`, not both, and don't pair `Say` with
+`ToolCall`, because the model writes a tool's report. The SDK returns
+`ErrInput` for these and sends nothing. `Interruptible` works with
+`Instruction` too, or with neither. Set to false, the reply plays to its end,
+Prism answers what the caller said once it has played, and the conversation
+runner keeps playing it when the caller speaks. With `ClientEndsTurns`, Prism
+refuses it with `invalid_instruction`, because starting a turn cuts any reply
+off.
 
 ## History excluded from a reply
 

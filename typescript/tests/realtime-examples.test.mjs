@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Peer } from "./realtime-peer.mjs";
@@ -10,7 +11,7 @@ import { Peer } from "./realtime-peer.mjs";
 const exec = promisify(execFile);
 const scripts = new URL("../examples/realtime/", import.meta.url);
 
-async function run(t, file, respond, source) {
+async function run(t, file, respond, source, afterUpdate) {
   // Node resolves the unchanged @rimelabs/sdk import through package self-reference.
   // This also works in CI without installing the separate examples package.
   const directory = await mkdtemp(
@@ -28,8 +29,10 @@ async function run(t, file, respond, source) {
   );
   peer.server.on("connection", (socket) => {
     socket.on("message", (raw) => {
-      if (JSON.parse(raw.toString()).type === "session.update")
+      if (JSON.parse(raw.toString()).type === "session.update") {
         peer.emit("prism.typed_input.ready");
+        afterUpdate?.(peer, directory);
+      }
     });
   });
   peer.onRequest = (request) => respond(peer, request);
@@ -70,6 +73,66 @@ test("typed-turn example prints text and saves PCM through the public package", 
   assert.deepEqual(
     await readFile(join(result.directory, "reply.pcm")),
     Buffer.from([1, 0, 2, 0]),
+  );
+});
+
+test("greeting example prints each reply and stops after the silence prompts", async (t) => {
+  const result = await run(
+    t,
+    "greeting.mjs",
+    (peer, request) => assert.fail(`Unexpected ${request.type}`),
+    undefined,
+    async (peer, directory) => {
+      const settings = peer.requests.at(-1).session;
+      assert.deepEqual(settings.greeting, {
+        text: "Thanks for calling. How can I help?",
+      });
+      assert.equal(settings.silence_prompts.then, "end");
+      // Each reply has its own audio, so the file shows all three in order.
+      for (const [id, cause, sample] of [
+        ["reply-1", "greeting", 1],
+        ["reply-2", "silence_prompt", 2],
+        ["reply-3", "silence_prompt", 3],
+      ]) {
+        peer.emit("response.created", {
+          response: { id, metadata: { prism_cause: cause } },
+        });
+        peer.message(id);
+        const coordinates = {
+          response_id: id,
+          item_id: "message-1",
+          output_index: 0,
+          content_index: 0,
+        };
+        peer.emit("response.text.done", { ...coordinates, text: `${cause}.` });
+        peer.emit("response.audio.delta", {
+          ...coordinates,
+          delta: Buffer.from([sample, 0]).toString("base64"),
+        });
+        peer.ended(id);
+      }
+      // A failure is reported before queued events, so wait until the example
+      // has written every reply's audio, which it reads after their text.
+      const saved = join(directory, "greeting.pcm");
+      const deadline = Date.now() + 4000;
+      while ((await stat(saved).catch(() => null))?.size !== 6) {
+        if (Date.now() > deadline) throw new Error("Example read no replies");
+        await sleep(5);
+      }
+      peer.emit("session.idle_timeout", {
+        reason: "silence_prompts",
+        idle_timeout_s: 15,
+      });
+    },
+  );
+  assert.match(
+    result.stdout,
+    /\[greeting\]\ngreeting\.\n\[silence_prompt\]\nsilence_prompt\.\n\[silence_prompt\]\nsilence_prompt\.\n/,
+  );
+  assert.match(result.stdout, /ended the call after its silence prompts/);
+  assert.deepEqual(
+    await readFile(join(result.directory, "greeting.pcm")),
+    Buffer.from([1, 0, 2, 0, 3, 0]),
   );
 });
 

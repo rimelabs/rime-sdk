@@ -7,7 +7,11 @@ import {
 } from "../errors.js";
 import { Deferred } from "./async.js";
 import type { RealtimeSession, ResponseHold } from "./session.js";
-import { isSessionCloseError, responseInterruptsSpeech } from "./session.js";
+import {
+  isSessionCloseError,
+  responseOnSpeechRule,
+  type OnSpeech,
+} from "./session.js";
 import { RimeRealtimeError } from "./types.js";
 import type {
   AudioChunk,
@@ -65,7 +69,7 @@ interface Output {
 interface Reply {
   hold: ResponseHold;
   ref: ResponseRef;
-  interruptOnSpeech: boolean;
+  onSpeech: OnSpeech;
   outputs: Map<string, Output>;
   interrupted: boolean;
   ended: boolean;
@@ -292,10 +296,7 @@ export async function runConversation(
           replies.set(id, {
             hold: session.holdResponse(payload.response),
             ref: payload.response,
-            interruptOnSpeech: responseInterruptsSpeech(
-              session,
-              payload.response,
-            ),
+            onSpeech: responseOnSpeechRule(session, payload.response),
             outputs: new Map(),
             interrupted: blocked,
             ended: false,
@@ -325,12 +326,15 @@ export async function runConversation(
                 [...reply.outputs.values()].some((output) => !output.measured)),
           );
           // With client-ended turns, speech starts only at startTurn, which
-          // always cuts the reply off.
+          // always cuts. Prism plays a protected reply to its end, so it
+          // plays on here.
           if (
-            eligible.at(-1)?.interruptOnSpeech ||
+            eligible.at(-1)?.onSpeech === "cut" ||
             (eligible.length > 0 && session.info.clientEndsTurns)
           )
-            interrupt(eligible);
+            interrupt(
+              eligible.filter((reply) => reply.onSpeech !== "protected"),
+            );
           break;
         }
         case "response.abandoned": {

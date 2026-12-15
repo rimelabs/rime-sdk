@@ -180,11 +180,27 @@ impl Worker {
                 ResponseStarted {
                     response,
                     settings_revision,
+                    cause,
                     ..
                 } => {
-                    let interrupt = self
+                    // Prism keeps speaking a greeting or a reply that is not
+                    // interruptible, so playback must not cut it either. The
+                    // request decides before any settings revision does.
+                    let uninterruptible = matched
+                        .iter()
+                        .any(|&i| self.pending[i].body["response"]["interruptible"] == false);
+                    let on_speech = if uninterruptible
+                        || (cause == "greeting" && !self.greeting_interruptible)
+                    {
+                        OnSpeech::Protected
+                    } else if self
                         .interrupt_policies
-                        .resolve(*settings_revision, self.interrupt)?;
+                        .resolve(*settings_revision, self.interrupt)?
+                    {
+                        OnSpeech::Cut
+                    } else {
+                        OnSpeech::PlayOn
+                    };
                     self.epoch += 1;
                     let id = &response.response_id;
                     if self.responses.contains_key(id) || self.evicted_responses.contains(id) {
@@ -200,7 +216,7 @@ impl Worker {
                     self.response_policies
                         .lock()
                         .expect("response policy mutex")
-                        .insert(response.clone(), interrupt);
+                        .insert(response.clone(), on_speech);
                     self.responses.insert(
                         id.clone(),
                         Response {

@@ -35,6 +35,37 @@ def custom_lexicon_setting(entries: Sequence[PronunciationEntry]) -> list[_Lexic
     ]
 
 
+def _line_setting(line: t.SpokenLine) -> JsonObject:
+    return {"text": line.text} if line.text is not None else {"instruction": line.instruction}
+
+
+def greeting_setting(value: t.Greeting) -> JsonObject:
+    """Encode the greeting. Prism refuses blank or overlong text with invalid_session.
+    An unset interruptible stays out, so Prism's default applies."""
+    if not isinstance(value, t.Greeting):
+        raise RimeInputError("greeting must be a Greeting value")
+    result = _line_setting(value)
+    if value.interruptible is not None:
+        result["interruptible"] = value.interruptible
+    return result
+
+
+def silence_prompts_setting(value: t.SilencePrompts) -> JsonObject:
+    """Encode the silence prompts as given. Prism owns the limits: it refuses after_ms, a
+    number of prompts, or a then outside them with invalid_client_event, and a blank or
+    overlong prompt with invalid_session. An unset then stays out, so Prism's default
+    applies."""
+    if not isinstance(value, t.SilencePrompts):
+        raise RimeInputError("silence_prompts must be a SilencePrompts value")
+    result: JsonObject = {
+        "after_ms": value.after_ms,
+        "prompts": [_line_setting(line) for line in value.prompts],
+    }
+    if value.then is not None:
+        result["then"] = value.then
+    return result
+
+
 def speed_setting(value: float) -> float:
     """Validate the supplied speech rate without supplying a default."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.85 <= value <= 1.3:
