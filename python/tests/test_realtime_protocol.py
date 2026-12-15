@@ -72,6 +72,28 @@ def test_shared_protocol_decoding(case):
                 line = case[f"expected_{name}"]
                 expected = "unknown" if line == {"type": "unknown"} else r.AddedLineSetting(**line)
                 assert getattr(result.payload.session, name) == expected
+        if "expected_delegation_settings" in case:
+            expected = case["expected_delegation_settings"]
+            assert result.payload.session.delegation == (
+                None
+                if expected is None
+                else r.ClientDelegation(
+                    timeout_ms=expected["client"]["timeout_ms"],
+                    filler=r.DelegationFiller(**expected["filler"]),
+                )
+            )
+        if "expected_delegation" in case:
+            expected = case["expected_delegation"]
+            assert result.payload.delegation == r.DelegationRef(
+                session_id="session-1", delegation_id=expected["delegation_id"]
+            )
+            if isinstance(result.payload, r.DelegationStarted):
+                assert result.payload.response.response_id == expected["response_id"]
+                assert result.payload.expert == expected["expert"]
+            else:
+                assert isinstance(result.payload, r.DelegationEnded)
+                assert result.payload.status == expected["status"]
+                assert result.payload.answer == expected["answer"]
         if "expected_reason" in case:
             assert isinstance(result.payload, r.ResponseEnded)
             assert result.payload.reason == case["expected_reason"]

@@ -172,6 +172,7 @@ Use `session.setResponseMetadata` to replace reply labels.
 | `interruptOnSpeech` | No | `true`. Requests interruption when the server confirms user speech. |
 | `turnDetection` | No | Omitted settings use the server's turn timing defaults. |
 | `clientEndsTurns` | No | `false`. `true` makes your application start and end each user turn; see [Client-ended turns](#client-ended-turns). |
+| `delegation` | No | Omitted sends none. Lets the model ask your expert; see [Client delegation](#client-delegation). |
 | `timeouts` | No | `{ connectS: 10, readyS: 30, requestS: 10 }`. Each field is optional. Units are seconds. |
 | `model` | No | `"prism"`, the only accepted value. |
 | `requestId` | No | Sent as `x-request-id`. It must be nonblank printable ASCII, or the SDK throws `RimeInputError`. Prism replaces IDs longer than 128 characters. A gateway can replace shorter IDs too. Read `session.info.requestId` for the ID Prism actually used. |
@@ -293,9 +294,9 @@ await session.continueReply(parent);
 
 `RealtimeUpdateOptions` has optional `instructions`, `tools`, `contextTerms`,
 `customLexicon`, `bargeInOpener`, `emptyReply`, `voice`, `interruptOnSpeech`,
-`silencePrompts`, and `signal` fields. Omitted fields and `undefined` keep their
-values. `null` is not accepted; pass `silencePrompts: "off"` to turn the silence
-prompts off.
+`silencePrompts`, `delegation`, and `signal` fields. Omitted fields and
+`undefined` keep their values. `null` is not accepted; pass
+`silencePrompts: "off"` to turn the silence prompts off.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -400,6 +401,7 @@ Every method returns a promise. Arguments without `?` are required.
 | `createItem(item, options?)` | Adds a message, past tool call, or tool result without a reply; returns `ItemRef` after acknowledgment. Options can include `previousItemId`. |
 | `deleteItem(itemId, options?)` | Hides an item from later replies and waits for acknowledgment. |
 | `submitToolResult(call, output, options?)` | Records a string result and waits for acknowledgment. |
+| `answerDelegation(delegation, output, options?)` | Sends your expert's advice for a delegated call and waits for acknowledgment. |
 | `continueReply(parent, options?)` | Waits for parent completion and all tool result acknowledgments, then returns a new `ResponseRef`. |
 | `cancel(response, options?)` | Requests generation cancellation and waits for a terminal response or refusal. |
 | `clearAudio(options?)` | Clears buffered input and resets audio conversion after acknowledgment. |
@@ -511,6 +513,62 @@ can still be recorded. Use `requestReply({ toolCall: call })` to ask the assista
 to report a recorded result. Repeating the same result is safe within the live
 session; changing it is rejected. Do not rerun a tool because delivery failed.
 
+## Client delegation
+
+Available in the next SDK release, with a Prism release that takes it. Older
+releases refuse the setting, so the SDK sends it only when you set it.
+
+With client delegation, Prism offers the model a tool of its own,
+`call_expert`, for requests that need more than it knows. Your code asks your
+expert, such as a stronger model or your own agent, and sends back its advice.
+Prism keeps the call and its result itself: you send no continuation, and
+Prism tells the caller the advice in a reply of its own.
+
+```ts
+import type { DelegationRef } from "@rimelabs/sdk";
+
+const session = await client.realtime.connect({
+  delegation: { type: "client", timeoutMs: 60_000 },
+});
+
+async function answer(delegation: DelegationRef) {
+  const advice = await askMyExpert(await session.getHistory()); // your expert
+  await session.answerDelegation(delegation, JSON.stringify({ answer: advice }));
+}
+
+for await (const { payload } of session.events) {
+  if (payload.kind === "delegation.started")
+    answer(payload.delegation).catch(console.error); // not awaited
+  else if (payload.kind === "delegation.ended")
+    console.log(payload.status, payload.answer);
+}
+```
+
+1. Turn it on with `delegation: { type: "client" }` when you connect; `type`
+   is optional and defaults to `"client"`. Only the first update can turn it
+   on; `session.update({ delegation })` later changes the timeout and filler
+   for later calls.
+2. Each call arrives as `delegation.started`. The call carries no question:
+   give your expert the conversation, from `getHistory()` or your own
+   transcript. `expert` names the expert the model chose, or is `null`. Don't
+   await the expert in the event loop, so the event consumer keeps reading.
+3. Answer with `answerDelegation(delegation, output)`. `output` is the advice
+   as text, `{"answer": "..."}`, or `{"status": "failed"}` when the expert has
+   none. The same answer again sends nothing; a different one rejects with
+   `RimeInputError`.
+4. `delegation.ended` says how it ended: `completed` with the `answer`, or
+   `failed`. A status this SDK does not know reads as `unknown`.
+
+Prism waits `timeoutMs` for each answer, 120,000 ms by default, from 1,000 to
+300,000. After it the delegation ends `failed`, no reply reports it, and Prism
+refuses later advice with `RimeRealtimeError` code `conflict`.
+`filler` sets what the caller hears when a reply calls `call_expert` before
+saying anything: `{ type: "default" }`, the model's trained line such as "Let
+me check on that."; `{ type: "text", text }` with your line, under the tool
+filler's text rule; or `{ type: "none" }`. `session.info.delegation` shows the
+settings Prism confirmed, with `type` always set so you can switch on it, or
+`null` when the session does not delegate.
+
 ## Read events and references
 
 Use `for await (const event of session.events)`. Each `SessionEvent` has
@@ -532,6 +590,8 @@ are exported from `@rimelabs/sdk`.
 | `text.delta`, `text.done` | `output` and `delta` or `text` |
 | `audio.delta`, `audio.done` | `output`; a delta also has `audio.data` and a complete `audio.format` |
 | `tool.call` | `call`, `itemId`, `name`, parsed `arguments` |
+| `delegation.started` | `delegation`, `response`, nullable `expert` |
+| `delegation.ended` | `delegation`, `status`, nullable `answer` |
 | `response.ended` | `response`, `status`, nullable `reason` and `usage` |
 | `response.abandoned` | `response`; the SDK requests cancellation after the requesting caller aborted. |
 | `error` | `error`, a `RealtimeFault` |
@@ -555,6 +615,7 @@ References come from the SDK. Pass them back to identify the object you mean.
 | `ResponseRef` | `sessionId`, `responseId` |
 | `ItemRef` | `sessionId`, `itemId` |
 | `ToolCallRef` | `sessionId`, `responseId`, `callId` |
+| `DelegationRef` | `sessionId`, `delegationId` |
 | `OutputRef` | `response`, `itemId`, `outputIndex`, `contentIndex` |
 
 Every reference belongs to one session. The session retains up to 128 ordinary

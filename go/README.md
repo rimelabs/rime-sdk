@@ -606,6 +606,7 @@ their request shape, and replies to speech use session labels.
 | `RequestReply` | Request a proactive reply, with optional instructions, words to say, or a recorded tool call. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `RequestReplyWithOptions` | Request a proactive reply with labels for this reply. |
 | `SubmitToolResult` | Record an application result. The same result can be submitted again; a changed result fails. |
+| `AnswerDelegation` | Send your expert's advice for a delegated call; see [Client delegation](#client-delegation). |
 | `ContinueReply` | Wait for the latest tool response and all its results, then request continuation. |
 | `ContinueReplyWithOptions` | Continue a tool round with labels for this reply. |
 | `HoldResponse` | Hold response metadata until `Release`. |
@@ -730,6 +731,84 @@ responses, 128 tools or outputs per response, and 256 queued events. Incoming me
 1 MiB. Expired references fail with `ErrInput`; a full event queue fails with
 `ErrResourceLimit`. Known malformed events fail the session. Unknown events and
 fields are ignored; unknown enum values become `unknown`.
+
+### Client delegation
+
+Available in the next SDK release, with a Prism release that takes it. Older
+releases refuse the setting, so the SDK sends it only when `Delegation` is not
+`nil`.
+
+With client delegation, Prism offers the model a tool of its own,
+`call_expert`, for requests that need more than it knows. Your code asks your
+expert, such as a stronger model or your own agent, and sends back its advice.
+Prism keeps the call and its result itself: you send no continuation, and
+Prism tells the caller the advice in a reply of its own.
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
+    Delegation: &rime.ClientDelegation{TimeoutMS: 60000},
+})
+if err != nil {
+    return err
+}
+defer session.Close()
+for {
+    event, err := session.Recv(ctx)
+    if err != nil {
+        return err
+    }
+    switch p := event.Payload.(type) {
+    case rime.DelegationStarted:
+        go func() {
+            history, err := session.GetHistory(ctx)
+            if err == nil {
+                advice := askMyExpert(history) // your expert
+                err = session.AnswerDelegation(ctx, p.Delegation, advice)
+            }
+            if err != nil {
+                log.Print(err)
+            }
+        }()
+    case rime.DelegationEnded:
+        fmt.Println(p.Status, p.Answer)
+    }
+}
+```
+
+1. Turn it on with `Delegation: &rime.ClientDelegation{}` when you connect.
+   Only the first update can turn it on. A later `Update` with `Delegation`
+   changes the timeout and filler for later calls; on a session opened without
+   delegation, Prism refuses it with `session_setting_fixed`.
+2. Each call arrives as `DelegationStarted`. The call carries no question: give
+   your expert the conversation, from `GetHistory` or your own transcript.
+   `Expert` names the expert the model chose, if any. Answer from another
+   goroutine, so the event consumer keeps reading.
+3. Answer with `AnswerDelegation(ctx, p.Delegation, output)`. `output` is the
+   advice as text, `{"answer": "..."}`, or `{"status": "failed"}` when the
+   expert has none. It returns once Prism takes the answer. The same answer
+   again sends nothing; a different one returns `ErrInput`.
+4. `DelegationEnded` says how it ended: `completed` with the `Answer`, or
+   `failed`. A status this SDK does not know reads as `unknown`.
+
+Prism waits `TimeoutMS` for each answer, 120,000 ms by default, from 1,000 to
+300,000. After it the delegation ends `failed`, no reply reports it, and Prism
+refuses later advice with a `*RealtimeFault` whose code is `conflict`.
+`DelegationFiller` sets what the caller hears when a reply calls `call_expert`
+before saying anything: `default`, the model's trained line such as "Let me
+check on that."; `text` with your line, under the tool filler text rule; or
+`none`. More than 128 open delegations fail the session with
+`ErrResourceLimit`.
+
+`Delegation` is an interface: set it to a `*rime.ClientDelegation`, and read
+`SessionInfo.Delegation`, the settings Prism confirmed, with a type assertion.
+It is `nil` when the session does not delegate; a nil `*ClientDelegation`
+also sends none.
+
+```go
+if d, ok := session.Info().Delegation.(*rime.ClientDelegation); ok {
+    fmt.Println(d.TimeoutMS)
+}
+```
 
 ### Context terms and custom lexicon
 

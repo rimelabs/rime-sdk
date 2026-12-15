@@ -129,6 +129,21 @@ def added_line_setting(value: t.AddedLineSetting, name: str) -> JsonObject:
     return {"type": value.type, "text": value.text}
 
 
+def delegation_settings(value: t.ClientDelegation) -> JsonObject:
+    """Encode delegation for one update. Settings left as None stay out, so Prism keeps them."""
+    if not isinstance(value, t.ClientDelegation):
+        raise RimeInputError("delegation must be a ClientDelegation value")
+    result: JsonObject = {"type": "client"}
+    if value.timeout_ms is not None:
+        result["client"] = {"timeout_ms": value.timeout_ms}
+    if value.filler is not None:
+        filler: JsonObject = {"type": value.filler.type}
+        if value.filler.text is not None:
+            filler["text"] = value.filler.text
+        result["filler"] = filler
+    return result
+
+
 def _filler_settings(filler: PrismFiller) -> JsonObject:
     if not isinstance(filler, PrismFiller):
         raise RimeInputError("prism_filler must be a PrismFiller value")

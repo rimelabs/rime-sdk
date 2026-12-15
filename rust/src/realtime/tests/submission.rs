@@ -36,6 +36,7 @@ fn worker() -> (
             interrupt: true,
             interrupt_policies: InterruptPolicies::default(),
             greeting_interruptible: true,
+            delegations: Default::default(),
             initialized: None,
             info: Arc::new(Mutex::new(None)),
             response_policies: Arc::new(Mutex::new(HashMap::new())),

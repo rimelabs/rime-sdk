@@ -315,6 +315,7 @@ Each method is async. Arguments without a default are required.
 | `request_reply(*, instruction=None, say=None, interruptible=None, tool_call=None, metadata=None)` | Ask for a reply without new user input, optionally with words to say or about a recorded tool result. See [Say a line in a reply](#say-a-line-in-a-reply). | `ResponseRef` at response creation |
 | `add_message(role, text)` | Add user or assistant history without requesting a reply. | `ItemRef` after acknowledgment |
 | `submit_tool_result(call, output)` | Record a tool result without requesting a reply. | `None` after acknowledgment |
+| `answer_delegation(delegation, output)` | Send your expert's advice for a [delegated call](#client-delegation). | `None` after acknowledgment |
 | `continue_reply(parent, *, metadata=None)` | Continue a tool round after parent completion and all result acknowledgments. | New `ResponseRef` |
 | `cancel(response)` | Request that generation stop. | `None` when the response is terminal |
 | `clear_audio()` | Clear buffered input and reset audio conversion. | `None` after acknowledgment |
@@ -426,6 +427,64 @@ Server tool deadlines appear in `session.info.tool_result_timeout_s` and
 The SDK exposes both a missing field and a server `null` as `None`, so `None`
 does not prove that the server has no deadline.
 
+## Client delegation
+
+Available in the next SDK release, with a Prism release that takes it. Older
+releases refuse the setting, so the SDK sends it only when you set it.
+
+With client delegation, Prism offers the model a tool of its own,
+`call_expert`, for requests that need more than it knows. Your code asks your
+expert, such as a stronger model or your own agent, and sends back its advice.
+Prism keeps the call and its result itself: you send no continuation, and
+Prism tells the caller the advice in a reply of its own.
+
+```python
+import asyncio
+import json
+
+from rimelabs_sdk.realtime import ClientDelegation, DelegationEnded, DelegationStarted
+
+
+async def answer(session, delegation):
+    advice = await ask_my_expert(await session.get_history())  # your expert
+    await session.answer_delegation(delegation, json.dumps({"answer": advice}))
+
+
+async with client.realtime.connect(delegation=ClientDelegation(timeout_ms=60_000)) as session:
+    async with asyncio.TaskGroup() as tasks:
+        async for event in session.events:
+            match event.payload:
+                case DelegationStarted(delegation=delegation):
+                    tasks.create_task(answer(session, delegation))
+                case DelegationEnded(status=status, answer=advice):
+                    print(status, advice)
+                case _:
+                    pass
+```
+
+1. Turn it on with `delegation=ClientDelegation()` when you connect. Only the
+   first update can turn it on; `session.update(delegation=...)` later changes
+   the timeout and filler for later calls.
+2. Each call arrives as `DelegationStarted`. The call carries no question: give
+   your expert the conversation, from `get_history()` or your own transcript.
+   `expert` names the expert the model chose, if any. Run the expert in a task,
+   so the event consumer keeps reading.
+3. Answer with `answer_delegation(delegation, output)`. `output` is the advice
+   as text, `{"answer": "..."}`, or `{"status": "failed"}` when the expert has
+   none. The same answer again sends nothing; a different one raises
+   `RimeInputError`.
+4. `DelegationEnded` says how it ended: `completed` with the `answer`, or
+   `failed`. A status this SDK does not know reads as `unknown`.
+
+Prism waits `timeout_ms` for each answer, 120,000 ms by default, from 1,000 to
+300,000. After it the delegation ends `failed`, no reply reports it, and Prism
+refuses later advice with `RimeRealtimeError` code `conflict`.
+`DelegationFiller` sets what the caller hears when a reply calls `call_expert`
+before saying anything: `default`, the model's trained line such as "Let me
+check on that."; `text` with your line; or `none`. `session.info.delegation`
+shows the settings Prism confirmed, or `None` when the session does not
+delegate.
+
 ## Read events and references
 
 Use `async for event in session.events`. Each event has `session_id`, `event_id`,
@@ -445,6 +504,8 @@ nullable `request_id`, and a typed `payload` with a fixed `kind` string.
 | `TextDelta`, `TextDone` | `output` and `delta` or `text` |
 | `AudioDelta`, `AudioDone` | `output`; `AudioDelta` also has `audio` |
 | `ToolCall` | `call`, `item_id`, `name`, `arguments` |
+| `DelegationStarted` | `delegation`, `response`; optional `expert` |
+| `DelegationEnded` | `delegation`, `status` (`completed`, `failed`, or `unknown`); `answer` when `completed` |
 | `ResponseEnded` | `response`, `status`; optional `reason` and `usage` |
 | `ResponseAbandoned` | `response`; the SDK is cancelling a response accepted after its caller was cancelled. |
 | `FaultEvent` | `error`, a `RealtimeFault` |
@@ -467,6 +528,7 @@ References come from the SDK. Pass them back to identify the object you mean:
 | `ResponseRef` | `session_id`, `response_id` |
 | `ItemRef` | `session_id`, `item_id` |
 | `ToolCallRef` | `session_id`, `response_id`, `call_id` |
+| `DelegationRef` | `session_id`, `delegation_id` |
 | `OutputRef` | `response`, `item_id`, `output_index`, `content_index` |
 
 Every reference belongs to one session. The SDK retains up to 128 ordinary

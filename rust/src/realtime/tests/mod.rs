@@ -1,6 +1,7 @@
 mod added_lines;
 mod context_terms_and_lexicon;
 mod conversation;
+mod delegation;
 mod errors;
 mod lifecycle;
 mod peer;

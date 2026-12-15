@@ -12,6 +12,7 @@ pub(super) const SPEED_LIMITS: std::ops::RangeInclusive<f64> = 0.85..=1.3;
 pub(super) const INTERRUPT_WORD_LIMITS: std::ops::RangeInclusive<u64> = 1..=10;
 pub(super) const MIN_SILENCE_LIMITS: std::ops::RangeInclusive<u64> = 0..=5000;
 pub(super) const MAX_PHRASES: usize = 100;
+pub(super) const DELEGATION_TIMEOUT_MS_LIMITS: std::ops::RangeInclusive<u32> = 1000..=300_000;
 
 /// Independent Prism connection, admission, and acknowledgment timeouts.
 #[derive(Clone, Copy, Debug)]
@@ -282,6 +283,58 @@ pub enum AddedLineSetting {
     /// cannot be sent.
     Unknown,
 }
+/// What Prism says when a reply calls `call_expert` before saying anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DelegationFiller {
+    /// The model's trained line in the session's language, such as "Let me check on that."
+    Default,
+    /// Your line, nonblank and at most 500 Unicode scalar values.
+    Text(String),
+    /// Say nothing.
+    None,
+}
+/// Client delegation: Prism offers the model `call_expert`, and your code answers.
+///
+/// Each call arrives as `RealtimeEvent::DelegationStarted`. Ask your expert, then
+/// send its advice with `RealtimeSession::answer_delegation` within the timeout.
+/// `None` keeps a setting: on the first update, Prism's default of 120,000 ms
+/// and `DelegationFiller::Default`. Only the first update can turn delegation on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClientDelegation {
+    /// How long Prism waits for each answer, from 1000 through 300000 ms.
+    pub timeout_ms: Option<u32>,
+    /// What Prism says while the expert works. `None` in `SessionInfo` means a
+    /// filler this SDK does not know.
+    pub filler: Option<DelegationFiller>,
+}
+impl ClientDelegation {
+    /// Set how long Prism waits for each answer, from 1000 through 300000 ms.
+    #[must_use]
+    pub fn with_timeout_ms(mut self, value: u32) -> Self {
+        self.timeout_ms = Some(value);
+        self
+    }
+    /// Set what Prism says while the expert works.
+    #[must_use]
+    pub fn with_filler(mut self, value: DelegationFiller) -> Self {
+        self.filler = Some(value);
+        self
+    }
+}
+/// How a session delegates `call_expert`. A session has at most one.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Delegation {
+    /// Your code answers each call; see `ClientDelegation`.
+    Client(ClientDelegation),
+}
+impl From<ClientDelegation> for Delegation {
+    fn from(value: ClientDelegation) -> Self {
+        Self::Client(value)
+    }
+}
 /// An application-owned function. The SDK never executes tools.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -473,6 +526,7 @@ pub struct RealtimeConnectOptions {
     pub(crate) custom_lexicon: Option<Vec<PronunciationEntry>>,
     pub(crate) barge_in_opener: Option<AddedLineSetting>,
     pub(crate) empty_reply: Option<AddedLineSetting>,
+    pub(crate) delegation: Option<Delegation>,
 }
 impl Default for RealtimeConnectOptions {
     fn default() -> Self {
@@ -497,6 +551,7 @@ impl Default for RealtimeConnectOptions {
             custom_lexicon: None,
             barge_in_opener: None,
             empty_reply: None,
+            delegation: None,
         }
     }
 }
@@ -614,6 +669,13 @@ impl RealtimeConnectOptions {
         self.empty_reply = Some(value);
         self
     }
+    /// Let the model ask your expert through `call_expert`; see `Delegation`.
+    /// Pass a `ClientDelegation`. Omission sends none, since older Prism
+    /// releases refuse it.
+    pub fn delegation(mut self, value: impl Into<Delegation>) -> Self {
+        self.delegation = Some(value.into());
+        self
+    }
 }
 /// Partial settings for an existing session. Omitted fields keep their values.
 #[derive(Clone, Debug, Default)]
@@ -631,6 +693,7 @@ pub struct RealtimeUpdateOptions {
     pub(crate) interrupt: Option<bool>,
     pub(crate) truncation: Option<Truncation>,
     pub(crate) silence_prompts: Option<SilencePromptsUpdate>,
+    pub(crate) delegation: Option<Delegation>,
 }
 impl RealtimeUpdateOptions {
     /// Set the speech speed for subsequent replies, from 0.85 through 1.3.
@@ -706,6 +769,13 @@ impl RealtimeUpdateOptions {
     /// Turn the silence prompts off.
     pub fn silence_prompts_off(mut self) -> Self {
         self.silence_prompts = Some(SilencePromptsUpdate::Off);
+        self
+    }
+    /// Change the delegation timeout or filler for later calls; pass a
+    /// `ClientDelegation`. Prism refuses this with `session_setting_fixed`
+    /// when the session was opened without delegation.
+    pub fn delegation(mut self, value: impl Into<Delegation>) -> Self {
+        self.delegation = Some(value.into());
         self
     }
 }
@@ -826,6 +896,23 @@ impl ToolCallRef {
         &self.call_id
     }
 }
+/// A call to `call_expert` that Prism handed to your code. Fields cannot be
+/// forged by callers.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DelegationRef {
+    pub(crate) session_id: String,
+    pub(crate) delegation_id: String,
+}
+impl DelegationRef {
+    /// Owning session ID.
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+    /// Service delegation ID, the `call_id` its answer names.
+    pub fn delegation_id(&self) -> &str {
+        &self.delegation_id
+    }
+}
 /// One assistant output's audio content.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OutputRef {
@@ -914,6 +1001,9 @@ pub struct SessionInfo {
     /// The silence prompts Prism confirmed; None when the session has none or
     /// the server does not publish them.
     pub silence_prompts: Option<SilencePrompts>,
+    /// How the session delegates, with Prism's defaults filled in; `None` when
+    /// it does not.
+    pub delegation: Option<Delegation>,
 }
 impl SessionInfo {
     /// Build session settings with no published values, for example in tests.
@@ -949,6 +1039,7 @@ impl SessionInfo {
             custom_lexicon: None,
             greeting: None,
             silence_prompts: None,
+            delegation: None,
         }
     }
 }
@@ -1295,6 +1386,32 @@ pub enum RealtimeEvent {
         /// Parsed JSON object.
         arguments: Map<String, Value>,
     },
+    /// The model called `call_expert`. Ask your expert and answer with
+    /// `RealtimeSession::answer_delegation`.
+    ///
+    /// The call is in no reply's output and opens no tool round. Prism says
+    /// the advice itself once it arrives.
+    #[non_exhaustive]
+    DelegationStarted {
+        /// Delegation to answer.
+        delegation: DelegationRef,
+        /// Reply that called `call_expert`.
+        response: ResponseRef,
+        /// Expert the model named, if any.
+        expert: Option<String>,
+    },
+    /// How a delegation ended.
+    #[non_exhaustive]
+    DelegationEnded {
+        /// Delegation that ended.
+        delegation: DelegationRef,
+        /// Completed, failed, or unknown. `failed`: the expert had no advice,
+        /// or none came within the timeout; Prism then refuses later advice
+        /// with `conflict`.
+        status: String,
+        /// The advice, only when `completed`.
+        answer: Option<String>,
+    },
     /// A response finished generating. Audio can still be playing.
     #[non_exhaustive]
     ResponseEnded {
@@ -1323,8 +1440,8 @@ pub enum RealtimeEvent {
 }
 /// Constructors for events an application can build, for example in tests.
 ///
-/// Events that hold response, output, or tool references come only from a
-/// session. Optional fields start as `None`; set them with the `with_` methods.
+/// Events that hold response, output, tool, or delegation references come only
+/// from a session. Optional fields start as `None`; set them with the `with_` methods.
 impl RealtimeEvent {
     /// A recorded playback report.
     pub fn item_truncated(

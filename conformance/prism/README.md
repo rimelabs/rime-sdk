@@ -33,6 +33,11 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Ahead of the pin.** `barge_in_opener`, `empty_reply`, and the `lineText`
   name (formerly `fillerText`) follow `rimelabs/rime#5067`, merged as
   `ec20b47ef0d7453af91746afea573401b8d1d14c`.
+- **Ahead of the pin.** Client delegation follows `rimelabs/rime#5199`, merged
+  as `0aa4c986ab005033b3ff107c2e1a35a7be83a5a7`: the session's `delegation`, its
+  view, and the `session.delegation.created` and `session.delegation.done`
+  events. `rimelabs/rime#5200` (`cd6c639aba35e5d9db250735a2ed6174e6e97050`)
+  changed only their descriptions.
 
 - `speech_to_speech.asyncapi.yaml` contains message shapes and validation rules.
   It is a test fixture. Descriptive annotations and server connection settings
@@ -225,3 +230,16 @@ refuse fields they do not declare. Prism echoes both on every session view;
 decoders read an absent one as `auto`, as Prism does, and a type they do not
 recognize as `unknown`. They reject `null` and a `text` setting without text,
 and ignore other fields beside `type`.
+
+## Client delegation
+
+`session.update` and the session view carry `delegation`
+(`rimelabs/rime#5199`). With `{"type": "client"}`, Prism offers the model
+`call_expert` and sends `session.delegation.created` for each call. The client
+answers with a `function_call_output` whose `call_id` is the delegation's ID,
+and Prism ends the delegation with `session.delegation.done`. The SDKs send
+`delegation` only when the caller supplies one, because older Prism releases
+refuse fields they do not declare. The view fills in Prism's defaults. Decoders
+read a delegation type they do not know as no delegation, an unknown
+`session.delegation.done` status as `unknown`, and ignore unknown
+`session.delegation.*` events.
