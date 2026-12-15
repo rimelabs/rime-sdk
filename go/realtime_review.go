@@ -43,7 +43,7 @@ func rtReviewSettings(review Review) (rtObject, error) {
 	case ReviewTimeoutSpeak:
 		result["on_timeout"] = "speak"
 	case ReviewTimeoutSay:
-		if rtText(policy.Text, 500) != nil {
+		if rtLineText(policy.Text) != nil {
 			return nil, failure(ErrInput, "review timeout text must be valid nonblank UTF-8")
 		}
 		result["on_timeout"], result["timeout_line"] = "say", policy.Text

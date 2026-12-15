@@ -1,19 +1,19 @@
 [
   {
-    "name": "filler rejects Unicode next-line whitespace",
-    "schema": "fillerText",
+    "name": "line text rejects Unicode next-line whitespace",
+    "schema": "lineText",
     "value": "\u0085",
     "valid": false
   },
   {
-    "name": "filler accepts byte-order mark as text",
-    "schema": "fillerText",
+    "name": "line text accepts byte-order mark as text",
+    "schema": "lineText",
     "value": "\ufeff",
     "valid": true
   },
   {
-    "name": "filler accepts information separator as text",
-    "schema": "fillerText",
+    "name": "line text accepts information separator as text",
+    "schema": "lineText",
     "value": "\u001c",
     "valid": true
   },
@@ -460,6 +460,82 @@
       "session": { "custom_lexicon": [{ "spelling": "kubectl", "pronunciation": "k", "language": "eng" }] }
     },
     "valid": false
+  },
+  {
+    "name": "session update sets the barge-in opener and the empty reply",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "update-11",
+      "session": { "barge_in_opener": { "type": "text", "text": "Sorry, go ahead." }, "empty_reply": { "type": "none" } }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update sets both added lines to auto",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-12", "session": { "barge_in_opener": { "type": "auto" }, "empty_reply": { "type": "auto" } } },
+    "valid": true
+  },
+  {
+    "name": "session update rejects a null added line",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-13", "session": { "barge_in_opener": null } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects an unknown added line type",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-14", "session": { "empty_reply": { "type": "instructions", "text": "Ask again." } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects a text added line without text",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-15", "session": { "empty_reply": { "type": "text" } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects blank added line text",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-16", "session": { "barge_in_opener": { "type": "text", "text": " \u3000" } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects added line text over 500 characters",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-17", "session": { "barge_in_opener": { "type": "text", "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects text beside an auto added line",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-18", "session": { "barge_in_opener": { "type": "auto", "text": "Hmm." } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects another field beside an added line's type",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-19", "session": { "empty_reply": { "type": "none", "language": "en" } } },
+    "valid": false
+  },
+  {
+    "name": "session view echoes the added lines",
+    "schema": "sessionView",
+    "value": {
+      "id": "session-1", "object": "realtime.session", "model": "prism", "modalities": ["text", "audio"], "instructions": "", "tools": [], "tool_choice": "auto", "input_audio_format": "pcm16", "turn_detection": null, "prism_effective_interrupt_response": true, "prism_tool_waits": { "result_timeout_s": null, "continuation_timeout_s": null },
+      "barge_in_opener": { "type": "auto" },
+      "empty_reply": { "type": "text", "text": "Sorry, I missed that." }
+    },
+    "valid": true
+  },
+  {
+    "name": "session view from an older image omits the added lines",
+    "schema": "sessionView",
+    "value": {
+      "id": "session-1", "object": "realtime.session", "model": "prism", "modalities": ["text", "audio"], "instructions": "", "tools": [], "tool_choice": "auto", "input_audio_format": "pcm16", "turn_detection": null, "prism_effective_interrupt_response": true, "prism_tool_waits": { "result_timeout_s": null, "continuation_timeout_s": null }
+    },
+    "valid": true
   },
   {
     "name": "history anchor ''",

@@ -43,6 +43,20 @@ export type PrismFiller =
       readonly text?: never;
     };
 
+/** What Prism says for a line it adds to a spoken reply on its own. `auto` is
+ * Prism's line in the session's language, the default. `text` is this line,
+ * said as given: nonblank and at most 500 Unicode scalar values. `none` adds
+ * no line. */
+export type AddedLineSetting =
+  | { readonly type: "auto"; readonly text?: never }
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "none"; readonly text?: never };
+
+/** An added line as Prism confirmed it: `unknown` is a type this SDK release
+ * does not recognize, which cannot be sent. */
+export type AddedLineSettingInfo =
+  AddedLineSetting | { readonly type: "unknown"; readonly text?: never };
+
 export interface ToolDefinition {
   readonly name: string;
   readonly parameters: JsonObject;
@@ -133,6 +147,16 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   /** How replies say words, as Coda's custom lexicon takes it. Omitted sends
    * none, since older Prism releases refuse it. */
   readonly customLexicon?: readonly PronunciationEntry[];
+  /** What a spoken reply opens with after the caller cut the previous one
+   * off. Prism's `auto` line is short, such as "Hmm.". Omitted sends none,
+   * since older Prism releases refuse it. */
+  readonly bargeInOpener?: AddedLineSetting;
+  /** What a spoken reply says when the model wrote nothing and called no
+   * tool. Prism's `auto` line is one such as "Sorry, could you say that
+   * again?". With `none` the reply completes with empty text and no audio;
+   * after a barge-in it says only the opener. Omitted sends none, since older
+   * Prism releases refuse it. */
+  readonly emptyReply?: AddedLineSetting;
   readonly interruptOnSpeech?: boolean;
   readonly turnDetection?: TurnDetection;
   /** Prism detects no turns: the session starts and ends each one with
@@ -164,6 +188,9 @@ export interface RealtimeUpdateOptions extends RealtimeOperationOptions {
   readonly tools?: readonly ToolDefinition[];
   readonly contextTerms?: readonly string[];
   readonly customLexicon?: readonly PronunciationEntry[];
+  /** A reply keeps the added lines in force when it starts. */
+  readonly bargeInOpener?: AddedLineSetting;
+  readonly emptyReply?: AddedLineSetting;
   readonly voice?: string;
   readonly interruptOnSpeech?: boolean;
 }
@@ -241,6 +268,11 @@ export interface SessionInfo {
   /** The labels replies carry, as Prism last confirmed them. Null when the
    * server does not publish them. */
   readonly responseMetadata: Labels | null;
+  /** The added lines as Prism last confirmed them; `auto` when the server
+   * does not publish them, as Prism then says its own lines. Optional on
+   * caller-created values for compatibility. */
+  readonly bargeInOpener?: AddedLineSettingInfo;
+  readonly emptyReply?: AddedLineSettingInfo;
   /** The words speech-to-text favors, as Prism last confirmed them. Null when
    * the server does not publish them. Optional on caller-created values for
    * compatibility. */

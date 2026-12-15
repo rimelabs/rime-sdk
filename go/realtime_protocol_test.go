@@ -20,6 +20,8 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 		Event             json.RawMessage `json:"event"`
 		Invalid           bool            `json:"invalid"`
 		Expected          string          `json:"expected_kind"`
+		BargeInOpener     json.RawMessage `json:"expected_barge_in_opener"`
+		EmptyReply        json.RawMessage `json:"expected_empty_reply"`
 		Usage             json.RawMessage `json:"expected_usage"`
 		InstructionItemID *string         `json:"expected_instruction_item_id"`
 		IdleTimeoutS      *float64        `json:"expected_idle_timeout_s"`
@@ -94,6 +96,12 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 				if !reflect.DeepEqual(e.info.CustomLexicon, want) {
 					t.Fatalf("unexpected custom lexicon: %#v", e.info.CustomLexicon)
 				}
+			}
+			if c.BargeInOpener != nil {
+				rtExpectAddedLine(t, "barge-in opener", c.BargeInOpener, e.info.BargeInOpener)
+			}
+			if c.EmptyReply != nil {
+				rtExpectAddedLine(t, "empty reply", c.EmptyReply, e.info.EmptyReply)
 			}
 			if c.Reason != nil {
 				payload, ok := e.payload.(ResponseEnded)

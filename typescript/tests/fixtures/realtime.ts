@@ -11,6 +11,8 @@ import {
   type ResponseRef,
   type ToolDefinition,
   type PrismFiller,
+  type AddedLineSetting,
+  type AddedLineSettingInfo,
   type AudioChunk,
   type PlaybackReport,
   type SessionEvent,
@@ -115,7 +117,27 @@ const configuredTools: ToolDefinition[] = fillers.map((prismFiller) => ({
   prismFiller,
 }));
 void configuredTools;
+const addedLines: AddedLineSetting[] = [
+  { type: "auto" },
+  { type: "text", text: "Sorry, go ahead." },
+  { type: "none" },
+  // @ts-expect-error A text line requires text.
+  { type: "text" },
+  // @ts-expect-error Only a text line takes text.
+  { type: "none", text: "Hmm." },
+  // @ts-expect-error Added lines take no instructions.
+  { type: "auto", instructions: "Apologize." },
+  // @ts-expect-error Added line types form a closed set.
+  { type: "future" },
+];
+void addedLines;
+const confirmedLines: AddedLineSettingInfo[] = [
+  ...addedLines,
+  { type: "unknown" },
+];
+void confirmedLines;
 const options: RealtimeConnectOptions = {
+  bargeInOpener: { type: "text", text: "Sorry, go ahead." },
   tools: [tool],
   timeouts: { readyS: 10 },
   turnDetection: { eagerness: "low", endOfTurnTimeoutMs: 2000 },
@@ -123,6 +145,17 @@ const options: RealtimeConnectOptions = {
 async function useSession(session: RealtimeSession) {
   const timing: TurnDetectionInfo = session.info.turnDetection;
   void timing;
+  const opener = (await session.update({ emptyReply: { type: "none" } }))
+    .bargeInOpener;
+  if (opener?.type === "text") {
+    const line: string = opener.text;
+    void line;
+  }
+  // A confirmed line goes back once it is known to be one the SDK can send.
+  if (opener?.type !== "unknown")
+    await session.update({ bargeInOpener: opener });
+  // @ts-expect-error Session info's unknown type cannot be sent.
+  await session.update({ bargeInOpener: { type: "unknown" } });
   const ref: ResponseRef = await session.sendText("Hello");
   const input: AudioChunk = { data: new Uint8Array(2) };
   await session.sendAudio(input);
