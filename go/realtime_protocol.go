@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -245,6 +246,25 @@ func (decoder *rtDecoder) silencePrompts(v any) *SilencePrompts {
 	return result
 }
 
+// audioFormat reads a format Prism confirmed. Absent reads as PCM16, the only
+// format of servers that do not publish it. Another name fails the event: the
+// SDK could not play that audio.
+func (decoder *rtDecoder) audioFormat(view rtObject, key string) RealtimeAudioFormat {
+	value, present := view[key]
+	if !present {
+		return RealtimeAudioPCM16
+	}
+	if name, ok := value.(string); ok {
+		for format, codec := range rtAudioCodecs {
+			if slices.Contains(codec.names, name) {
+				return format
+			}
+		}
+	}
+	decoder.bad("session." + key)
+	return ""
+}
+
 func (decoder *rtDecoder) view(v any) SessionInfo {
 	o := decoder.object(v)
 	s := SessionInfo{SessionID: decoder.id(o["id"]), Model: "prism", InterruptOnSpeech: true}
@@ -322,6 +342,8 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 	}
 	s.BargeInOpener = decoder.addedLine(o, "barge_in_opener")
 	s.EmptyReply = decoder.addedLine(o, "empty_reply")
+	s.InputAudioFormat = decoder.audioFormat(o, "input_audio_format")
+	s.OutputAudioFormat = decoder.audioFormat(o, "output_audio_format")
 	if v, ok := o["context_terms"]; ok {
 		terms, ok := v.([]any)
 		if !ok {
@@ -459,7 +481,10 @@ func (decoder *rtDecoder) fault(v any) *RealtimeFault {
 	}
 	return f
 }
-func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
+
+// decodeRealtime reads one server event for a session in the given audio
+// format, which decides how audio deltas decode.
+func decodeRealtime(raw []byte, sessionID string, audioFormat RealtimeAudioFormat) (w *rtWire, err error) {
 	decoder := &rtDecoder{}
 	defer func() {
 		if decoder.err != nil {
@@ -693,11 +718,12 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 		case "response.audio.delta":
 			w.kind = "audio.delta"
 			s := decoder.string(o["delta"])
+			audio, _ := audioFormat.codec()
 			b, e := base64.StdEncoding.Strict().DecodeString(s)
-			if e != nil || len(b)%2 != 0 || base64.StdEncoding.EncodeToString(b) != s {
+			if e != nil || len(b)%audio.output.frameBytes() != 0 || base64.StdEncoding.EncodeToString(b) != s {
 				decoder.bad("audio.delta")
 			}
-			w.payload = AudioDelta{out, AudioChunk{b, PCMFormat{24000, 1}}}
+			w.payload = AudioDelta{out, AudioChunk{Data: b, Format: audio.output}}
 		}
 	case "error":
 		w.kind = "error"

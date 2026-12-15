@@ -6,15 +6,15 @@
 //! assignment to public fields, patterns with `..`, and wildcard match arms.
 
 use rimelabs_sdk::realtime::{
-    AddedLineSetting, AudioChunk, HistoryItem, HistoryRole, PrismFiller, RealtimeConnectOptions,
-    RealtimeTimeouts, RealtimeUpdateOptions, ReviewDecision, ReviewSettings, ReviewTimeout,
-    ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
+    AddedLineSetting, AudioChunk, HistoryItem, HistoryRole, PrismFiller, RealtimeAudioFormat,
+    RealtimeConnectOptions, RealtimeTimeouts, RealtimeUpdateOptions, ReviewDecision,
+    ReviewSettings, ReviewTimeout, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
 };
 use rimelabs_sdk::stt::{
     Transcription, TranscriptionMode, TranscriptionOutputContract, TranscriptionUpdate,
 };
 use rimelabs_sdk::{
-    PcmFormat, PronunciationEntry, TimestampResult, TimestampStatus, WordTimestamp,
+    PcmEncoding, PcmFormat, PronunciationEntry, TimestampResult, TimestampStatus, WordTimestamp,
 };
 use std::time::Duration;
 
@@ -24,6 +24,14 @@ fn request_types_build_with_constructors_and_setters() {
     assert_eq!((format.sample_rate, format.channels), (24_000, 1));
     let chunk = AudioChunk::new(vec![0u8; 4], format);
     assert_eq!(chunk.data.len(), 4);
+    let mulaw = PcmFormat::mulaw();
+    assert_eq!(
+        (mulaw.sample_rate, mulaw.channels, mulaw.encoding),
+        (8_000, 1, PcmEncoding::Mulaw)
+    );
+    assert_eq!(format.encoding, PcmEncoding::default());
+    let _ = RealtimeConnectOptions::default().audio_format(RealtimeAudioFormat::Mulaw);
+    assert_eq!(RealtimeAudioFormat::default(), RealtimeAudioFormat::Pcm16);
 
     let entry = PronunciationEntry::new("kubectl", "k u b");
     assert_eq!(entry.spelling, "kubectl");
@@ -79,6 +87,20 @@ fn describe_added_line(setting: &AddedLineSetting) -> String {
     }
 }
 
+fn describe_audio(format: RealtimeAudioFormat, encoding: PcmEncoding) -> String {
+    let format = match format {
+        RealtimeAudioFormat::Pcm16 => "pcm16",
+        RealtimeAudioFormat::Mulaw => "mulaw",
+        _ => "other",
+    };
+    let encoding = match encoding {
+        PcmEncoding::Pcm16 => "pcm16",
+        PcmEncoding::Mulaw => "mulaw",
+        _ => "other",
+    };
+    format!("{format} {encoding}")
+}
+
 fn describe_history(item: &HistoryItem) -> String {
     match item {
         HistoryItem::Message { role, text, .. } => format!("{role:?}: {text}"),
@@ -108,6 +130,10 @@ fn results_build_for_tests_and_match_with_rest_patterns() {
         "text Hmm."
     );
     assert_eq!(describe_added_line(&AddedLineSetting::Unknown), "other");
+    assert_eq!(
+        describe_audio(RealtimeAudioFormat::Mulaw, PcmEncoding::Mulaw),
+        "mulaw mulaw"
+    );
     assert_eq!(
         describe_update(&TranscriptionUpdate::partial("he")),
         "partial he"

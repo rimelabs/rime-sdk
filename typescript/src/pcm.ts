@@ -1,14 +1,21 @@
 import { RimeAudioFormatError } from "./errors.js";
 
-/** Headerless signed little-endian PCM16; stereo samples are interleaved. */
+/** Headerless audio: signed little-endian PCM16 with stereo samples
+ * interleaved, or 8 kHz mono G.711 mu-law for a Prism `mulaw` session. */
 export interface PCMFormat {
-  /** Input frames per second; omitted means 16000. */
+  /** Input frames per second; omitted means 16000. Mu-law must say 8000. */
   readonly sampleRate?: 8000 | 16000 | 24000 | 48000;
-  /** Samples per frame; omitted means one (mono). */
+  /** Samples per frame; omitted means one (mono). Mu-law is mono only. */
   readonly channels?: 1 | 2;
-  /** Two-byte signed samples with no file header. */
-  readonly encoding?: "pcm_s16le";
+  /** `pcm_s16le`, the default, is two-byte signed samples. `mulaw` is one
+   * byte per sample. Neither has a file header. */
+  readonly encoding?: "pcm_s16le" | "mulaw";
 }
+
+/** The bytes one sample takes in each encoding. */
+export const SAMPLE_BYTES: Readonly<
+  Record<Required<PCMFormat>["encoding"], number>
+> = Object.freeze({ pcm_s16le: 2, mulaw: 1 });
 
 export function resolvePCMFormat(input?: PCMFormat): Required<PCMFormat> {
   if (
@@ -21,6 +28,12 @@ export function resolvePCMFormat(input?: PCMFormat): Required<PCMFormat> {
     channels: input?.channels ?? 1,
     encoding: input?.encoding ?? "pcm_s16le",
   };
+  // Prism takes mu-law only as telephone audio: 8 kHz mono.
+  if (format.encoding === "mulaw") {
+    if (format.sampleRate !== 8000 || format.channels !== 1)
+      throw new RimeAudioFormatError("Use mu-law at 8 kHz with one channel");
+    return format;
+  }
   if (
     ![8000, 16000, 24000, 48000].includes(format.sampleRate) ||
     ![1, 2].includes(format.channels) ||

@@ -5,17 +5,39 @@ import (
 	"encoding/binary"
 )
 
+// resolvePCMFormat fills in the defaults for zero fields and checks the result.
 func resolvePCMFormat(format PCMFormat) (PCMFormat, error) {
-	if format.SampleRate == 0 {
-		format.SampleRate = 16000
-	}
 	if format.Channels == 0 {
 		format.Channels = 1
 	}
-	if (format.SampleRate != 8000 && format.SampleRate != 16000 && format.SampleRate != 24000 && format.SampleRate != 48000) || (format.Channels != 1 && format.Channels != 2) {
-		return format, failure(ErrAudioFormat, "use PCM16 at 8, 16, 24 or 48 kHz, with one or two channels")
+	switch format.Encoding {
+	case "", PCMS16LE:
+		format.Encoding = PCMS16LE
+		if format.SampleRate == 0 {
+			format.SampleRate = 16000
+		}
+		if (format.SampleRate != 8000 && format.SampleRate != 16000 && format.SampleRate != 24000 && format.SampleRate != 48000) || (format.Channels != 1 && format.Channels != 2) {
+			return format, failure(ErrAudioFormat, "use PCM16 at 8, 16, 24 or 48 kHz, with one or two channels")
+		}
+	case PCMMulaw:
+		if format.SampleRate == 0 {
+			format.SampleRate = 8000
+		}
+		if format.SampleRate != 8000 || format.Channels != 1 {
+			return format, failure(ErrAudioFormat, "use mu-law at 8 kHz, mono")
+		}
+	default:
+		return format, failure(ErrAudioFormat, "Encoding must be PCMS16LE or PCMMulaw")
 	}
 	return format, nil
+}
+
+// frameBytes is the byte size of one frame: one sample per channel.
+func (format PCMFormat) frameBytes() int {
+	if format.Encoding == PCMMulaw {
+		return format.Channels
+	}
+	return format.Channels * 2
 }
 
 // PCM input uses streaming linear interpolation and floor rounding. State and

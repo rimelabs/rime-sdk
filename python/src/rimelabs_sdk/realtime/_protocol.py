@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Generic, Literal, NoReturn, NotRequired, TypeAlias, TypedDict, TypeVar, cast
 
 from .._errors import RimeInputError, RimeStreamError
+from .._pcm import frame_bytes
 from . import _types as t
 from ._history import listed_item
 
@@ -32,9 +33,57 @@ class _LexiconEntry(TypedDict):
     pronunciation: str
 
 
+# Prism's names for its audio formats (rimelabs/rime#3562). audio/L16 is another name for pcm16.
+AudioFormatName: TypeAlias = Literal["pcm16", "audio/L16", "audio/PCMU"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AudioWire:
+    """What one session audio format means on the wire. Prism uses one encoding both ways."""
+
+    name: AudioFormatName
+    # Every name Prism may confirm for this format in a session view.
+    confirmed_names: tuple[AudioFormatName, ...]
+    # Whether session.update sends output_audio_format too. PCM16 leaves it out, as the
+    # SDK always has, because Prism releases before rimelabs/rime#3562 refuse the field.
+    sends_output_format: bool
+    # The encoding of the chunks send_audio takes.
+    encoding: Literal["pcm_s16le", "mulaw"]
+    # Whether send_audio converts chunks to 16 kHz mono before sending. Mu-law needs no
+    # conversion: PCMFormat allows it only at 8 kHz mono, which is what Prism takes.
+    converts_input: bool
+    # Bytes in one 40 ms input_audio_buffer.append.
+    append_bytes: int
+    # The format of response.audio.delta chunks.
+    output: t.PCMFormat
+
+
+AUDIO_WIRE: dict[t.RealtimeAudioFormat, AudioWire] = {
+    "pcm16": AudioWire(
+        name="pcm16",
+        confirmed_names=("pcm16", "audio/L16"),
+        sends_output_format=False,
+        encoding="pcm_s16le",
+        converts_input=True,
+        append_bytes=1280,
+        output=t.PCMFormat(sample_rate=24000),
+    ),
+    "mulaw": AudioWire(
+        name="audio/PCMU",
+        confirmed_names=("audio/PCMU",),
+        sends_output_format=True,
+        encoding="mulaw",
+        converts_input=False,
+        append_bytes=320,
+        output=t.PCMFormat(sample_rate=8000, encoding="mulaw"),
+    ),
+}
+
+
 class SessionSettings(TypedDict):
     modalities: list[Literal["text", "audio"]]
-    input_audio_format: Literal["pcm16"]
+    input_audio_format: AudioFormatName
+    output_audio_format: NotRequired[AudioFormatName]
     turn_detection: dict[str, t.JsonValue] | None
     tools: list[_Tool]
     context_terms: NotRequired[list[str]]
@@ -108,6 +157,8 @@ class SessionView:
     client_ends_turns: bool = False
     barge_in_opener: t.AddedLineSettingInfo
     empty_reply: t.AddedLineSettingInfo
+    input_audio_format: t.RealtimeAudioFormat = "pcm16"
+    output_audio_format: t.RealtimeAudioFormat = "pcm16"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -470,6 +521,18 @@ def _added_line(view: dict[str, object], name: str) -> t.AddedLineSettingInfo:
     return "unknown"
 
 
+def _confirmed_audio_format(view: dict[str, object], name: str) -> t.RealtimeAudioFormat:
+    """Read a confirmed audio format by Prism's exact name. A server that leaves it out
+    predates mu-law and speaks only PCM16."""
+    if name not in view:
+        return "pcm16"
+    value = _string(view[name], f"session.{name}")
+    for audio_format, wire in AUDIO_WIRE.items():
+        if value in wire.confirmed_names:
+            return audio_format
+    _invalid(f"session.{name}")
+
+
 def _session(value: object) -> SessionView:
     view = _object(value, "session")
     # turn_detection null: the client ends every turn, and there is no detection to report.
@@ -564,6 +627,8 @@ def _session(value: object) -> SessionView:
         ),
         barge_in_opener=_added_line(view, "barge_in_opener"),
         empty_reply=_added_line(view, "empty_reply"),
+        input_audio_format=_confirmed_audio_format(view, "input_audio_format"),
+        output_audio_format=_confirmed_audio_format(view, "output_audio_format"),
     )
 
 
@@ -627,28 +692,36 @@ def _arguments(value: object) -> t.JsonObject:
     return result
 
 
-def _audio(value: object) -> t.AudioChunk:
+def _audio(value: object, format: t.PCMFormat) -> t.AudioChunk:
     encoded = _string(value, "delta")
     if not re.fullmatch(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?", encoded):
         _invalid("audio.delta")
     data = base64.b64decode(encoded, validate=True)
-    if len(data) % 2:
+    if len(data) % frame_bytes(format):
         _invalid("audio.delta")
-    return t.AudioChunk(data=data, format=t.PCMFormat(sample_rate=24000))
+    return t.AudioChunk(data=data, format=format)
 
 
-def decode(raw: str | bytes, session_id: str | None) -> ServerEvent | None:
+def decode(
+    raw: str | bytes, session_id: str | None, audio_format: t.RealtimeAudioFormat = "pcm16"
+) -> ServerEvent | None:
+    """Decode one server event. audio_format is the one the session connected with: it
+    decides how audio deltas read, whatever the server confirmed."""
     try:
         if not isinstance(raw, str):
             raise RimeStreamError("Expected a JSON text event")
-        return _decode_value(json.loads(raw, parse_constant=_invalid), session_id)
+        return _decode_value(
+            json.loads(raw, parse_constant=_invalid), session_id, AUDIO_WIRE[audio_format].output
+        )
     except RimeStreamError:
         raise
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
         raise RimeStreamError("Invalid realtime event") from None
 
 
-def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
+def _decode_value(
+    value: object, session_id: str | None, audio_output: t.PCMFormat
+) -> ServerEvent | None:
     event = _object(value, "event")
     kind = _string(event.get("type"), "type")
 
@@ -895,7 +968,7 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
         elif kind == "response.text.done":
             payload = t.TextDone(output=output, text=_string(event.get("text"), "text"))
         elif kind == "response.audio.delta":
-            payload = t.AudioDelta(output=output, audio=_audio(event.get("delta")))
+            payload = t.AudioDelta(output=output, audio=_audio(event.get("delta"), audio_output))
         else:
             payload = t.AudioDone(output=output)
     elif kind == "error":

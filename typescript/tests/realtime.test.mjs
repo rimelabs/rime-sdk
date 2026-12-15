@@ -96,6 +96,9 @@ test("Prism config, direct credentials, typed output and large incoming audio", 
     // This peer is a Prism release that does not publish the added lines.
     bargeInOpener: { type: "auto" },
     emptyReply: { type: "auto" },
+    // This peer is a Prism release that does not publish the audio formats.
+    inputAudioFormat: "pcm16",
+    outputAudioFormat: "pcm16",
     contextTerms: null,
     customLexicon: null,
     model: "prism",

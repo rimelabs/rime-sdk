@@ -121,18 +121,18 @@ func rtStringPointer(value string) *string { return &value }
 func TestRealtimePrismMalformedOptionalFields(t *testing.T) {
 	for _, stamp := range []any{nil, "1792857632418", -1, 1.5, float64(9007199254740992)} {
 		wire, _ := json.Marshal(rtObject{"type": "prism.typed_input.ready", "server_time_ms": stamp})
-		if _, err := decodeRealtime(wire, "session-1"); err == nil {
+		if _, err := decodeRealtime(wire, "session-1", RealtimeAudioPCM16); err == nil {
 			t.Fatalf("accepted timestamp %#v", stamp)
 		}
 	}
 	for _, field := range []string{"version", "speed"} {
 		wire, _ := json.Marshal(rtObject{"type": "session.created", "session": rtObject{"id": "session-1", field: nil}})
-		if _, err := decodeRealtime(wire, ""); err == nil {
+		if _, err := decodeRealtime(wire, "", RealtimeAudioPCM16); err == nil {
 			t.Fatalf("accepted null %s", field)
 		}
 	}
 	wire := []byte(`{"type":"conversation.item.input_audio_transcription.delta","item_id":"i","delta":"","transcript":null}`)
-	if _, err := decodeRealtime(wire, "session-1"); err == nil {
+	if _, err := decodeRealtime(wire, "session-1", RealtimeAudioPCM16); err == nil {
 		t.Fatal("accepted null transcript")
 	}
 }

@@ -159,6 +159,7 @@ class RealtimeSession:
         *,
         review: t.Review | None = None,
         greeting: t.Greeting | None = None,
+        audio_format: t.RealtimeAudioFormat = "pcm16",
     ):
         self._loop = asyncio.get_running_loop()
         # The first update fixes the greeting, so the option given at connect decides whether
@@ -189,6 +190,8 @@ class RealtimeSession:
         self._response_on_speech: WeakKeyDictionary[t.ResponseRef, _OnSpeech] = WeakKeyDictionary()
         self._latest: str | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
+        # Set at connect and never changed: Prism fixes the formats with the first update.
+        self._audio_format = audio_format
         self._input_converter: InputConverter | None = None
         self._reviews = (
             Reviews(review, self._send_review, self._fail) if review is not None else None
@@ -842,28 +845,38 @@ class RealtimeSession:
     async def send_audio(self, chunk: t.AudioChunk) -> None:
         """Send one bounded chunk with transport backpressure.
 
-        Format changes reset the resampler. Cancellation after submission starts
-        closes the session because some of the chunk may already be buffered.
+        The chunk's encoding must match the session's audio_format. Format changes
+        reset the resampler. Cancellation after submission starts closes the session
+        because some of the chunk may already be buffered.
         """
         async with self._audio_lock:
             self._check()
             if len(chunk.data) > 192000:
                 raise RimeAudioFormatError("Send audio in chunks of at most 192000 bytes")
+            audio = p.AUDIO_WIRE[self._audio_format]
+            if chunk.format.encoding != audio.encoding:
+                raise RimeAudioFormatError(
+                    f"This session takes {audio.encoding} audio, set by audio_format at connect"
+                )
             previous = self._input_converter
             submitted = asyncio.Event()
-            self._input_converter = (
-                previous.clone()
-                if previous is not None and previous.format == chunk.format
-                else InputConverter(chunk.format)
-            )
-            data = self._input_converter.process(chunk.data)
+            if audio.converts_input:
+                self._input_converter = (
+                    previous.clone()
+                    if previous is not None and previous.format == chunk.format
+                    else InputConverter(chunk.format)
+                )
+                data = self._input_converter.process(chunk.data)
+            else:
+                data = chunk.data
             # 40 ms per wire append; no unbounded queue of encoded microphone data.
+            step = audio.append_bytes
             try:
-                for offset in range(0, len(data), 1280):
+                for offset in range(0, len(data), step):
                     await self._send(
                         {
                             "type": "input_audio_buffer.append",
-                            "audio": base64.b64encode(data[offset : offset + 1280]).decode("ascii"),
+                            "audio": base64.b64encode(data[offset : offset + step]).decode("ascii"),
                         },
                         submitted=submitted,
                     )
@@ -955,7 +968,11 @@ class RealtimeSession:
     async def _read(self) -> None:
         try:
             async for raw in self._socket:
-                event = p.decode(raw, self._created.result().id if self._created.done() else None)
+                event = p.decode(
+                    raw,
+                    self._created.result().id if self._created.done() else None,
+                    self._audio_format,
+                )
                 if event is not None:
                     self._dispatch(event)
             if not self._closed:
@@ -1072,6 +1089,8 @@ class RealtimeSession:
                 custom_lexicon=view.custom_lexicon,
                 greeting=view.greeting,
                 silence_prompts=view.silence_prompts,
+                input_audio_format=view.input_audio_format,
+                output_audio_format=view.output_audio_format,
             )
             self._interruption_policies.record(
                 view.settings_revision, self._info.interrupt_on_speech

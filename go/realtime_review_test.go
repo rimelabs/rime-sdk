@@ -312,7 +312,7 @@ func TestRealtimeReviewRejectsInvalidConfigurationAndEvents(t *testing.T) {
 		`{"type":"prism.review.requested","review_id":"r","response_id":"p","item_id":"i","index":-1,"text":"words"}`,
 		`{"type":"prism.review.requested","review_id":"r","response_id":"p","item_id":"i","index":0,"text":null}`,
 	} {
-		if _, err := decodeRealtime([]byte(raw), "s"); !errors.Is(err, ErrStream) {
+		if _, err := decodeRealtime([]byte(raw), "s", RealtimeAudioPCM16); !errors.Is(err, ErrStream) {
 			t.Fatal("accepted malformed review", raw, err)
 		}
 	}

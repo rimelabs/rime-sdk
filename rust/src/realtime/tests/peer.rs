@@ -137,6 +137,8 @@ impl Peer {
                         if let Some(labels)=v["session"].get("prism_response_metadata"){session["prism_response_metadata"]=labels.clone()}
                         // Prism echoes the added lines the first update sets.
                         for name in ["barge_in_opener","empty_reply"]{if let Some(line)=v["session"].get(name){session[name]=line.clone()}}
+                        // Prism echoes the audio formats the first update sets.
+                        for name in ["input_audio_format","output_audio_format"]{if let Some(format)=v["session"].get(name){session[name]=format.clone()}}
                         let _=update.try_send(v["session"].clone());
                         let reply=if refusing.load(Ordering::Relaxed){json!({"type":"error","error":{"code":"invalid_session","scope":"event","owner":{"event_id":v["event_id"]}}})}else{json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":session})};
                         if ws.send(Message::Text(reply.to_string().into())).await.is_err(){break}

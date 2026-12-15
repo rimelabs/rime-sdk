@@ -1,4 +1,4 @@
-"""Values exchanged by a realtime session. Audio is signed little-endian PCM16."""
+"""Values exchanged by a realtime session. Audio is signed little-endian PCM16 or mu-law."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Literal, TypeAlias, get_args
 
 from .._errors import RimeAudioFormatError, RimeError, RimeInputError, RimeTimeoutError
-from .._pcm import PCMFormat
+from .._pcm import PCMFormat, frame_bytes
 from ..tts._lexicon import PronunciationEntry
 
 
@@ -36,6 +36,10 @@ class RealtimeIdleTimeout(RimeTimeoutError):
         )
 
 
+# The audio a session takes and returns, fixed when it connects. pcm16: PCM16 chunks of any
+# PCMFormat in, converted to 16 kHz mono, and 24 kHz mono PCM16 out. mulaw: 8 kHz mono G.711
+# mu-law both ways, passed through unchanged.
+RealtimeAudioFormat: TypeAlias = Literal["pcm16", "mulaw"]
 JsonValue: TypeAlias = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
 JsonObject: TypeAlias = dict[str, JsonValue]
 # Your labels for replies, keys to strings, such as {"step": "3"}. Prism takes at most 16,
@@ -242,8 +246,8 @@ class AudioChunk:
     format: PCMFormat = field(default_factory=PCMFormat)
 
     def __post_init__(self):
-        if not isinstance(self.data, bytes) or len(self.data) % (2 * self.format.channels):
-            raise RimeAudioFormatError("Audio must contain complete PCM16 frames as bytes")
+        if not isinstance(self.data, bytes) or len(self.data) % frame_bytes(self.format):
+            raise RimeAudioFormatError("Audio must contain complete frames as bytes")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -487,6 +491,10 @@ class SessionInfo:
     # Prism's default, auto, when the server does not publish them.
     barge_in_opener: AddedLineSettingInfo = AddedLineSetting(type="auto")
     empty_reply: AddedLineSettingInfo = AddedLineSetting(type="auto")
+    # The audio formats Prism confirmed for the caller's audio and for replies. A server
+    # that does not publish one only speaks PCM16.
+    input_audio_format: RealtimeAudioFormat = "pcm16"
+    output_audio_format: RealtimeAudioFormat = "pcm16"
 
 
 @dataclass(frozen=True, kw_only=True)

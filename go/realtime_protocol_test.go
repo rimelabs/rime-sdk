@@ -29,6 +29,8 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 		MinSilenceMS      json.RawMessage `json:"expected_min_silence_ms"`
 		ContextTerms      json.RawMessage `json:"expected_context_terms"`
 		CustomLexicon     json.RawMessage `json:"expected_custom_lexicon"`
+		InputAudioFormat  *string         `json:"expected_input_audio_format"`
+		OutputAudioFormat *string         `json:"expected_output_audio_format"`
 		Reason            *string         `json:"expected_reason"`
 		IdleReason        *string         `json:"expected_idle_reason"`
 		Cause             *string         `json:"expected_cause"`
@@ -50,7 +52,7 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			e, err := decodeRealtime(c.Event, "session-1")
+			e, err := decodeRealtime(c.Event, "session-1", RealtimeAudioPCM16)
 			if c.Invalid {
 				if err == nil {
 					t.Fatal("accepted malformed event")
@@ -106,6 +108,12 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 			}
 			if c.EmptyReply != nil {
 				rtExpectAddedLine(t, "empty reply", c.EmptyReply, e.info.EmptyReply)
+			}
+			if c.InputAudioFormat != nil {
+				rtExpectAudioFormat(t, "input", *c.InputAudioFormat, e.info.InputAudioFormat)
+			}
+			if c.OutputAudioFormat != nil {
+				rtExpectAudioFormat(t, "output", *c.OutputAudioFormat, e.info.OutputAudioFormat)
 			}
 			if c.Reason != nil {
 				payload, ok := e.payload.(ResponseEnded)
@@ -211,13 +219,13 @@ func rtExpectedSilencePrompts(t *testing.T, raw json.RawMessage) *SilencePrompts
 func TestRealtimeReviewFaultRequiresOwnerID(t *testing.T) {
 	for _, owner := range []string{`null`, `{}`, `{"review_id":null}`, `{"review_id":""}`} {
 		raw := []byte(`{"type":"error","error":{"scope":"review","code":"review_timeout","owner":` + owner + `}}`)
-		if _, err := decodeRealtime(raw, "session-1"); !errors.Is(err, ErrStream) {
+		if _, err := decodeRealtime(raw, "session-1", RealtimeAudioPCM16); !errors.Is(err, ErrStream) {
 			t.Fatalf("accepted review fault owner %s: %v", owner, err)
 		}
 	}
 	for _, scope := range []string{"event", "response", "session"} {
 		raw := []byte(`{"type":"error","error":{"scope":"` + scope + `","code":"future_error"}}`)
-		if _, err := decodeRealtime(raw, "session-1"); err != nil {
+		if _, err := decodeRealtime(raw, "session-1", RealtimeAudioPCM16); err != nil {
 			t.Fatalf("legacy %s fault rejected: %v", scope, err)
 		}
 	}
@@ -374,7 +382,7 @@ func TestRealtimeResponseStartedLabelsAndInputs(t *testing.T) {
 		t.Helper()
 		response["id"] = "reply-1"
 		b, _ := json.Marshal(rtObject{"type": "response.created", "response": response})
-		w, e := decodeRealtime(b, "session-1")
+		w, e := decodeRealtime(b, "session-1", RealtimeAudioPCM16)
 		if e != nil {
 			t.Fatal(e)
 		}

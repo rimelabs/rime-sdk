@@ -1,6 +1,15 @@
 import { RimeAudioFormatError, RimeInputError } from "../errors.js";
 import { InputConverter, resolvePCMFormat, type PCMFormat } from "../pcm.js";
 
+/** The PCM16 format a stream's audio is in. Speech-to-text takes no mu-law,
+ * which only Prism sessions do. */
+export function sttInputFormat(input?: PCMFormat): Required<PCMFormat> {
+  const format = resolvePCMFormat(input);
+  if (format.encoding !== "pcm_s16le")
+    throw new RimeAudioFormatError("Speech-to-text takes PCM16 audio only");
+  return format;
+}
+
 // Bound conversion work and temporary allocations for large source chunks.
 const sourceBytes = 16384;
 // Maximum decoded STT audio payload, excluding the protobuf envelope.
@@ -17,7 +26,7 @@ export class InputAudio {
   private finished = false;
 
   constructor(format?: PCMFormat) {
-    const resolved = resolvePCMFormat(format);
+    const resolved = sttInputFormat(format);
     this.converter = new InputConverter(resolved);
     this.frameBytes = 2 * resolved.channels;
   }

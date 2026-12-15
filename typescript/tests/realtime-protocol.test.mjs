@@ -249,6 +249,17 @@ for (const item of cases) {
           decode(raw, "session-1").payload.session.emptyReply,
           item.expected_empty_reply,
         );
+      // The cases name formats as the SDK does: pcm16 or mulaw.
+      if ("expected_input_audio_format" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.session.inputAudioFormat,
+          item.expected_input_audio_format,
+        );
+      if ("expected_output_audio_format" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.session.outputAudioFormat,
+          item.expected_output_audio_format,
+        );
       if ("expected_reason" in item) {
         const ended = decode(raw, "session-1").payload;
         assert.equal(ended.kind, "response.ended");

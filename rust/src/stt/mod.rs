@@ -11,8 +11,8 @@ mod transcribe;
 mod transport;
 pub use transcribe::{TranscribeOptions, Transcription};
 
-use crate::{client::validate_timeout, Client, Error};
-pub use audio::PcmFormat;
+use crate::{client::validate_timeout, Client, Error, ErrorKind};
+pub use audio::{PcmEncoding, PcmFormat};
 use bytes::Bytes;
 use futures_core::Stream;
 use std::time::Duration;
@@ -87,7 +87,8 @@ impl TranscriptionOptions {
         self.context_terms = terms;
         self
     }
-    /// Set the raw PCM16 input format. The default is 16 kHz mono.
+    /// Set the raw PCM16 input format. The default is 16 kHz mono. Mu-law is
+    /// refused.
     pub fn input_format(mut self, format: PcmFormat) -> Self {
         self.input_format = format;
         self
@@ -165,6 +166,13 @@ impl Stt<'_> {
         self.client.ensure_open()?;
         crate::client::require_runtime()?;
         options.input_format.validate()?;
+        // Speech-to-text takes PCM16, and the SDK does not transcode mu-law.
+        if options.input_format.encoding != PcmEncoding::Pcm16 {
+            return Err(Error::new(
+                ErrorKind::AudioFormat,
+                "speech-to-text takes PCM16 input only",
+            ));
+        }
         validate_timeout(options.timeout)?;
         stream::start(self.client.inner.clone(), source, options)
     }

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { setMaxListeners } from "node:events";
 import { abortable } from "../cancellation.js";
 import {
+  RimeAudioFormatError,
   RimeError,
   RimeInputError,
   RimeResourceLimitError,
@@ -12,7 +13,7 @@ import {
   RimeTimeoutError,
 } from "../errors.js";
 import { Deferred, Flag, Mutex, cancellation, scope } from "./async.js";
-import { formatOf } from "./audio.js";
+import { formatOf, type SessionAudio } from "./audio.js";
 import { InputConverter } from "../pcm.js";
 import { RealtimeConnection } from "./transport.js";
 import * as t from "./types.js";
@@ -153,6 +154,7 @@ export class RealtimeSession {
     private readonly socket: RealtimeConnection,
     private readonly timeouts: Required<t.RealtimeTimeouts>,
     private readonly forget: () => void,
+    private readonly audio: SessionAudio,
     review?: t.Review,
   ) {
     if (review !== undefined)
@@ -167,7 +169,7 @@ export class RealtimeSession {
     socket.onMessage = (raw) => {
       if (this.closed) return;
       try {
-        const event = p.decode(raw, this.sessionId);
+        const event = p.decode(raw, this.sessionId, this.audio);
         if (event) this.dispatch(event);
       } catch (error) {
         this.fail(
@@ -985,25 +987,34 @@ export class RealtimeSession {
     options: t.RealtimeOperationOptions = {},
   ): Promise<void> {
     const format = formatOf(chunk);
+    if (format.encoding !== this.audio.inputEncoding)
+      throw new RimeAudioFormatError(
+        `A ${this.audio.name} session takes ${this.audio.inputEncoding} audio`,
+      );
     // Snapshot one bounded chunk before the first await.
     const data = Buffer.from(chunk.data);
+    const append = this.audio.appendBytes;
     return this.operation(options, (signal) =>
       this.locked(this.audioLock, signal, async () => {
         const previous = this.converter;
-        const same =
-          previous &&
-          previous.format.sampleRate === format.sampleRate &&
-          previous.format.channels === format.channels;
-        this.converter = same ? previous.clone() : new InputConverter(format);
-        const converted = this.converter.process(data);
+        // Mu-law is already the 8 kHz mono Prism takes, so it goes as is.
+        let wire: Buffer = data;
+        if (format.encoding === "pcm_s16le") {
+          const same =
+            previous &&
+            previous.format.sampleRate === format.sampleRate &&
+            previous.format.channels === format.channels;
+          this.converter = same ? previous.clone() : new InputConverter(format);
+          wire = this.converter.process(data);
+        }
         let submitted = false;
         try {
-          for (let offset = 0; offset < converted.length; offset += 1280)
+          for (let offset = 0; offset < wire.length; offset += append)
             await this.send(
               {
                 type: "input_audio_buffer.append",
-                audio: converted
-                  .subarray(offset, offset + 1280)
+                audio: wire
+                  .subarray(offset, offset + append)
                   .toString("base64"),
               },
               signal,
@@ -1217,6 +1228,8 @@ export class RealtimeSession {
           responseMetadata: view.responseMetadata,
           bargeInOpener: view.bargeInOpener,
           emptyReply: view.emptyReply,
+          inputAudioFormat: view.inputAudioFormat,
+          outputAudioFormat: view.outputAudioFormat,
           contextTerms: view.contextTerms,
           customLexicon: view.customLexicon,
         });

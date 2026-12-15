@@ -9,10 +9,10 @@ fn shared_pcm_vectors_at_every_byte_split() {
     let fixtures: Value =
         serde_json::from_str(include_str!("../../../testdata/pcm-input.json")).unwrap();
     for vector in fixtures["vectors"].as_array().unwrap() {
-        let format = PcmFormat {
-            sample_rate: vector["sampleRate"].as_u64().unwrap() as u32,
-            channels: vector["channels"].as_u64().unwrap() as u16,
-        };
+        let format = PcmFormat::new(
+            vector["sampleRate"].as_u64().unwrap() as u32,
+            vector["channels"].as_u64().unwrap() as u16,
+        );
         let bytes = |field: &str| -> Vec<u8> {
             vector[field]
                 .as_array()
@@ -37,10 +37,7 @@ fn shared_pcm_vectors_at_every_byte_split() {
 #[test]
 fn pcm_conversion_bounds_and_truncated_frames() {
     for channels in [1, 2] {
-        let mut converter = InputAudio::new(PcmFormat {
-            sample_rate: 8000,
-            channels,
-        });
+        let mut converter = InputAudio::new(PcmFormat::new(8000, channels));
         for _ in 0..10 {
             let output = converter.feed(&vec![0; SOURCE_BYTES]);
             assert!(output.len() <= 65_536);

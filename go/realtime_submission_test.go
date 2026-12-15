@@ -23,7 +23,7 @@ func rtDispatch(t *testing.T, w *rtWorker, value rtObject) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := decodeRealtime(b, w.sessionID)
+	e, err := decodeRealtime(b, w.sessionID, RealtimeAudioPCM16)
 	if err != nil {
 		t.Fatal(err)
 	}

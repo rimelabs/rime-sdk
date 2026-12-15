@@ -13,6 +13,8 @@ import {
   type PrismFiller,
   type AddedLineSetting,
   type AddedLineSettingInfo,
+  type RealtimeAudioFormat,
+  type PCMFormat,
   type AudioChunk,
   type PlaybackReport,
   type SessionEvent,
@@ -136,8 +138,20 @@ const confirmedLines: AddedLineSettingInfo[] = [
   { type: "unknown" },
 ];
 void confirmedLines;
+const audioFormats: RealtimeAudioFormat[] = [
+  "pcm16",
+  "mulaw",
+  // @ts-expect-error Session audio formats form a closed set.
+  "audio/PCMU",
+];
+void audioFormats;
+const mulaw: PCMFormat = { sampleRate: 8000, channels: 1, encoding: "mulaw" };
+// @ts-expect-error Encodings form a closed set.
+const alaw: PCMFormat = { sampleRate: 8000, encoding: "alaw" };
+void alaw;
 const options: RealtimeConnectOptions = {
   bargeInOpener: { type: "text", text: "Sorry, go ahead." },
+  audioFormat: "mulaw",
   tools: [tool],
   timeouts: { readyS: 10 },
   turnDetection: { eagerness: "low", endOfTurnTimeoutMs: 2000 },
@@ -156,6 +170,10 @@ async function useSession(session: RealtimeSession) {
     await session.update({ bargeInOpener: opener });
   // @ts-expect-error Session info's unknown type cannot be sent.
   await session.update({ bargeInOpener: { type: "unknown" } });
+  const heard: RealtimeAudioFormat | undefined = session.info.inputAudioFormat;
+  const said: RealtimeAudioFormat | undefined = session.info.outputAudioFormat;
+  void [heard, said];
+  await session.sendAudio({ data: new Uint8Array(320), format: mulaw });
   const ref: ResponseRef = await session.sendText("Hello");
   const input: AudioChunk = { data: new Uint8Array(2) };
   await session.sendAudio(input);
@@ -178,7 +196,8 @@ async function useSession(session: RealtimeSession) {
     if (payload.kind === "audio.delta") {
       const rate: 8000 | 16000 | 24000 | 48000 =
         payload.audio.format.sampleRate;
-      void rate;
+      const encoding: "pcm_s16le" | "mulaw" = payload.audio.format.encoding;
+      void [rate, encoding];
     }
     if (payload.kind === "tool.call") {
       await session.submitToolResult(

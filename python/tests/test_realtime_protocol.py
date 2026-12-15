@@ -72,6 +72,9 @@ def test_shared_protocol_decoding(case):
                 line = case[f"expected_{name}"]
                 expected = "unknown" if line == {"type": "unknown"} else r.AddedLineSetting(**line)
                 assert getattr(result.payload.session, name) == expected
+        for name in ("input_audio_format", "output_audio_format"):
+            if f"expected_{name}" in case:
+                assert getattr(result.payload.session, name) == case[f"expected_{name}"]
         if "expected_reason" in case:
             assert isinstance(result.payload, r.ResponseEnded)
             assert result.payload.reason == case["expected_reason"]

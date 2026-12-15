@@ -2055,5 +2055,41 @@
       ]
     },
     "valid": false
+  },
+  {
+    "name": "session update sets both audio formats to mu-law",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-audio-1", "session": { "input_audio_format": "audio/PCMU", "output_audio_format": "audio/PCMU" } },
+    "valid": true
+  },
+  {
+    "name": "session update names PCM16 as audio/L16",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-audio-2", "session": { "input_audio_format": "audio/L16", "output_audio_format": "pcm16" } },
+    "valid": true
+  },
+  {
+    "name": "session update rejects the OpenAI mu-law name",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-audio-3", "session": { "output_audio_format": "g711_ulaw" } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects a null output format",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-audio-4", "session": { "output_audio_format": null } },
+    "valid": false
+  },
+  {
+    "name": "mu-law audio delta can hold one byte",
+    "schema": "responseAudioDeltaEvent",
+    "value": { "type": "response.audio.delta", "event_id": "evt", "response_id": "reply-1", "item_id": "message-1", "output_index": 0, "content_index": 0, "delta": "/w==" },
+    "valid": true
+  },
+  {
+    "name": "audio delta rejects nonzero unused bits in a one-byte tail",
+    "schema": "responseAudioDeltaEvent",
+    "value": { "type": "response.audio.delta", "event_id": "evt", "response_id": "reply-1", "item_id": "message-1", "output_index": 0, "content_index": 0, "delta": "/x==" },
+    "valid": false
   }
 ]

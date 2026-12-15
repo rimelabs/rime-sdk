@@ -101,7 +101,7 @@ func TestRealtimeConnectReportsThePublishedReasoningEffort(t *testing.T) {
 func TestRealtimeMalformedReasoningEffortEcho(t *testing.T) {
 	for _, reasoning := range []any{nil, "low", []any{}, rtObject{}, rtObject{"effort": 1}, rtObject{"effort": nil}} {
 		wire, _ := json.Marshal(rtObject{"type": "session.created", "session": rtObject{"id": "session-1", "reasoning": reasoning}})
-		if _, err := decodeRealtime(wire, ""); err == nil {
+		if _, err := decodeRealtime(wire, "", RealtimeAudioPCM16); err == nil {
 			t.Fatalf("accepted reasoning %#v", reasoning)
 		}
 	}

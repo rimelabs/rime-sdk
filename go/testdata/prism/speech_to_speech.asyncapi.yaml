@@ -403,7 +403,10 @@ components:
           additionalItems: false
 
     audioFormat:
-      const: pcm16
+      oneOf:
+        - const: pcm16
+        - const: audio/L16
+        - const: audio/PCMU
     toolChoice:
       const: auto
     clientCapability:
@@ -587,7 +590,13 @@ components:
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
-          $ref: '#/components/schemas/audioFormat'
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
+          default: pcm16
+        output_audio_format:
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
+          default: pcm16
         turn_detection:
           oneOf:
           - $ref: '#/components/schemas/turnDetection'
@@ -787,7 +796,11 @@ components:
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
-          $ref: '#/components/schemas/audioFormat'
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
+        output_audio_format:
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
         turn_detection:
           oneOf:
             - $ref: '#/components/schemas/turnDetectionView'
@@ -1650,12 +1663,12 @@ components:
               type: string
               format: byte
               # Canonical standard base64 (RFC 4648 section 4: padded, no
-              # line breaks, unused bits zero) of an even number of bytes.
-              # Groups of 8 characters are 6 bytes; the optional tail is 2
-              # bytes (`xxy=`, y with its low 2 bits zero) or 4 (`xxxxxz==`,
-              # z with its low 4 bits zero). (?!\n) keeps engines whose $
-              # also matches before a final newline to the ECMA-262 meaning.
-              pattern: '^(?:[A-Za-z0-9+/]{8})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/]{5}[AQgw]==)?(?!\n)$'
+              # line breaks, unused bits zero). Groups of 4 characters are 3
+              # bytes; the optional tail is 1 byte (`xy==`, y with its low 4
+              # bits zero) or 2 (`xxy=`, y with its low 2 bits zero).
+              # (?!\n) keeps engines whose $ also matches before a final
+              # newline to the ECMA-262 meaning.
+              pattern: '^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?(?!\n)$'
     responseAudioDoneEvent:
       allOf:
         - $ref: '#/components/schemas/serverEvent'

@@ -1,4 +1,4 @@
-use crate::realtime::{client, protocol::decode};
+use crate::realtime::{client, protocol::decode, RealtimeAudioFormat};
 use serde_json::Value;
 
 #[test]
@@ -28,7 +28,9 @@ fn integer_fields_accept_integral_json_numbers() {
         let event = format!(
             r#"{{"type":"prism.input_audio_buffer.speech_hint","audio_start_ms":{number}}}"#
         );
-        let wire = decode(&event, "session-1").unwrap().unwrap();
+        let wire = decode(&event, "session-1", RealtimeAudioFormat::Pcm16)
+            .unwrap()
+            .unwrap();
         let Some(RealtimeEvent::SpeechHint { audio_start_ms }) = wire.payload else {
             panic!("missing speech hint for {number}");
         };
@@ -49,7 +51,10 @@ fn integer_fields_accept_integral_json_numbers() {
         let event = format!(
             r#"{{"type":"prism.input_audio_buffer.speech_hint","audio_start_ms":{number}}}"#
         );
-        assert!(decode(&event, "session-1").is_err(), "{number}");
+        assert!(
+            decode(&event, "session-1", RealtimeAudioFormat::Pcm16).is_err(),
+            "{number}"
+        );
     }
 }
 
@@ -83,12 +88,26 @@ fn added_line(expected: &Value) -> crate::realtime::AddedLineSetting {
     }
 }
 
+/// The SDK's value for an expected audio format, named as the SDKs name it.
+fn audio_format(expected: &Value) -> RealtimeAudioFormat {
+    match expected.as_str() {
+        Some("pcm16") => RealtimeAudioFormat::Pcm16,
+        Some("mulaw") => RealtimeAudioFormat::Mulaw,
+        _ => panic!("unexpected audio format {expected}"),
+    }
+}
+
 #[test]
 fn shared_protocol() {
     let cases: Value =
         serde_json::from_str(include_str!("../../../testdata/prism/protocol.json")).unwrap();
     for c in cases.as_array().unwrap() {
-        let result = decode(&c["event"].to_string(), "session-1");
+        // As in a default session: "incomplete audio frame" stays invalid.
+        let result = decode(
+            &c["event"].to_string(),
+            "session-1",
+            RealtimeAudioFormat::Pcm16,
+        );
         if c["invalid"] == true {
             assert!(result.is_err(), "{}", c["name"])
         } else {
@@ -227,6 +246,16 @@ fn shared_protocol() {
                 let info = event.as_ref().unwrap().info.as_ref().expect("session view");
                 assert_eq!(info.empty_reply, added_line(expected), "{}", c["name"]);
             }
+            if let Some(expected) = c.get("expected_input_audio_format") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                let want = audio_format(expected);
+                assert_eq!(info.input_audio_format, want, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_output_audio_format") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                let want = audio_format(expected);
+                assert_eq!(info.output_audio_format, want, "{}", c["name"]);
+            }
             if let Some(expected) = c.get("expected_reason") {
                 let Some(crate::realtime::RealtimeEvent::ResponseEnded { reason, .. }) =
                     &event.as_ref().unwrap().payload
@@ -344,7 +373,7 @@ fn response_started_labels_and_inputs() {
     let started = |mut response: Value| {
         response["id"] = json!("reply-1");
         let raw = json!({"type": "response.created", "response": response});
-        match decode(&raw.to_string(), "session-1")
+        match decode(&raw.to_string(), "session-1", RealtimeAudioFormat::Pcm16)
             .unwrap()
             .unwrap()
             .payload
