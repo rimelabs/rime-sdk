@@ -15,12 +15,15 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Not yet supported by the SDK.** Recording controls: `prism_recording`,
   `prism_effective_recording`, and `recording_not_allowed`. Decoders pass the
   error code through and ignore the recording fields.
+- **Ahead of the pin.** `session.reasoning` and its effort values follow
+  `rimelabs/rime#4769` (`f14aaa60b375f9ffee63291983ad51cb9b52a236`). The fixture
+  takes only that field from the server changes after the pin.
 - **Optional for older images.** Fields current servers always send stay
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,
-  `prism_settings_revision`, `prism_response_metadata`, `context_terms`, and
-  `custom_lexicon`, the turn detection interrupt settings, the response's
-  `prism_settings_revision`, and `end_of_turn_min_silence_ms` on
+  `prism_settings_revision`, `prism_response_metadata`, `context_terms`,
+  `custom_lexicon`, and `reasoning`, the turn detection interrupt settings, the
+  response's `prism_settings_revision`, and `end_of_turn_min_silence_ms` on
   `input_audio_buffer.speech_stopped`.
 - **SDK rules.** Filler and review replacement text use the nonblank-text rule
   described below. The error codes `invalid_request` and

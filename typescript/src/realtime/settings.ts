@@ -2,6 +2,7 @@ import { RimeInputError, RimeResourceLimitError } from "../errors.js";
 import type {
   JsonValue,
   PrismFiller,
+  ReasoningEffort,
   ToolDefinition,
   TurnDetection,
   TurnDetectionUpdate,
@@ -48,6 +49,30 @@ export function speechSpeed(value: number): number {
   )
     throw new RimeInputError("speed must be a finite number from 0.85 to 1.3");
   return value;
+}
+
+// The efforts Prism takes. Kept out of the public types so the list is not API;
+// a record, so the compiler checks it names every ReasoningEffort and no other.
+const REASONING_EFFORTS: Readonly<Record<ReasoningEffort, true>> = {
+  none: true,
+  low: true,
+  medium: true,
+  max: true,
+};
+
+/** Whether a value is an effort Prism takes. */
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === "string" && Object.hasOwn(REASONING_EFFORTS, value);
+}
+
+export function reasoningSettings(value: ReasoningEffort): {
+  effort: ReasoningEffort;
+} {
+  if (!isReasoningEffort(value))
+    throw new RimeInputError(
+      "reasoningEffort must be none, low, medium, or max",
+    );
+  return { effort: value };
 }
 
 export function turnSettings(
