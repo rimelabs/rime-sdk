@@ -3,23 +3,37 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Literal, TypeAlias
+from typing import Literal, TypeAlias, get_args
 
 from .._errors import RimeAudioFormatError, RimeError, RimeInputError, RimeTimeoutError
 from .._pcm import PCMFormat
+from ..tts._lexicon import PronunciationEntry
 
 
 class RealtimeAdmissionTimeout(RimeTimeoutError):
     """Readiness expired with no request outstanding. The session remains usable."""
 
 
-class RealtimeIdleTimeout(RimeTimeoutError):
-    """Prism closed an idle conversation."""
+IdleTimeoutReason: TypeAlias = Literal["idle_timeout", "silence_prompts"]
 
-    def __init__(self, idle_timeout_s: float):
+
+class RealtimeIdleTimeout(RimeTimeoutError):
+    """Prism closed an idle conversation.
+
+    With reason "silence_prompts", the caller stayed silent through every silence prompt,
+    and idle_timeout_s is the session's silence_prompts.after_ms in seconds.
+    """
+
+    def __init__(self, idle_timeout_s: float, reason: IdleTimeoutReason = "idle_timeout"):
         self.idle_timeout_s = idle_timeout_s
-        super().__init__(f"Realtime session idle for {idle_timeout_s:g} seconds")
+        self.reason = reason
+        super().__init__(
+            "Realtime caller stayed silent through every silence prompt"
+            if reason == "silence_prompts"
+            else f"Realtime session idle for {idle_timeout_s:g} seconds"
+        )
 
 
 JsonValue: TypeAlias = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
@@ -28,6 +42,10 @@ JsonObject: TypeAlias = dict[str, JsonValue]
 # keys up to 64 characters and values up to 512, and refuses keys starting with prism_.
 Labels: TypeAlias = dict[str, str]
 TurnEagerness: TypeAlias = Literal["low", "medium", "high", "auto"]
+# The model's thinking budget before each reply. A new session starts at "none"; leaving
+# it out of an update keeps the current value. A model that does not think ignores it.
+ReasoningEffort: TypeAlias = Literal["none", "low", "medium", "max"]
+REASONING_EFFORTS: tuple[ReasoningEffort, ...] = get_args(ReasoningEffort)
 # What ended the user's turn:
 # - semantic: Prism judged from the user's speech that they had finished;
 #   eagerness sets how readily it does.
@@ -39,8 +57,9 @@ TurnEagerness: TypeAlias = Literal["low", "medium", "high", "auto"]
 #   starts a new turn.
 # - detector_changed: Prism switched between its main and backup turn detection while
 #   the user spoke; nothing the user did ended the turn.
+# - client_commit: the client's end_turn ended the turn.
 SpeechEndReason: TypeAlias = Literal[
-    "semantic", "timeout", "silence", "max_duration", "detector_changed"
+    "semantic", "timeout", "silence", "max_duration", "detector_changed", "client_commit"
 ]
 
 # Unicode White_Space, as used by Rust str::trim in the engine. Python's
@@ -67,8 +86,108 @@ class RetentionRatio:
 Truncation: TypeAlias = Literal["auto", "disabled"] | RetentionRatio
 
 
+@dataclass(frozen=True)
+class Allow:
+    """Speak the reviewed chunk."""
+
+
+@dataclass(frozen=True)
+class Stop:
+    """Stop speech at this chunk, including all later chunks."""
+
+
+@dataclass(frozen=True)
+class Replace:
+    """Speak text instead of this chunk and end the rest of the reply."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class Speak:
+    """Speak the original chunk if its review times out."""
+
+
+@dataclass(frozen=True)
+class Say:
+    """Speak text instead of a timed-out chunk and end the reply."""
+
+    text: str
+
+
+ReviewDecision: TypeAlias = Allow | Replace | Stop
+
+
 @dataclass(frozen=True, kw_only=True)
-class TurnDetection:
+class ReviewRequest:
+    """Proposed speech, possibly before response creation. It is not spoken text."""
+
+    review_id: str
+    response_id: str
+    item_id: str
+    index: int
+    text: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReviewSettings:
+    """Fixed session review policy. The server owns the timeout deadline."""
+
+    timeout_ms: int = 1000
+    on_timeout: Stop | Speak | Say = field(default_factory=Stop)
+
+    def __post_init__(self):
+        if type(self.timeout_ms) is not int or not 100 <= self.timeout_ms <= 5000:
+            raise RimeInputError("Review timeout must be an integer from 100 to 5000 ms")
+        if not isinstance(self.on_timeout, (Stop, Speak, Say)):
+            raise RimeInputError("Review timeout action must be Stop, Speak, or Say")
+        if isinstance(self.on_timeout, Say):
+            check_line_text(self.on_timeout.text, "Review timeout line")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Review(ReviewSettings):
+    """Async review callback. Concurrent invocations must cooperate with cancellation.
+
+    Exceptions stop the chunk and fail the session. A callback timeout uses
+    the server's timeout policy. Review does not prevent or undo tool execution.
+    """
+
+    callback: Callable[[ReviewRequest], Awaitable[ReviewDecision]]
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not callable(self.callback):
+            raise RimeInputError("Review callback must be callable")
+
+
+@dataclass(frozen=True, kw_only=True)
+class TurnDetectionUpdate:
+    """Mutable interruption rules. None keeps a setting; an empty tuple clears a list."""
+
+    interrupt_min_words: int | None = None
+    interrupt_phrases: tuple[str, ...] | None = None
+    acknowledgment_phrases: tuple[str, ...] | None = None
+
+    def __post_init__(self):
+        if self.interrupt_min_words is not None and (
+            type(self.interrupt_min_words) is not int or not 1 <= self.interrupt_min_words <= 10
+        ):
+            raise RimeInputError("Interrupt minimum must be an integer from 1 to 10")
+        for name in ("interrupt_phrases", "acknowledgment_phrases"):
+            value = getattr(self, name)
+            if value is not None:
+                if (
+                    not isinstance(value, (tuple, list))
+                    or len(value) > 100
+                    or any(not isinstance(phrase, str) for phrase in value)
+                ):
+                    raise RimeInputError(f"{name} must contain at most 100 strings")
+                object.__setattr__(self, name, tuple(value))
+
+
+@dataclass(frozen=True, kw_only=True)
+class TurnDetection(TurnDetectionUpdate):
     """Optional turn timing overrides. None leaves a setting to the server.
 
     Eagerness controls how readily Prism ends a turn. The silence limit is
@@ -77,8 +196,13 @@ class TurnDetection:
 
     eagerness: TurnEagerness | None = None
     end_of_turn_timeout_ms: int | None = None
+    end_of_turn_min_silence_ms: int | None = None
 
     def __post_init__(self):
+        super().__post_init__()
+        silence = self.end_of_turn_min_silence_ms
+        if silence is not None and (type(silence) is not int or not 0 <= silence <= 5000):
+            raise RimeInputError("Minimum silence must be an integer from 0 to 5000 ms")
         if self.eagerness is not None and self.eagerness not in ("low", "medium", "high", "auto"):
             raise RimeInputError("Turn eagerness must be low, medium, high, or auto")
         value = self.end_of_turn_timeout_ms
@@ -94,6 +218,10 @@ class TurnDetectionInfo:
 
     eagerness: TurnEagerness | Literal["unknown"] | None = None
     end_of_turn_timeout_ms: int | None = None
+    end_of_turn_min_silence_ms: int | None = None
+    interrupt_min_words: int | None = None
+    interrupt_phrases: tuple[str, ...] | None = None
+    acknowledgment_phrases: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -141,19 +269,114 @@ class PrismFiller:
         if self.type != "auto" and self.instructions is not None:
             raise RimeInputError("Prism filler instructions are only allowed for type auto")
         for value in (self.text, self.instructions):
-            if value is not None and (
-                not isinstance(value, str)
-                or not value.strip(_FILLER_WHITESPACE)
-                or len(value) > 500
-            ):
-                raise RimeInputError(
-                    "Prism filler text must be nonblank and at most 500 characters"
-                )
             if value is not None:
-                try:
-                    value.encode("utf-8")
-                except UnicodeEncodeError:
-                    raise RimeInputError("Prism filler text must be valid UTF-8") from None
+                check_line_text(value, "Prism filler text")
+
+
+def check_line_text(value: object, name: str) -> None:
+    """Prism's rule for a line it takes from the client: nonblank, at most 500 Unicode
+    scalar values, and valid UTF-8."""
+    if not isinstance(value, str) or not value.strip(_FILLER_WHITESPACE) or len(value) > 500:
+        raise RimeInputError(f"{name} must be nonblank and at most 500 characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise RimeInputError(f"{name} must be valid UTF-8") from None
+
+
+@dataclass(frozen=True, kw_only=True)
+class AddedLineSetting:
+    """What Prism says for a line it adds to a spoken reply on its own.
+
+    ``auto`` is Prism's line, in the session's language, and the default. ``text`` says
+    ``text`` as given; Prism refuses it blank or over 500 Unicode scalar values, and the
+    SDK checks both before sending. ``none`` adds no line.
+    """
+
+    type: Literal["auto", "text", "none"]
+    text: str | None = None
+
+    def __post_init__(self):
+        if self.type not in ("auto", "text", "none"):
+            raise RimeInputError("An added line's type must be auto, text, or none")
+        if (self.type == "text") != isinstance(self.text, str):
+            raise RimeInputError("An added line takes text with type text, and only then")
+
+
+# An added line as session info reports it: the setting Prism confirmed, or "unknown" for a
+# type this SDK release does not recognize. Kept apart from AddedLineSetting, as
+# reasoning_effort is from ReasoningEffort, so the type checker refuses sending it back.
+AddedLineSettingInfo: TypeAlias = AddedLineSetting | Literal["unknown"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class SpokenLine:
+    """One thing Prism says: text spoken as written, or an instruction the model follows.
+
+    Set exactly one. Prism normalizes text before speaking it, so "$5" is said as
+    "five dollars". Prism refuses blank or overlong lines with invalid_session.
+    """
+
+    text: str | None = None
+    instruction: str | None = None
+
+    def __post_init__(self):
+        if (self.text is None) == (self.instruction is None):
+            raise RimeInputError("Set exactly one of text and instruction")
+        line = self.text if self.text is not None else self.instruction
+        if not isinstance(line, str):
+            raise RimeInputError("A spoken line must be a string")
+        try:
+            line.encode("utf-8")
+        except UnicodeEncodeError:
+            raise RimeInputError("A spoken line must be valid UTF-8") from None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Greeting(SpokenLine):
+    """What Prism says first, before the caller speaks. Fixed at connection.
+
+    With interruptible False, Prism finishes the greeting even if the caller talks, then
+    answers what they said. Use it for words the caller must hear, such as a recording notice.
+    None leaves it out of the request, so Prism's default applies: the caller can cut in.
+    """
+
+    interruptible: bool | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.interruptible is not None and not isinstance(self.interruptible, bool):
+            raise RimeInputError("interruptible must be a boolean")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SilencePrompts:
+    """What Prism says when the caller goes quiet.
+
+    After after_ms of silence (5000 to 60000) Prism says the next prompt, from 1 to 5 in
+    order. Speech, or a reply that is not a prompt or a tool continuation, starts them
+    over. With then "end", the session closes once the last prompt has played, so make
+    the last one a goodbye. None leaves then out of the request, so Prism's default
+    applies: the call waits for the caller.
+
+    Prism owns these limits and refuses values outside them with invalid_client_event.
+    Session info reports a then that this SDK release does not recognize as "unknown".
+    """
+
+    after_ms: int
+    prompts: tuple[SpokenLine, ...]
+    then: Literal["wait", "end", "unknown"] | None = None
+
+    def __post_init__(self):
+        if type(self.after_ms) is not int:
+            raise RimeInputError("after_ms must be an integer")
+        if not isinstance(self.prompts, (tuple, list)) or any(
+            not isinstance(line, SpokenLine) for line in self.prompts
+        ):
+            raise RimeInputError("prompts must be a sequence of SpokenLine values")
+        object.__setattr__(self, "prompts", tuple(self.prompts))
+        if self.then is not None and not isinstance(self.then, str):
+            raise RimeInputError("then must be a string")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -228,6 +451,9 @@ class SessionInfo:
 
     settings_revision: int | None = None
     truncation: Truncation | None = None
+    speed: float | None = None
+    version: str | None = None
+    review: ReviewSettings | None = None
     session_id: str
     model: Literal["prism"]
     voice: str
@@ -235,21 +461,45 @@ class SessionInfo:
     tool_result_timeout_s: float | None = None
     tool_continuation_timeout_s: float | None = None
     turn_detection: TurnDetectionInfo = field(default_factory=TurnDetectionInfo)
+    # True when the client starts and ends each user turn; Prism then detects none.
+    client_ends_turns: bool = False
     # The x-request-id Prism's logs name this session by; None when the server does not
     # publish it.
     request_id: str | None = None
     # The labels replies carry, as Prism last confirmed them; None when the server does not
     # publish them.
     response_metadata: Labels | None = None
+    # The words speech-to-text favors in the caller's turns, as Prism last confirmed them;
+    # None when the server does not publish them.
+    context_terms: tuple[str, ...] | None = None
+    # How replies say words, as Prism last confirmed it; None when the server does not
+    # publish it.
+    custom_lexicon: tuple[PronunciationEntry, ...] | None = None
+    # The reasoning effort for the next reply; "unknown" for a value this SDK does not
+    # know, and None when the server does not publish it.
+    reasoning_effort: ReasoningEffort | Literal["unknown"] | None = None
+    # The session's greeting and silence prompts, as Prism last confirmed them; None when the
+    # session has none or the server does not publish them.
+    greeting: Greeting | None = None
+    silence_prompts: SilencePrompts | None = None
+    # What a spoken reply opens with after the caller cut the previous one off, and what it
+    # says when the model wrote nothing and called no tool, as Prism last confirmed them.
+    # Prism's default, auto, when the server does not publish them.
+    barge_in_opener: AddedLineSettingInfo = AddedLineSetting(type="auto")
+    empty_reply: AddedLineSettingInfo = AddedLineSetting(type="auto")
 
 
 @dataclass(frozen=True, kw_only=True)
 class RealtimeFault:
     code: str
     message: str
-    scope: Literal["event", "utterance", "response", "tool_roundtrip", "session", "unknown"]
+    scope: Literal[
+        "event", "utterance", "response", "tool_roundtrip", "review", "session", "unknown"
+    ]
     request_id: str | None = None
     response_id: str | None = None
+    # The reviewed chunk's ID; absent for faults without review ownership.
+    review_id: str | None = None
     item_id: str | None = None
     call_ids: tuple[str, ...] = ()
     correlation_id: str | None = None
@@ -298,11 +548,17 @@ class SpeechStarted:
 
 @dataclass(frozen=True, kw_only=True)
 class SpeechStopped:
-    """None in end_reason means the server did not publish the field."""
+    """None in end_reason or end_of_turn_min_silence_ms means the server did not publish it.
+
+    ``end_of_turn_min_silence_ms`` is the minimum silence in force when the turn
+    ended. With ``eagerness="auto"`` and no configured minimum, Prism adjusts it
+    during the call.
+    """
 
     item_id: str
     audio_end_ms: int
     end_reason: SpeechEndReason | Literal["unknown"] | None = None
+    end_of_turn_min_silence_ms: int | None = None
     kind: Literal["speech.stopped"] = field(default="speech.stopped", init=False)
 
 
@@ -316,6 +572,7 @@ class InputCommitted:
 class TranscriptDelta:
     item_id: str
     delta: str
+    transcript: str | None = None
     kind: Literal["transcript.delta"] = field(default="transcript.delta", init=False)
 
 
@@ -333,13 +590,19 @@ class TranscriptFailed:
     kind: Literal["transcript.failed"] = field(default="transcript.failed", init=False)
 
 
+# What started a reply. "greeting" and "silence_prompt" are replies Prism starts itself.
+ResponseCause: TypeAlias = Literal[
+    "speech", "text", "proactive", "tools", "greeting", "silence_prompt", "unknown"
+]
+
+
 @dataclass(frozen=True, kw_only=True)
 class ResponseStarted:
     """A reply started. Its settings revision is None when not published."""
 
     settings_revision: int | None = None
     response: ResponseRef
-    cause: Literal["speech", "text", "proactive", "tools", "unknown"]
+    cause: ResponseCause
     parent: ResponseRef | None = None
     input_item_id: str | None = None
     instruction_item_id: str | None = None
@@ -492,6 +755,7 @@ class SessionEvent:
     event_id: str
     request_id: str | None
     payload: InputEvent | ResponseEvent | ItemTruncated | FaultEvent
+    server_time_ms: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

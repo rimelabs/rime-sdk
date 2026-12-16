@@ -1,5 +1,7 @@
 use super::peer::{event, Peer};
-use crate::realtime::{PrismFiller, RealtimeEvent, RealtimeUpdateOptions, ToolDefinition};
+use crate::realtime::{
+    session::OnSpeech, PrismFiller, RealtimeEvent, RealtimeUpdateOptions, ToolDefinition,
+};
 use serde_json::{json, Value};
 
 async fn acknowledge(p: &Peer, q: &Value, revision: u64) {
@@ -246,7 +248,7 @@ async fn unchanged_policies_remain_available_and_evicted_changes_fail_explicitly
 }
 
 #[tokio::test]
-async fn delivered_response_policy_outlives_response_retention_until_next_poll() {
+async fn delivered_response_policy_and_active_response_have_separate_lifetimes() {
     use futures_util::StreamExt;
     let mut p = Peer::with_initial_interruption(true).await;
     let (client, session) = p.setup().await;
@@ -273,12 +275,9 @@ async fn delivered_response_policy_outlives_response_retention_until_next_poll()
     let q = p.next("session.update").await;
     p.send(json!({"type":"session.updated","prism_request_event_id":q["event_id"],"session":{"id":"session-1","voice":"test","prism_effective_interrupt_response":true,"prism_settings_revision":2}})).await;
     barrier.await.unwrap().unwrap();
-    assert_eq!(
-        session.cancel(&first).await.unwrap_err().kind(),
-        crate::ErrorKind::Input,
-        "the worker should have evicted the completed first response"
-    );
-    assert!(session.response_interrupt_on_speech(&first).unwrap());
+    // The last active generation uses a protected slot, leaving 128 ordinary responses.
+    session.cancel(&first).await.unwrap();
+    assert_eq!(session.response_on_speech(&first).unwrap(), OnSpeech::Cut);
     let mut refs = vec![first.clone()];
     for _ in 0..256 {
         if let RealtimeEvent::ResponseStarted { response, .. } =
@@ -287,17 +286,22 @@ async fn delivered_response_policy_outlives_response_retention_until_next_poll()
             refs.push(response);
         }
     }
-    assert!(session.response_interrupt_on_speech(&first).is_err());
+    assert!(session.response_on_speech(&first).is_err());
     let last = refs.last().unwrap();
-    assert!(session.response_interrupt_on_speech(last).unwrap());
+    assert_eq!(session.response_on_speech(last).unwrap(), OnSpeech::Cut);
     p.ended(last.response_id()).await;
+    // Completion creates a 129th ordinary response and expires the oldest.
     assert!(matches!(
         events.next().await.unwrap().unwrap().payload,
         RealtimeEvent::ResponseEnded { .. }
     ));
+    assert_eq!(
+        session.cancel(&first).await.unwrap_err().kind(),
+        crate::ErrorKind::Input
+    );
     for reference in refs {
         assert!(
-            session.response_interrupt_on_speech(&reference).is_err(),
+            session.response_on_speech(&reference).is_err(),
             "a drained response must release its captured policy"
         );
     }
@@ -377,10 +381,12 @@ async fn mixed_revision_updates_preserve_known_policies_and_reject_ambiguous_rep
             let RealtimeEvent::ResponseStarted { response, .. } = received.unwrap().payload else {
                 panic!("expected response start")
             };
-            assert_eq!(
-                session.response_interrupt_on_speech(&response).unwrap(),
-                expected
-            );
+            let expected = if expected {
+                OnSpeech::Cut
+            } else {
+                OnSpeech::PlayOn
+            };
+            assert_eq!(session.response_on_speech(&response).unwrap(), expected);
         } else {
             assert_eq!(
                 received.unwrap_err().kind(),
@@ -389,4 +395,67 @@ async fn mixed_revision_updates_preserve_known_policies_and_reject_ambiguous_rep
         }
         client.close().await;
     }
+}
+
+#[tokio::test]
+async fn a_reply_that_is_not_interruptible_needs_no_settings_revision() {
+    use futures_util::StreamExt;
+    let mut p = Peer::with_initial_interruption(true).await;
+    let (client, session) = p.setup().await;
+    // Revision 101 falls after a policy change that published no revision, so
+    // its policy is unknown. The request decides this reply instead.
+    for (published, interrupt) in [(Some(100), true), (None, false), (Some(103), false)] {
+        let clone = session.clone();
+        let task = tokio::spawn(async move {
+            clone
+                .update(RealtimeUpdateOptions::default().interrupt_on_speech(interrupt))
+                .await
+        });
+        let request = p.next("session.update").await;
+        let mut view = json!({"id":"session-1", "voice":"test",
+            "prism_effective_interrupt_response":interrupt});
+        if let Some(published) = published {
+            view["prism_settings_revision"] = json!(published);
+        }
+        p.send(
+            json!({"type":"session.updated", "prism_request_event_id":request["event_id"],
+            "session":view}),
+        )
+        .await;
+        task.await.unwrap().unwrap();
+    }
+    let mut events = session.events().unwrap();
+    p.send(json!({"type": "prism.typed_input.ready"})).await;
+    let clone = session.clone();
+    let pending = tokio::spawn(async move {
+        clone
+            .request_reply(
+                crate::ReplyOptions::default()
+                    .say("One moment.")
+                    .interruptible(false),
+            )
+            .await
+    });
+    let request = p.next("response.create").await;
+    p.send(
+        json!({"type":"response.created", "prism_request_event_id":request["event_id"],
+        "response":{"id":"protected", "prism_settings_revision":101}}),
+    )
+    .await;
+    let reply = pending.await.unwrap().unwrap();
+    loop {
+        let received = tokio::time::timeout(std::time::Duration::from_secs(3), events.next())
+            .await
+            .expect("reply event did not arrive")
+            .unwrap()
+            .unwrap();
+        if matches!(received.payload, RealtimeEvent::ResponseStarted { .. }) {
+            break;
+        }
+    }
+    assert_eq!(
+        session.response_on_speech(&reply).unwrap(),
+        OnSpeech::Protected
+    );
+    client.close().await;
 }

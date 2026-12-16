@@ -118,6 +118,29 @@ These optional `Rime(...)` arguments configure TTS. They do not configure STT or
 | `model` | Select `"coda"` or `"mistv3"`. | No | `"coda"` |
 | `endpoint` | Override the TTS TLS hostname and optional port, such as `"coda.api.rime.ai:443"`; no scheme or path. | No | `coda.api.rime.ai:443` for Coda; `mist.api.rime.ai:443` for Mist v3. |
 | `timeout` | Overall TTS timeout as positive numeric seconds or `datetime.timedelta`; `None` disables it. | No | `None` |
+| `enable_tts_keepalive` | Enable HTTP/2 keepalive for hosted Coda/Mist TTS connections. | No | `False` |
+
+### Connection keepalive
+
+The optional `enable_tts_keepalive` constructor argument is backward-compatible;
+valid existing client configurations need no changes.
+
+HTTP/2 keepalive is disabled by default. Enable it with
+`Rime(enable_tts_keepalive=True)` to configure a 60-second keepalive interval,
+a 20-second response timeout, and pings between RPCs. Idle probes continue
+without an intervening speech request. The policy applies to normalized
+`coda.api.rime.ai:443` and `mist.api.rime.ai:443` targets, including explicit
+`endpoint` overrides naming them. Other hosts and ports, STT, and Prism are excluded.
+
+When a probe fails, gRPC retires the transport; a subsequent call can reconnect
+through the same client. Synthesis is not replayed or resumed. A transport closure
+can interrupt every RPC sharing it. Keepalive checks the gateway connection,
+not model health, and does not override gRPC's channel idle retirement.
+
+Keep overall deadlines and cancel unfinished streams. The SDK's progress timers
+pause while waiting for caller text or for buffered audio to be read, so a
+healthy connection can carry an unfinished request without a fixed lifetime
+when no overall timeout is set.
 
 ### Synthesis options
 
@@ -131,7 +154,7 @@ and `PronunciationEntry` from `rimelabs_sdk` when using those options.
 | `audio_format` | Output encoding: `AudioFormat.PCM`, `.WAV`, `.MP3`, `.PCM_24000`, or `.MULAW_8000`. | No | Raw PCM16 at 24 kHz (`PCM_24000`). |
 | `sample_rate` | Requested output rate in Hz: `8000`, `16000`, or `24000`. | No | `24000`; `8000` for `MULAW_8000`. |
 | `time_scale_factor` | Duration multiplier from `0.4` to `2.5`; below `1` speeds speech up, above `1` slows it down. | No | Omitted; normal duration (`1`). |
-| `timestamps` | `True` requests word timings; supported only with Mist v3. | No | `False` |
+| `timestamps` | `True` requests word timings; supported by Coda v2 and Mist v3. | No | `False` |
 | `custom_lexicon` | Sequence of `PronunciationEntry(spelling, pronunciation)` values for Coda; pronunciations use space-separated X-SAMPA. | No | Empty sequence. |
 | `timeout` | Override the overall timeout with positive numeric seconds or `datetime.timedelta`, or `None` to disable it. | No | Inherits the client timeout. |
 
@@ -195,6 +218,15 @@ text and start/end seconds. Nonzero alignment status does not fail the audio.
 The buffer helper returns only bytes, so use an audio stream to access timings.
 Custom lexicons apply to the whole request; the service validates pronunciations
 and model/language support.
+
+Coda v2 returns the original request words, such as `22` or `LiveKit`.
+Mist v3 returns normalized spoken words, such as `twenty` and `two`.
+Times refer to the delivered audio and include the requested speed factor.
+A word the service does not speak can have no span; zero-length spans can occur.
+Timestamp support and limits depend on the deployment. Coda v2 currently aligns
+German, English, Spanish, French, Italian, and Portuguese, with an audio limit
+of 180 seconds. An unsupported language, an exceeded alignment limit, or a
+missing aligner returns a nonzero timestamp status while audio remains available.
 
 ## STT
 
@@ -304,6 +336,25 @@ Closing the client cancels all its operations. Audio sources must yield without
 blocking the event loop. Connection, acceptance, and completion limits still
 apply when the overall timeout is disabled.
 
+## Compatibility
+
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Event payload unions and `Literal` types, such as `SpeechEndReason`, can gain
+  members. Give a `match` on them a fallback case (`case _:`) instead of
+  `assert_never`.
+- Dataclasses can gain fields with defaults. New fields always follow the
+  existing ones, so positional arguments keep their meaning.
+- Methods you call can gain keyword arguments with defaults.
+
+Protocols you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain required methods, and the SDK never passes
+their methods new arguments. A new capability arrives as an optional method
+that the SDK checks for on your object.
+
 ## Help and licenses
 
 See the [TTS guide](https://github.com/rimelabs/rime-sdk/blob/main/python/docs/tts.md),
@@ -317,3 +368,23 @@ For Prism, include `session.info.request_id`.
 SDK code uses the [MIT license](LICENSE). The Prism protocol module uses
 [Apache 2.0](LICENSE-PRISM); see its [notices](NOTICE-PRISM).
 License texts and notices are included in the distribution.
+
+### Realtime response lifetime
+
+A session retains up to 128 ordinary recent responses and 128 protected responses.
+Active generation and unresolved tool calls protect their owner automatically.
+Use a local hold for delayed playback or for the time between result submission
+and the continuation decision:
+
+```python
+with session.hold_response(response) as hold:
+    await session.report_playback(r.PlaybackFinished(response=response, played_ms=0))
+    hold.release()  # Optional early release; repeated release is safe.
+```
+
+The hold sends no messages and retains no audio. Multiple holds share a count.
+Session close releases all holds. Old ordinary references expire. If 128 protected
+responses already exist, a new protected owner raises `RimeResourceLimitError`;
+it never evicts a pending tool owner. A new response received above that bound
+ends the session through its normal resource-limit failure path. Acquiring a local
+hold above the bound raises without changing the connection.

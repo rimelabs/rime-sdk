@@ -46,7 +46,15 @@ impl Worker {
                 .pending
                 .iter()
                 .filter(|c| !c.finished)
-                .map(|c| c.deadline)
+                .map(|c| {
+                    if !c.written && !c.cancelled.is_cancelled() {
+                        c.review
+                            .as_ref()
+                            .map_or(c.deadline, |(_, deadline)| c.deadline.min(*deadline))
+                    } else {
+                        c.deadline
+                    }
+                })
                 .min()
                 .unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(3600));
             tokio::select! {
@@ -56,9 +64,17 @@ impl Worker {
                 }
                 _ = wake.notified() => {},
                 _ = tokio::time::sleep_until(deadline) => {},
+                completed = self.reviews.next(), if self.reviews.has_jobs() => {
+                    if let Some(completed) = completed? { self.review_completed(completed)?; }
+                }
                 command = self.commands.recv() => {
                     if let Some(mut command) = command {
-                        if self.pending.len() >= 128 {
+                        if command.kind == Kind::Hold {
+                            let result = self.acquire_hold(&command, &wake);
+                            command.finish(result);
+                        } else if let Err(error) = self.admit_command(&command) {
+                            command.finish(Err(error));
+                        } else if self.pending.len() >= 128 {
                             command.finish(Err(Error::new(ErrorKind::ResourceLimit, "too many pending operations")));
                         } else {
                             self.pending.push(command);
@@ -76,15 +92,14 @@ impl Worker {
                         if event.kind == "session.created" {
                             if self.id.is_empty() {
                                 self.id = event.info.as_ref().expect("session view").session_id.clone();
+                                *self.info.lock().expect("session info mutex") = event.info;
                                 let mut command = Command::new(Kind::Update, json!({"session": settings}));
                                 command.deadline = Instant::now() + self.timeouts.request;
                                 command.admission_deadline = command.deadline;
                                 self.pending.push(command);
                             }
                         } else if event.kind == "session.idle_timeout" {
-                            let idle = RealtimeIdleTimeout {
-                                idle_timeout_s: event.idle_timeout_s.expect("validated idle timeout"),
-                            };
+                            let idle = event.idle_timeout.expect("validated idle timeout");
                             return Err(Error::new(ErrorKind::Timeout, idle.to_string()).caused_by(idle));
                         } else {
                             self.dispatch(event)?;
@@ -128,16 +143,89 @@ impl Worker {
                 self.complete(index, event)?;
             }
         }
+        if !result.skipped && self.pending[index].review_cuts_off {
+            let (request, _) = self.pending[index]
+                .review
+                .as_ref()
+                .expect("review cutoff has a request");
+            let response_id = request.response_id.clone();
+            let cutoff = request.index;
+            self.stop_reviews(&response_id, Some(cutoff));
+        }
+        if let Some(error) = self.pending[index].error_after_write.take() {
+            return Err(error);
+        }
         Ok(())
+    }
+    fn review_completed(
+        &mut self,
+        completed: crate::realtime::review::Completed,
+    ) -> Result<(), Error> {
+        let Some(decision) = completed.decision else {
+            return Ok(());
+        };
+        let (decision, error) = match decision {
+            Ok(ReviewDecision::Replace(text)) if text.trim().is_empty() => (
+                ReviewDecision::Stop,
+                Some(Error::new(
+                    ErrorKind::Stream,
+                    "speech review callback returned blank replacement",
+                )),
+            ),
+            Ok(decision) => (decision, None),
+            Err(error) => (ReviewDecision::Stop, Some(error)),
+        };
+        if self
+            .pending
+            .iter()
+            .filter(|command| !command.finished)
+            .count()
+            >= 128
+        {
+            return Err(Error::new(
+                ErrorKind::ResourceLimit,
+                "too many pending review results",
+            ));
+        }
+        let mut body = json!({"review_id": completed.request.review_id});
+        body["action"] = match &decision {
+            ReviewDecision::Allow => json!("allow"),
+            ReviewDecision::Replace(text) => {
+                body["text"] = json!(text);
+                json!("replace")
+            }
+            ReviewDecision::Stop => json!("stop"),
+        };
+        let mut command = Command::new(Kind::Review, body);
+        command.review = Some((completed.request, completed.deadline));
+        command.review_cuts_off = !matches!(decision, ReviewDecision::Allow);
+        command.deadline = completed.deadline;
+        command.admission_deadline = completed.deadline;
+        command.error_after_write = error;
+        self.pending.push(command);
+        Ok(())
+    }
+    pub(super) fn stop_reviews(&mut self, response_id: &str, index: Option<u64>) {
+        self.reviews.stop_after(response_id, index);
+        for command in &mut self.pending {
+            if command.review.as_ref().is_some_and(|(request, _)| {
+                request.response_id == response_id && index.is_none_or(|i| request.index > i)
+            }) {
+                command.status.store(2, Ordering::Release);
+                command.cancelled.cancel();
+            }
+        }
     }
     pub(super) fn publish(
         &self,
         payload: RealtimeEvent,
         event_id: String,
         request_id: Option<String>,
+        server_time_ms: Option<u64>,
     ) -> Result<(), Error> {
         self.events
             .try_send(SessionEvent {
+                server_time_ms,
                 session_id: self.id.clone(),
                 event_id,
                 request_id,
@@ -156,6 +244,96 @@ impl Worker {
                     "realtime event consumer is too slow",
                 )
             })
+    }
+    fn protected(&self, r: &Response) -> bool {
+        !r.done
+            || r.holds.iter().any(|hold| hold.strong_count() > 0)
+            || r.calls.values().any(Option::is_none)
+            || self.pending.iter().any(|c| {
+                (!c.finished
+                    && (c.reference.as_ref() == Some(&r.reference)
+                        || c.call
+                            .as_ref()
+                            .is_some_and(|call| call.response == r.reference)))
+                    || (c.accepted.as_ref() == Some(&r.reference)
+                        && c.status.load(Ordering::Acquire) != 1)
+            })
+    }
+    pub(super) fn protected_count(&self) -> usize {
+        self.responses
+            .values()
+            .filter(|r| self.protected(r))
+            .count()
+    }
+    pub(super) fn admit_protection(&self, r: &Response) -> Result<(), Error> {
+        if !self.protected(r) && self.protected_count() >= 128 {
+            return Err(Error::new(
+                ErrorKind::ResourceLimit,
+                "too many protected realtime responses",
+            ));
+        }
+        Ok(())
+    }
+    fn admit_command(&self, c: &Command) -> Result<(), Error> {
+        if let Some(reference) = c
+            .reference
+            .as_ref()
+            .or(c.call.as_ref().map(|call| &call.response))
+        {
+            if let Ok(r) = self.response(reference) {
+                self.admit_protection(r)?;
+            }
+        }
+        Ok(())
+    }
+    fn acquire_hold(&mut self, c: &Command, wake: &Arc<Notify>) -> Result<Answer, Error> {
+        self.prune_responses()?;
+        if c.abandoned() {
+            return Err(Error::cancelled());
+        }
+        let reference = c.reference.as_ref().expect("hold reference");
+        let r = self.response(reference)?;
+        self.admit_protection(r)?;
+        let owner = Arc::new(());
+        self.responses
+            .get_mut(&reference.response_id)
+            .expect("hold response")
+            .holds
+            .push(Arc::downgrade(&owner));
+        Ok(Answer {
+            hold: Some(ResponseHold {
+                owner: Some(owner),
+                wake: wake.clone(),
+            }),
+            ..Answer::default()
+        })
+    }
+    pub(super) fn prune_responses(&mut self) -> Result<(), Error> {
+        let protected = self.protected_count();
+        if protected > 128 {
+            return Err(Error::new(
+                ErrorKind::ResourceLimit,
+                "too many protected realtime responses",
+            ));
+        }
+        let mut ordinary = self.responses.len() - protected;
+        let mut kept = VecDeque::new();
+        while let Some(id) = self.order.pop_front() {
+            let r = self.responses.get_mut(&id).expect("response order");
+            r.holds.retain(|hold| hold.strong_count() > 0);
+            if ordinary > 128 && !self.protected(&self.responses[&id]) {
+                self.responses.remove(&id);
+                self.evicted_responses.push_back(id);
+                if self.evicted_responses.len() > 128 {
+                    self.evicted_responses.pop_front();
+                }
+                ordinary -= 1;
+            } else {
+                kept.push_back(id);
+            }
+        }
+        self.order = kept;
+        Ok(())
     }
     pub(super) fn response(&self, r: &ResponseRef) -> Result<&Response, Error> {
         if r.session_id != self.id {
@@ -183,6 +361,7 @@ impl Worker {
             },
             String::new(),
             None,
+            None,
         )?;
         if !done {
             if self.pending.len() >= 128 {
@@ -206,11 +385,27 @@ impl Worker {
         });
         let mut i = 0;
         while i < self.pending.len() {
+            if self.pending[i]
+                .review
+                .as_ref()
+                .is_some_and(|(_, deadline)| Instant::now() >= *deadline)
+            {
+                if !self.pending[i].submitted {
+                    if let Some(error) = self.pending[i].error_after_write.take() {
+                        return Err(error);
+                    }
+                }
+                self.pending[i].status.store(2, Ordering::Release);
+                self.pending[i].cancelled.cancel();
+            }
             if self.pending[i].abandoned() {
                 if let Some(r) = self.pending[i].accepted.take() {
                     self.abandon(r)?
                 }
                 if !self.pending[i].submitted {
+                    if let Some(error) = self.pending[i].error_after_write.take() {
+                        return Err(error);
+                    }
                     self.pending[i].finish(Err(Error::new(
                         ErrorKind::Cancelled,
                         "operation cancelled before submission",
@@ -287,23 +482,20 @@ impl Worker {
             self.pending.insert(i, c);
             i += 1;
         }
-        Ok(())
+        self.prune_responses()
     }
     fn prepare(&mut self, c: &mut Command) -> Result<bool, Error> {
         if self.pending.iter().any(|p| {
             !p.finished
                 && p.submitted
-                && (p.kind == c.kind
-                    || (matches!(p.kind, Kind::Audio | Kind::Clear)
-                        && matches!(c.kind, Kind::Audio | Kind::Clear)))
-                && matches!(
-                    c.kind,
-                    Kind::Tool | Kind::Clear | Kind::Truncate | Kind::Audio | Kind::Cancel
-                )
+                && (p.kind == c.kind || (audio_ordered(p.kind) && audio_ordered(c.kind)))
+                && (audio_ordered(c.kind)
+                    || matches!(c.kind, Kind::Tool | Kind::Truncate | Kind::Cancel))
         }) {
             return Ok(true);
         }
         let wire = match c.kind {
+            Kind::Hold => unreachable!("holds are admitted without a wire command"),
             Kind::Text | Kind::Reply => {
                 if let Some(call) = &c.call {
                     let r = self.response(&call.response)?;
@@ -419,7 +611,20 @@ impl Worker {
                 "input_audio_buffer.clear"
             }
             Kind::Audio => "input_audio_buffer.append",
+            Kind::Start => "prism.input_audio_buffer.start",
+            Kind::Commit => {
+                // With client-ended turns, only a commit commits a turn. With turn
+                // detection, a commit just after Prism ended the turn gets no answer.
+                if self.client_ends_turns() {
+                    c.expected = "input.committed";
+                }
+                "input_audio_buffer.commit"
+            }
+            Kind::Review => "prism.review.result",
         };
+        if c.kind == Kind::Cancel {
+            self.stop_reviews(&c.target, None);
+        }
         if c.id != 0 {
             return Ok(false);
         }
@@ -451,3 +656,19 @@ impl Worker {
 #[cfg(test)]
 #[path = "tests/submission.rs"]
 mod submission_tests;
+
+impl Worker {
+    fn client_ends_turns(&self) -> bool {
+        self.info
+            .lock()
+            .expect("session info mutex")
+            .as_ref()
+            .is_some_and(|info| info.client_ends_turns)
+    }
+}
+
+/// The commands that reach Prism in the order the caller sent them, so a turn's
+/// start and end fall where the caller put them in its audio.
+fn audio_ordered(kind: Kind) -> bool {
+    matches!(kind, Kind::Audio | Kind::Clear | Kind::Start | Kind::Commit)
+}

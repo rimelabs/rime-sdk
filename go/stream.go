@@ -87,9 +87,6 @@ func (t *TTSService) Stream(ctx context.Context, source TextSource, options Synt
 	if err != nil {
 		return nil, err
 	}
-	if options.Timestamps && t.client.model != "mistv3" {
-		return nil, failure(ErrInput, "word timestamps are supported only with Model=mistv3")
-	}
 	if source == nil {
 		return nil, failure(ErrInput, "text source must not be nil")
 	}
@@ -134,7 +131,7 @@ func (s *AudioStream) complete() { s.finishOnce.Do(func() { close(s.done); s.op.
 func (s *AudioStream) fail(err error) {
 	// Transport cancellation can arrive before watch observes the context.
 	// Preserve the original cancellation or deadline cause in either order.
-	if cause := context.Cause(s.op.ctx); cause != nil {
+	if cause := s.op.cause(); cause != nil {
 		err = cause
 	}
 	mapped := operationError(err, s.RequestID())
@@ -337,7 +334,7 @@ func (s *AudioStream) receive(call pb.TextToSpeech_SynthesizeStreamingClient) er
 	s.setID(requestID(headers, nil))
 	if err != nil {
 		s.setID(requestID(nil, call.Trailer()))
-		return err
+		return operationError(err, s.RequestID(), headers, call.Trailer())
 	}
 	validFormat := len(headers.Get("x-rime-audio-content-type")) > 0 && headers.Get("x-rime-audio-content-type")[0] == s.format.wireFormat()
 	converter := converter{format: s.format}
@@ -346,7 +343,7 @@ func (s *AudioStream) receive(call pb.TextToSpeech_SynthesizeStreamingClient) er
 		if err != nil {
 			s.setID(requestID(nil, call.Trailer()))
 			if err != io.EOF {
-				return err
+				return operationError(err, s.RequestID(), headers, call.Trailer())
 			}
 			if !validFormat {
 				return failure(ErrAudioFormat, "expected "+s.format.wireFormat()+" from the service")

@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 /// Who says a history message.
 #[derive(Clone, Debug, PartialEq, Eq)]
-
+#[non_exhaustive]
 pub enum HistoryRole {
     /// A user message.
     User,
@@ -14,18 +14,20 @@ pub enum HistoryRole {
 }
 /// An item without audio. IDs are optional on input and present in history results.
 #[derive(Clone, Debug, PartialEq)]
-
+#[non_exhaustive]
 pub enum HistoryItem {
     /// A message that does not start a reply.
+    #[non_exhaustive]
     Message {
         /// Optional client item ID, 1 to 32 characters; present when listed.
         id: Option<String>,
         /// Who says the message.
         role: HistoryRole,
-        /// Message text, at most 4000 Unicode characters on creation.
+        /// Message text. Prism enforces its model context limit.
         text: String,
     },
     /// A past call, shown after its result is added; never executes a tool.
+    #[non_exhaustive]
     FunctionCall {
         /// Optional client item ID, 1 to 32 characters; present when listed.
         id: Option<String>,
@@ -37,6 +39,7 @@ pub enum HistoryItem {
         arguments: String,
     },
     /// A result for a call already in the conversation.
+    #[non_exhaustive]
     FunctionResult {
         /// Optional client item ID, 1 to 32 characters; present when listed.
         id: Option<String>,
@@ -47,6 +50,45 @@ pub enum HistoryItem {
     },
 }
 impl HistoryItem {
+    /// A message without an ID. Add one with [`HistoryItem::with_id`].
+    pub fn message(role: HistoryRole, text: impl Into<String>) -> Self {
+        Self::Message {
+            id: None,
+            role,
+            text: text.into(),
+        }
+    }
+    /// A past function call without an ID.
+    pub fn function_call(
+        call_id: impl Into<String>,
+        name: impl Into<String>,
+        arguments: impl Into<String>,
+    ) -> Self {
+        Self::FunctionCall {
+            id: None,
+            call_id: call_id.into(),
+            name: name.into(),
+            arguments: arguments.into(),
+        }
+    }
+    /// A function result without an ID.
+    pub fn function_result(call_id: impl Into<String>, output: impl Into<String>) -> Self {
+        Self::FunctionResult {
+            id: None,
+            call_id: call_id.into(),
+            output: output.into(),
+        }
+    }
+    /// Set the client item ID, 1 to 32 characters.
+    #[must_use]
+    pub fn with_id(mut self, value: impl Into<String>) -> Self {
+        match &mut self {
+            Self::Message { id, .. }
+            | Self::FunctionCall { id, .. }
+            | Self::FunctionResult { id, .. } => *id = Some(value.into()),
+        }
+        self
+    }
     /// Item identity, present in history returned by Prism.
     pub fn id(&self) -> Option<&str> {
         match self {
@@ -65,7 +107,6 @@ pub(super) fn settings(item: &HistoryItem) -> Result<Value, Error> {
         return Err(bad());
     }
     match item {
-        HistoryItem::Message { text, .. } if text.chars().count() > 4000 => return Err(bad()),
         HistoryItem::FunctionCall { call_id, name, .. }
             if call_id.is_empty() || name.is_empty() =>
         {

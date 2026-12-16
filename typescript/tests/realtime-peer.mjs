@@ -34,6 +34,9 @@ export class Peer {
   autoInitialize = true;
   autoCreate = true;
   onRequest = null;
+  /** Refuses each session.update whose settings this returns true for, as an
+   * older server refuses every update that carries a field it does not know. */
+  refuseSettings = null;
   async start() {
     this.server = new WebSocketServer({
       host: "127.0.0.1",
@@ -53,6 +56,10 @@ export class Peer {
         this.requests.push(event);
         if (event.type === "session.update" && this.autoInitialize) {
           this.settings = event.session;
+          if (this.refuseSettings?.(event.session)) {
+            this.fault(event, "invalid_client_event");
+            return;
+          }
           this.emit(
             "session.updated",
             {

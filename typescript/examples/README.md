@@ -13,9 +13,9 @@ The npm workspace links `@rimelabs/sdk` to the local TypeScript package. Rebuild
 after changes to SDK source. See the [example guide](../../docs/examples.md) for
 playback and Prism configuration.
 
-These examples require `@rimelabs/sdk>=0.1.0-alpha.20`, which includes
-append-fragment STT, the Prism runner, and tool fillers. To use the published
-package, copy this whole directory outside the repository:
+These examples require `@rimelabs/sdk>=0.1.0-alpha.33`, the first release with
+every API they use, including the Prism greeting and silence prompts. To use the
+published package, copy this whole directory outside the repository:
 
 ```sh
 cd path/to/copied-examples
@@ -28,6 +28,10 @@ For recorded Prism input, pass `-- --input /absolute/path/to/recording.wav` afte
 the npm script name. The recording must be mono PCM16 at 16 kHz. The default
 fixture is only available inside the repository. Copied examples need a published
 SDK version that meets the requirement in `package.json`.
+
+`npm run prism:greeting` needs a Prism release that takes `greeting` and
+`silencePrompts`. It sends no audio, so Prism greets you, speaks two silence
+prompts 15 seconds apart, and ends the call.
 
 The example tests use repository test helpers and fixtures. Run them inside the
 repository with `npm test --workspace rime-sdk-examples`.

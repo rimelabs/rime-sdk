@@ -1,5 +1,103 @@
 # Changelog
 
+## [0.1.0-alpha.34](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.33...python-v0.1.0-alpha.34) (2026-12-16)
+
+
+### Features
+
+* add Prism barge-in opener and empty reply settings across SDKs ([#156](https://github.com/rimelabs/rime-sdk/issues/156)) ([d9af31d](https://github.com/rimelabs/rime-sdk/commit/d9af31d611cfa4b8f749e3fc32c939f27e75560f))
+* add Prism greeting, silence prompts and say across SDKs ([#155](https://github.com/rimelabs/rime-sdk/issues/155)) ([895a31f](https://github.com/rimelabs/rime-sdk/commit/895a31f09cf3ff3252b7fdd64f69a632f41fd902))
+* **realtime:** let a Prism session set its reasoning effort ([#143](https://github.com/rimelabs/rime-sdk/issues/143)) ([8804fb8](https://github.com/rimelabs/rime-sdk/commit/8804fb88ea1851d82f571055dc7821ef7cd8c34f))
+
+
+### Documentation
+
+* say which API additions are not breaking changes ([#149](https://github.com/rimelabs/rime-sdk/issues/149)) ([2ae520f](https://github.com/rimelabs/rime-sdk/commit/2ae520fef11c699556917f85dbe34ed3da6be9f3))
+
+## [0.1.0-alpha.33](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.32...python-v0.1.0-alpha.33) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* Python, TypeScript, and Go only; Rust needs no changes. Python and TypeScript: SpeechEndReason gains "client_commit"; exhaustive handling of it needs a new case. Go: RealtimeConnectOptions and SessionInfo gain ClientEndsTurns; use keyed struct literals.
+
+### Features
+
+* add Prism context terms and custom lexicon across SDKs ([#140](https://github.com/rimelabs/rime-sdk/issues/140)) ([4b604f1](https://github.com/rimelabs/rime-sdk/commit/4b604f1e49dc5bc7d6772c757ae9c7542ffa7d90))
+* support client-ended turns in Prism sessions ([#135](https://github.com/rimelabs/rime-sdk/issues/135)) ([bfa696c](https://github.com/rimelabs/rime-sdk/commit/bfa696c7a60891602e41c3c609a1f9b99b427002))
+
+
+### Documentation
+
+* update STT language catalog and decode cadence for STT v2.2 ([#147](https://github.com/rimelabs/rime-sdk/issues/147)) ([a7785e1](https://github.com/rimelabs/rime-sdk/commit/a7785e185d322972daabf6720db0a760e77e3f0e))
+
+## [0.1.0-alpha.32](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.31...python-v0.1.0-alpha.32) (2026-11-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* Rust and Go only; Python and TypeScript need no changes. Rust: SessionEvent, SessionInfo, RealtimeFault, RealtimeIdleTimeout, ReviewRequest, ResponseUsage, ResponseTruncation, and RealtimeEvent variants with named fields are non-exhaustive; build them with the new constructors instead of struct literals, and add `..` to patterns that list every field. Go: use keyed SpeechStopped struct literals.
+
+### Features
+
+* report Prism's turn minimum silence and catch up the protocol fixture ([#136](https://github.com/rimelabs/rime-sdk/issues/136)) ([09f0322](https://github.com/rimelabs/rime-sdk/commit/09f03225fb37a7615ba016d1200b1fe2f549f972))
+
+## [0.1.0-alpha.31](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.30...python-v0.1.0-alpha.31) (2026-11-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* Config gains EnableTTSKeepalive. Replace positional Config literals with keyed fields, such as Config{APIKey: key, Model: "mistv3"}. HTTP/2 keepalive remains disabled by default; set EnableTTSKeepalive: true for the hosted Coda and Mist connections to opt in.
+* distinguish billing refusals from authentication failures ([#130](https://github.com/rimelabs/rime-sdk/issues/130))
+
+### Features
+
+* add opt-in TTS keepalive across SDKs ([#134](https://github.com/rimelabs/rime-sdk/issues/134)) ([586a747](https://github.com/rimelabs/rime-sdk/commit/586a7471fb5c621117351e1bfdff99c9998e2599))
+
+
+### Bug Fixes
+
+* distinguish billing refusals from authentication failures ([#130](https://github.com/rimelabs/rime-sdk/issues/130)) ([8a4dd0c](https://github.com/rimelabs/rime-sdk/commit/8a4dd0cf5b2dd592320dca10634eca7e6ab0e1bd))
+
+## [0.1.0-alpha.30](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.29...python-v0.1.0-alpha.30) (2026-11-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* Rust public structs and transcript event variants have new fields. Update explicit literals and exhaustive field patterns as documented in rust/README.md. Go callers must replace positional public struct literals with keyed fields. Full new-image end-to-end validation remains pending.
+
+### Features
+
+* add Prism settings and speech review callbacks ([#131](https://github.com/rimelabs/rime-sdk/issues/131)) ([107e5ce](https://github.com/rimelabs/rime-sdk/commit/107e5cee69d45f3ffe01d7e322d28993f95f819b))
+
+## [0.1.0-alpha.29](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.28...python-v0.1.0-alpha.29) (2026-11-03)
+
+
+### Features
+
+* support Coda timestamps across SDKs ([#126](https://github.com/rimelabs/rime-sdk/issues/126)) ([d7c2e3c](https://github.com/rimelabs/rime-sdk/commit/d7c2e3c0f909244633566f5c2f7a2ec9d0adf74c))
+
+## [0.1.0-alpha.28](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.27...python-v0.1.0-alpha.28) (2026-11-01)
+
+
+### Features
+
+* add realtime response holds across SDKs ([#121](https://github.com/rimelabs/rime-sdk/issues/121)) ([4729933](https://github.com/rimelabs/rime-sdk/commit/4729933648e7c55eaff83556577d0b52046afa6f))
+
+## [0.1.0-alpha.27](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.26...python-v0.1.0-alpha.27) (2026-10-30)
+
+
+### Bug Fixes
+
+* **realtime:** retain response references for pending tools and playback ([d4f1c35](https://github.com/rimelabs/rime-sdk/commit/d4f1c3537a3fc62c7f8a71bac4aef8ebb93b02e0))
+
+## [0.1.0-alpha.26](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.25...python-v0.1.0-alpha.26) (2026-10-30)
+
+
+### Features
+
+* expose realtime connection diagnostics across SDKs ([#116](https://github.com/rimelabs/rime-sdk/issues/116)) ([da50cf4](https://github.com/rimelabs/rime-sdk/commit/da50cf41b0ca4631c0c71e48ef31cd207ab5e713))
+
 ## [0.1.0-alpha.25](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.24...python-v0.1.0-alpha.25) (2026-10-28)
 
 

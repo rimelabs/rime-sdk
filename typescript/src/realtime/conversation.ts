@@ -6,8 +6,12 @@ import {
   RimeTimeoutError,
 } from "../errors.js";
 import { Deferred } from "./async.js";
-import type { RealtimeSession } from "./session.js";
-import { isSessionCloseError, responseInterruptsSpeech } from "./session.js";
+import type { RealtimeSession, ResponseHold } from "./session.js";
+import {
+  isSessionCloseError,
+  responseOnSpeechRule,
+  type OnSpeech,
+} from "./session.js";
 import { RimeRealtimeError } from "./types.js";
 import type {
   AudioChunk,
@@ -63,8 +67,9 @@ interface Output {
   report?: Promise<void>;
 }
 interface Reply {
+  hold: ResponseHold;
   ref: ResponseRef;
-  interruptOnSpeech: boolean;
+  onSpeech: OnSpeech;
   outputs: Map<string, Output>;
   interrupted: boolean;
   ended: boolean;
@@ -200,6 +205,7 @@ export async function runConversation(
         }
         finishing.signal.throwIfAborted();
         replies.delete(reply.ref.responseId);
+        reply.hold.release();
       } finally {
         running.removeEventListener("abort", cancel);
       }
@@ -207,7 +213,7 @@ export async function runConversation(
   }
   function wasInterrupted(responseId: string): boolean {
     let current: string | undefined = responseId;
-    // The session retains at most 128 response references.
+    // Interruption ancestry has its own bounded history.
     for (let count = 0; current !== undefined && count < 128; count++) {
       if (interrupted.has(current)) return true;
       current = parents.get(current);
@@ -288,11 +294,9 @@ export async function runConversation(
           const blocked = wasInterrupted(id);
           if (blocked) interrupted.add(id);
           replies.set(id, {
+            hold: session.holdResponse(payload.response),
             ref: payload.response,
-            interruptOnSpeech: responseInterruptsSpeech(
-              session,
-              payload.response,
-            ),
+            onSpeech: responseOnSpeechRule(session, payload.response),
             outputs: new Map(),
             interrupted: blocked,
             ended: false,
@@ -321,7 +325,16 @@ export async function runConversation(
               (!reply.ended ||
                 [...reply.outputs.values()].some((output) => !output.measured)),
           );
-          if (eligible.at(-1)?.interruptOnSpeech) interrupt(eligible);
+          // With client-ended turns, speech starts only at startTurn, which
+          // always cuts. Prism plays a protected reply to its end, so it
+          // plays on here.
+          if (
+            eligible.at(-1)?.onSpeech === "cut" ||
+            (eligible.length > 0 && session.info.clientEndsTurns)
+          )
+            interrupt(
+              eligible.filter((reply) => reply.onSpeech !== "protected"),
+            );
           break;
         }
         case "response.abandoned": {
@@ -391,6 +404,7 @@ export async function runConversation(
       cleanupError ??= error;
     }
     await Promise.allSettled(tasks);
+    for (const reply of replies.values()) reply.hold.release();
     signal?.removeEventListener("abort", abort);
     if (!original) {
       if (failed) throw failureReason;

@@ -19,17 +19,43 @@ from websockets.exceptions import InvalidHandshake, InvalidStatus, InvalidURI
 
 from .._errors import (
     RimeAuthenticationError,
+    RimeBillingError,
     RimeError,
     RimeInputError,
+    RimePermissionError,
     RimeResourceLimitError,
     RimeTimeoutError,
     RimeUnavailableError,
 )
+from ..tts._lexicon import PronunciationEntry
 from ._protocol import SessionSettings, truncation_settings
 from ._protocol import response_metadata as _response_metadata
 from ._session import RealtimeSession
-from ._settings import tool_settings
-from ._types import Labels, RealtimeTimeouts, ToolDefinition, Truncation, TurnDetection
+from ._settings import (
+    added_line_setting,
+    context_terms_setting,
+    custom_lexicon_setting,
+    greeting_setting,
+    reasoning_settings,
+    review_settings,
+    silence_prompts_setting,
+    speed_setting,
+    tool_settings,
+    turn_settings,
+)
+from ._types import (
+    AddedLineSetting,
+    Greeting,
+    JsonValue,
+    Labels,
+    RealtimeTimeouts,
+    ReasoningEffort,
+    Review,
+    SilencePrompts,
+    ToolDefinition,
+    Truncation,
+    TurnDetection,
+)
 
 if TYPE_CHECKING:
     from .._client import Rime
@@ -92,9 +118,15 @@ def _handshake_error(error: InvalidStatus) -> RimeError:
     status = response.status_code
     error_type: type[RimeError] = RimeUnavailableError
     reason = "Realtime endpoint rejected the connection"
-    if status in (401, 403):
+    if status == 401:
         error_type = RimeAuthenticationError
         reason = "Realtime endpoint rejected credentials"
+    elif status == 402:
+        error_type = RimeBillingError
+        reason = "Realtime access requires available credits"
+    elif status == 403:
+        error_type = RimePermissionError
+        reason = "Realtime access is not permitted"
     elif status == 429:
         error_type = RimeResourceLimitError
         reason = "Realtime connection or rate limit reached"
@@ -102,13 +134,19 @@ def _handshake_error(error: InvalidStatus) -> RimeError:
         reason = "Realtime endpoint is unavailable"
     message = f"{reason} (HTTP {status})"
     # websockets bounds the HTTP body read; open_timeout bounds its duration.
+    kind_headers = response.headers.get_all("x-rime-error-kind")
+    server_kind = kind_headers[0] if len(kind_headers) == 1 and kind_headers[0] else None
     body = response.body
     if body and len(body) < 1024:
         try:
             detail = body.decode("utf-8").strip()
             if detail.startswith(("{", "[")):
                 payload = json.loads(detail)
-                detail = payload.get("error", {}).get("message")
+                error_details = payload.get("error", {})
+                kind = error_details.get("kind")
+                if isinstance(kind, str) and kind:
+                    server_kind = kind
+                detail = error_details.get("message")
             if (
                 isinstance(detail, str)
                 and not detail.lstrip().startswith("<")
@@ -125,6 +163,7 @@ def _handshake_error(error: InvalidStatus) -> RimeError:
         message,
         request_id=request_id,
         status_code=status,
+        server_kind=server_kind,
         retry_after_s=_retry_after(response.headers.get_all("retry-after")),
     )
 
@@ -146,25 +185,48 @@ class Realtime:
         voice: str | None = None,
         instructions: str | None = None,
         tools: Sequence[ToolDefinition] = (),
+        context_terms: Sequence[str] | None = None,
+        custom_lexicon: Sequence[PronunciationEntry] | None = None,
+        barge_in_opener: AddedLineSetting | None = None,
+        empty_reply: AddedLineSetting | None = None,
         interrupt_on_speech: bool = True,
         turn_detection: TurnDetection | None = None,
+        client_ends_turns: bool = False,
+        speed: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
+        review: Review | None = None,
         timeouts: RealtimeTimeouts = _DEFAULT_TIMEOUTS,
         request_id: str | None = None,
         response_metadata: Labels | None = None,
         truncation: Truncation | None = None,
+        greeting: Greeting | None = None,
+        silence_prompts: SilencePrompts | None = None,
     ) -> AsyncIterator[RealtimeSession]:
         """Open and initialize a session on the public Prism endpoint.
 
         Override endpoint with a full /v1/realtime WebSocket URL for another deployment.
-        Omitted turn timing settings use the server defaults.
+        Omitted turn timing settings use the server defaults. Omitted context terms,
+        custom lexicon, greeting, and silence prompts stay out of the request, since
+        older Prism releases refuse them.
+
+        With client_ends_turns, Prism detects no turns: the session starts and ends
+        each one with start_turn and end_turn, and asks for replies with reply_to_turns.
+        Turn settings and interrupt_on_speech=False do not apply then. This cannot change
+        later in the session.
 
         Credentials use Authorization: Bearer with the Rime API key. The endpoint
         must support this handshake. Use ws:// only for a local development server.
-        Use session.update to change instructions, tools, voice, or interruption.
+        Use session.update to change instructions, tools, context terms, custom lexicon,
+        voice, interruption, or the silence prompts. The greeting is fixed at connection.
 
         request_id is sent as the upgrade's x-request-id. It must be nonblank printable ASCII, or
         connect raises RimeInputError. Prism replaces IDs longer than 128 characters.
         A gateway can replace shorter IDs too. info.request_id reports the ID Prism actually used.
+
+        barge_in_opener is what a spoken reply opens with after the caller cut the previous one
+        off, and empty_reply what a spoken reply says when the model wrote nothing and called no
+        tool. Omitted, each stays out of the request, since older Prism releases refuse them, and
+        Prism uses its own line. session.update can change either.
         """
         self._client._check_loop()
         self._client._check_open()
@@ -185,25 +247,47 @@ class Realtime:
             raise RimeInputError("Use wss:// outside localhost to protect credentials")
         if model != "prism":
             raise RimeInputError("The realtime model must be prism")
+        detection: dict[str, JsonValue] = {"interrupt_response": interrupt_on_speech}
         settings: SessionSettings = {
             "modalities": ["text", "audio"],
             "input_audio_format": "pcm16",
-            "turn_detection": {"interrupt_response": interrupt_on_speech},
+            "turn_detection": detection,
             "tools": tool_settings(tools),
         }
+        if context_terms is not None:
+            settings["context_terms"] = context_terms_setting(context_terms)
+        if custom_lexicon is not None:
+            settings["custom_lexicon"] = custom_lexicon_setting(custom_lexicon)
+        if barge_in_opener is not None:
+            settings["barge_in_opener"] = added_line_setting(barge_in_opener, "barge_in_opener")
+        if empty_reply is not None:
+            settings["empty_reply"] = added_line_setting(empty_reply, "empty_reply")
         if truncation is not None:
             settings["truncation"] = truncation_settings(truncation)
+        if speed is not None:
+            settings["speed"] = speed_setting(speed)
+        if reasoning_effort is not None:
+            settings["reasoning"] = reasoning_settings(reasoning_effort)
+        if review is not None:
+            if not isinstance(review, Review):
+                raise RimeInputError("review must be a Review value")
+            settings["prism_review"] = review_settings(review)
         if turn_detection is not None:
             if not isinstance(turn_detection, TurnDetection):
                 raise RimeInputError("turn_detection must be a TurnDetection value")
-            if turn_detection.eagerness is not None:
-                settings["turn_detection"]["eagerness"] = turn_detection.eagerness
-            if turn_detection.end_of_turn_timeout_ms is not None:
-                settings["turn_detection"]["prism_end_of_turn_timeout_ms"] = (
-                    turn_detection.end_of_turn_timeout_ms
-                )
+            detection.update(turn_settings(turn_detection))
+        if not isinstance(client_ends_turns, bool):
+            raise RimeInputError("client_ends_turns must be a boolean")
+        if client_ends_turns:
+            if turn_detection is not None or interrupt_on_speech is not True:
+                raise RimeInputError("Turn settings do not apply with client_ends_turns")
+            settings["turn_detection"] = None
         if response_metadata is not None:
             settings["prism_response_metadata"] = _response_metadata(response_metadata)
+        if greeting is not None:
+            settings["greeting"] = greeting_setting(greeting)
+        if silence_prompts is not None:
+            settings["silence_prompts"] = silence_prompts_setting(silence_prompts)
         if request_id is not None and (
             not isinstance(request_id, str)
             or not request_id.strip()
@@ -244,7 +328,7 @@ class Realtime:
                     raise RimeUnavailableError("Realtime endpoint is unavailable") from None
                 except (InvalidHandshake, InvalidURI, ValueError):
                     raise RimeUnavailableError("Realtime handshake failed") from None
-                session = RealtimeSession(socket, timeouts)
+                session = RealtimeSession(socket, timeouts, review=review, greeting=greeting)
                 self._sessions.add(session)
                 await session._initialize(settings)
                 self._client._check_open()

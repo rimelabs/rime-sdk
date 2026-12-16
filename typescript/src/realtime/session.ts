@@ -18,23 +18,48 @@ import { RealtimeConnection } from "./transport.js";
 import * as t from "./types.js";
 import * as p from "./protocol.js";
 import { historyId, itemSettings } from "./history.js";
-import { InterruptionPolicies, toolSettings } from "./settings.js";
+import {
+  InterruptionPolicies,
+  addedLineSetting,
+  contextTermsSetting,
+  customLexiconSetting,
+  toolSettings,
+  turnSettings,
+  reasoningSettings,
+  speechSpeed,
+  silencePromptSettings,
+} from "./settings.js";
+import { Reviews } from "./review.js";
 
 const NOT_READY = new Set([
   "typed_turn_busy",
   "instructions_busy",
   "proactive_unavailable",
+  "conversation_already_has_active_response",
 ]);
 const LIMIT = 128;
 const closeErrors = new WeakSet<object>();
-const responseInterruptions = new WeakMap<t.ResponseRef, boolean>();
+/**
+ * @internal What the caller's speech does to a reply's local playback.
+ * "cut" and "play-on" follow the session's `interruptOnSpeech`. "protected" is
+ * a greeting or reply that is not interruptible, which Prism plays to its end.
+ */
+export type OnSpeech = "cut" | "play-on" | "protected";
+const responseOnSpeech = new WeakMap<t.ResponseRef, OnSpeech>();
 
-/** @internal Read the policy captured before queuing the response event. */
-export function responseInterruptsSpeech(
+function sessionOnSpeech(interruptOnSpeech: boolean): OnSpeech {
+  return interruptOnSpeech ? "cut" : "play-on";
+}
+
+/** @internal Read the rule captured before queuing the response event. */
+export function responseOnSpeechRule(
   session: RealtimeSession,
   response: t.ResponseRef,
-): boolean {
-  return responseInterruptions.get(response) ?? session.info.interruptOnSpeech;
+): OnSpeech {
+  return (
+    responseOnSpeech.get(response) ??
+    sessionOnSpeech(session.info.interruptOnSpeech)
+  );
 }
 
 /** @internal Recognize only failures created by intentional session closure. */
@@ -50,6 +75,9 @@ interface Pending {
   target?: string;
   itemId?: string;
   interruptOnSpeech?: boolean;
+  /** A reply request's `interruptible`: false, Prism plays the reply to its
+   * end, so local playback keeps it too. */
+  interruptible?: boolean;
 }
 class ResponseState {
   readonly done = new Flag();
@@ -60,6 +88,7 @@ class ResponseState {
   token: string | null = null;
   continued = false;
   abandoned = false;
+  holds = 0;
   constructor(readonly ref: t.ResponseRef) {}
 }
 function outputKey(output: t.OutputRef) {
@@ -70,16 +99,26 @@ function outputKey(output: t.OutputRef) {
   ]);
 }
 function text(value: string) {
-  if (typeof value !== "string" || !value.trim() || [...value].length > 4000)
-    throw new RimeInputError(
-      "Text must be nonblank and at most 4000 characters",
-    );
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    /[\uD800-\uDFFF]/u.test(value)
+  )
+    throw new RimeInputError("Text must be nonblank valid UTF-8");
 }
 
-/** One conversation. Consume events concurrently with session operations. */
+/** A local metadata hold. Call release() in finally; no wire messages are sent. */
+export interface ResponseHold {
+  release(): void;
+}
+
+/** One conversation. Retains 128 ordinary and 128 protected responses, without
+ * audio. Active generation, unresolved tools and explicit holds protect metadata.
+ * Consume events concurrently with session operations. */
 export class RealtimeSession {
   private readonly created = new Deferred<p.SessionView>();
   private sessionId: string | null = null;
+  private createdVersion?: string;
   private sessionInfo: t.SessionInfo | null = null;
   private readonly lifetime = new AbortController();
   private failure: RimeError | null = null;
@@ -97,17 +136,32 @@ export class RealtimeSession {
   private readonly toolLock = new Mutex();
   private readonly pending = new Map<string, Pending>();
   private readonly responses = new Map<string, ResponseState>();
+  private readonly responseHolds = new Set<ResponseHold>();
+  private readonly evictedResponses = new Set<string>();
   private readonly interruptionPolicies = new InterruptionPolicies();
   private latest: string | null = null;
   private readonly tasks = new Set<Promise<unknown>>();
   private converter: InputConverter | null = null;
+  private readonly reviews?: Reviews;
+  // The first update fixes the greeting. Keep what the client sent, so a
+  // server echo without `interruptible` cannot make the runner cut it. Only
+  // false keeps it playing: unset, Prism lets the caller cut it off.
+  private greetingInterruptible = true;
 
   /** @internal Use client.realtime.connect(). */
   constructor(
     private readonly socket: RealtimeConnection,
     private readonly timeouts: Required<t.RealtimeTimeouts>,
     private readonly forget: () => void,
+    review?: t.Review,
   ) {
+    if (review !== undefined)
+      this.reviews = new Reviews(
+        review,
+        this.lifetime.signal,
+        (result, signal) => this.send(result, signal),
+        (error) => this.fail(error),
+      );
     setMaxListeners(0, this.lifetime.signal);
     socket.onFailure = (error) => this.fail(error);
     socket.onMessage = (raw) => {
@@ -141,6 +195,7 @@ export class RealtimeSession {
     } finally {
       deadline.dispose();
     }
+    this.greetingInterruptible = settings.greeting?.interruptible !== false;
     const event = await this.request(
       p.requests.update,
       { session: settings },
@@ -199,6 +254,8 @@ export class RealtimeSession {
   }
   private response(ref: t.ResponseRef | t.ToolCallRef): ResponseState {
     this.check();
+    if (!ref || typeof ref !== "object" || typeof ref.responseId !== "string")
+      throw new RimeInputError("Invalid response reference");
     if (ref.sessionId !== this.info.sessionId)
       throw new RimeInputError("Reference belongs to another session");
     const state = this.responses.get(ref.responseId);
@@ -207,6 +264,60 @@ export class RealtimeSession {
     if ("callId" in ref && !state.calls.has(ref.callId))
       throw new RimeInputError("Unknown tool call reference");
     return state;
+  }
+  private protected(state: ResponseState): boolean {
+    return (
+      !state.done.isSet ||
+      state.holds > 0 ||
+      [...state.calls.values()].some((result) => result === null)
+    );
+  }
+  private protectedCount(): number {
+    return [...this.responses.values()].filter((state) => this.protected(state))
+      .length;
+  }
+  private admitProtection(state?: ResponseState): void {
+    if ((!state || !this.protected(state)) && this.protectedCount() >= LIMIT)
+      throw new RimeResourceLimitError("Too many protected realtime responses");
+  }
+  private pruneResponses(): void {
+    let ordinary = this.responses.size - this.protectedCount();
+    for (const [id, state] of this.responses) {
+      if (ordinary <= LIMIT) break;
+      if (!this.protected(state)) {
+        this.responses.delete(id);
+        this.evictedResponses.add(id);
+        if (this.evictedResponses.size > LIMIT)
+          this.evictedResponses.delete(
+            this.evictedResponses.values().next().value!,
+          );
+        responseOnSpeech.delete(state.ref);
+        ordinary--;
+      }
+    }
+  }
+  /** Retain metadata until release or session close. Use try/finally for release.
+   * Nested holds share a protected slot. Local refusal leaves the session usable. */
+  holdResponse(ref: t.ResponseRef | t.ToolCallRef): ResponseHold {
+    let state: ResponseState | undefined = this.response(ref);
+    this.admitProtection(state);
+    state.holds++;
+    let owner: RealtimeSession | undefined = this;
+    const hold: ResponseHold = {
+      release() {
+        const session = owner,
+          response = state;
+        owner = undefined;
+        state = undefined;
+        if (session && response) {
+          session.responseHolds.delete(hold);
+          response.holds--;
+          session.pruneResponses();
+        }
+      },
+    };
+    this.responseHolds.add(hold);
+    return hold;
   }
   private track<T>(task: Promise<T>): Promise<T> {
     this.tasks.add(task);
@@ -347,6 +458,10 @@ export class RealtimeSession {
         request.kind === "session.update"
           ? (body.session as p.SessionPatch).turn_detection?.interrupt_response
           : undefined,
+      interruptible:
+        request.kind === "response.create"
+          ? (body.response as { interruptible?: boolean })?.interruptible
+          : undefined,
     });
     const deadline = scope(
       [this.lifetime.signal],
@@ -371,12 +486,26 @@ export class RealtimeSession {
         });
         submitted = true;
         await abortable(this.socket.send(encoded), deadline.signal);
+        if (kind === "response.cancel" && target !== undefined)
+          this.reviews?.cancel(target);
       } finally {
         release();
         beforeSend.dispose();
       }
       return await abortable(result.promise, deadline.signal);
     } catch (error) {
+      if (
+        kind === "response.create" &&
+        !continuation &&
+        error instanceof t.RimeRealtimeError &&
+        error.fault.scope === "event" &&
+        ["invalid_typed_input", "invalid_instruction"].includes(
+          error.fault.code,
+        ) &&
+        epoch === this.readyEpoch
+      )
+        // A correlated validation refusal consumes no turn or server ready state.
+        this.ready.set();
       if (
         continuation &&
         error instanceof t.RimeRealtimeError &&
@@ -453,13 +582,33 @@ export class RealtimeSession {
       release();
     }
   }
-  /** Apply supplied settings and wait for acknowledgment. Tools replace the
-   * complete list. Replies already started keep their original settings.
-   * Cancellation after submission does not undo an accepted update. */
+  /** Apply supplied settings and wait for acknowledgment. Tools, context terms
+   * and the custom lexicon each replace the complete list. Replies already
+   * started keep their original settings. Cancellation after submission does
+   * not undo an accepted update. */
   async update(options: t.RealtimeUpdateOptions = {}): Promise<t.SessionInfo> {
+    if (
+      this.info.clientEndsTurns &&
+      (options.turnDetection !== undefined ||
+        options.interruptOnSpeech !== undefined)
+    )
+      throw new RimeInputError(
+        "Turn settings do not apply with clientEndsTurns",
+      );
     const settings: p.SessionPatch = {};
+    if (options.speed !== undefined)
+      settings.speed = speechSpeed(options.speed);
+    if (options.reasoningEffort !== undefined)
+      settings.reasoning = reasoningSettings(options.reasoningEffort);
+    if (options.turnDetection !== undefined)
+      settings.turn_detection = turnSettings(options.turnDetection);
     if (options.truncation !== undefined)
       settings.truncation = p.truncationSettings(options.truncation);
+    if (options.silencePrompts !== undefined)
+      settings.silence_prompts =
+        options.silencePrompts === "off"
+          ? null
+          : silencePromptSettings(options.silencePrompts);
     for (const name of ["instructions", "voice"] as const) {
       const value = options[name];
       if (value !== undefined) {
@@ -470,10 +619,22 @@ export class RealtimeSession {
     }
     if (options.tools !== undefined)
       settings.tools = toolSettings(options.tools);
+    if (options.contextTerms !== undefined)
+      settings.context_terms = contextTermsSetting(options.contextTerms);
+    if (options.customLexicon !== undefined)
+      settings.custom_lexicon = customLexiconSetting(options.customLexicon);
+    if (options.bargeInOpener !== undefined)
+      settings.barge_in_opener = addedLineSetting(
+        options.bargeInOpener,
+        "bargeInOpener",
+      );
+    if (options.emptyReply !== undefined)
+      settings.empty_reply = addedLineSetting(options.emptyReply, "emptyReply");
     if (options.interruptOnSpeech !== undefined) {
       if (typeof options.interruptOnSpeech !== "boolean")
         throw new RimeInputError("interruptOnSpeech must be a boolean");
       settings.turn_detection = {
+        ...settings.turn_detection,
         interrupt_response: options.interruptOnSpeech,
       };
     }
@@ -514,6 +675,21 @@ export class RealtimeSession {
     if (options.instruction != null) {
       text(options.instruction);
       body.prism_instruction = options.instruction;
+    }
+    if (options.say != null) {
+      if (options.instruction != null)
+        throw new RimeInputError("Set either say or instruction, not both");
+      if (options.toolCall != null)
+        throw new RimeInputError(
+          "say cannot report a tool call: the model writes the report",
+        );
+      text(options.say);
+      body.say = options.say;
+    }
+    if (options.interruptible != null) {
+      if (typeof options.interruptible !== "boolean")
+        throw new RimeInputError("interruptible must be a boolean");
+      body.interruptible = options.interruptible;
     }
     if (options.toolCall != null) {
       const state = this.response(options.toolCall);
@@ -741,6 +917,69 @@ export class RealtimeSession {
       }),
     );
   }
+  /** Start the user's turn here, for example as a push-to-talk button goes
+   * down. Only with `clientEndsTurns`. Audio sent before this is not part of
+   * the turn. Prism announces the turn with `speech.started` and cuts off any
+   * reply. Prism sends no acknowledgment; a refusal arrives as an `error`
+   * event. */
+  async startTurn(options: t.RealtimeOperationOptions = {}): Promise<void> {
+    this.requireClientTurns();
+    return this.sendUnacknowledged("prism.input_audio_buffer.start", options);
+  }
+  /** End the user's turn at the audio sent so far, for example as a button
+   * goes up. With `clientEndsTurns`, this resolves once Prism commits the turn,
+   * and rejects with `RimeRealtimeError` if Prism refuses it, as it refuses a
+   * press under 100 ms; Prism then waits for `replyToTurns`. Otherwise Prism
+   * replies as when it ends the turn itself; it sends no acknowledgment, and a
+   * refusal arrives as an `error` event. */
+  async endTurn(options: t.RealtimeOperationOptions = {}): Promise<void> {
+    if (!this.info.clientEndsTurns)
+      // A commit just after Prism ended the turn itself gets no answer.
+      return this.sendUnacknowledged("input_audio_buffer.commit", options);
+    return this.operation(options, (signal) =>
+      this.locked(this.audioLock, signal, async () => {
+        await this.request(p.requests.commit, {}, signal);
+      }),
+    );
+  }
+  /** Ask for the reply to the conversation as it is, after `endTurn`. Only
+   * with `clientEndsTurns`. The reply answers every turn ended since the last
+   * reply. This first waits until the last reply has ended and finished
+   * playing, for at most `readyS`, then rejects with
+   * `RealtimeAdmissionTimeout`. Each call asks for a reply, so two calls get
+   * two replies. */
+  async replyToTurns(
+    options: t.ReplyRequestOptions = {},
+  ): Promise<t.ResponseRef> {
+    this.requireClientTurns();
+    const body: Record<string, unknown> =
+      options.metadata == null
+        ? {}
+        : { metadata: p.requestMetadata(options.metadata, {}) };
+    return this.operation(options, (signal) => this.create(body, signal));
+  }
+  private requireClientTurns(): void {
+    this.check();
+    if (!this.info.clientEndsTurns)
+      throw new RimeInputError(
+        "This needs a session opened with clientEndsTurns",
+      );
+  }
+  /** Prism answers these only with a correlated error, which reaches the
+   * event stream. Audio order holds: the event follows audio already sent. */
+  private async sendUnacknowledged(
+    type: string,
+    options: t.RealtimeOperationOptions,
+  ): Promise<void> {
+    return this.operation(options, (signal) =>
+      this.locked(this.audioLock, signal, () =>
+        this.send(
+          { type, event_id: `evt_${randomUUID().replaceAll("-", "")}` },
+          signal,
+        ),
+      ),
+    );
+  }
   async sendAudio(
     chunk: t.AudioChunk,
     options: t.RealtimeOperationOptions = {},
@@ -861,7 +1100,14 @@ export class RealtimeSession {
       pending.result.resolve(result);
     }
   }
-  private reject(key: string | null, error: RimeError) {
+  /** The audio lock keeps at most one commit waiting. With client-ended turns,
+   * only a commit commits a turn, so Prism's next answer about one is its own. */
+  private pendingCommit(): string | undefined {
+    for (const [key, pending] of this.pending)
+      if (pending.request === p.requests.commit) return key;
+    return undefined;
+  }
+  private reject(key: string | null | undefined, error: RimeError) {
     this.pending.get(key ?? "")?.result.reject(error);
   }
   private fail(error: RimeError) {
@@ -872,7 +1118,10 @@ export class RealtimeSession {
     this.created.reject(error);
     for (const pending of this.pending.values()) pending.result.reject(error);
     this.queued.set();
-    void this.socket.close().then(() => this.forget());
+    void this.socket.close().then(async () => {
+      await this.reviews?.close();
+      this.forget();
+    });
   }
   private dispatch(event: p.ServerEvent) {
     const { payload, requestId: echo } = event;
@@ -912,12 +1161,22 @@ export class RealtimeSession {
         );
     }
     switch (payload.kind) {
+      case "review.requested":
+        if (!this.reviews)
+          throw new RimeStreamError(
+            "Review requested without a configured callback",
+          );
+        this.reviews.request(payload);
+        return;
       case "session.idle_timeout":
-        this.fail(new t.RealtimeIdleTimeout(payload.idleTimeoutS));
+        this.fail(
+          new t.RealtimeIdleTimeout(payload.idleTimeoutS, payload.reason),
+        );
         return;
       case "session.created":
         if (this.sessionId === null) {
           this.sessionId = payload.session.id;
+          this.createdVersion = payload.session.version;
           this.created.resolve(payload.session);
         }
         return;
@@ -925,8 +1184,20 @@ export class RealtimeSession {
         const view = payload.session;
         const pending = this.pending.get(echo ?? "");
         if (!pending) return;
+        const version =
+          view.version ?? this.sessionInfo?.version ?? this.createdVersion;
         this.sessionInfo = Object.freeze({
           sessionId: this.id(),
+          ...(view.speed === undefined ? {} : { speed: view.speed }),
+          ...(view.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: view.reasoningEffort }),
+          ...(version === undefined ? {} : { version }),
+          ...(view.review === undefined ? {} : { review: view.review }),
+          ...(view.greeting === null ? {} : { greeting: view.greeting }),
+          ...(view.silencePrompts === null
+            ? {}
+            : { silencePrompts: view.silencePrompts }),
           model: "prism",
           voice: view.voice,
           interruptOnSpeech:
@@ -937,10 +1208,17 @@ export class RealtimeSession {
           toolResultTimeoutS: view.toolResultTimeoutS,
           toolContinuationTimeoutS: view.toolContinuationTimeoutS,
           turnDetection: view.turnDetection,
+          // Only the first update decides this, so a later view cannot undo it.
+          clientEndsTurns:
+            view.clientEndsTurns || this.sessionInfo?.clientEndsTurns === true,
           settingsRevision: view.settingsRevision,
           truncation: view.truncation,
           requestId: view.requestId,
           responseMetadata: view.responseMetadata,
+          bargeInOpener: view.bargeInOpener,
+          emptyReply: view.emptyReply,
+          contextTerms: view.contextTerms,
+          customLexicon: view.customLexicon,
         });
         this.interruptionPolicies.record(
           view.settingsRevision,
@@ -970,6 +1248,7 @@ export class RealtimeSession {
               response.changed.set();
             }
           }
+        this.pruneResponses();
         this.settle(echo, payload);
         return;
       }
@@ -1000,6 +1279,9 @@ export class RealtimeSession {
         this.readyEpoch++;
         this.ready.set();
         break;
+      case "input.committed":
+        this.settle(this.pendingCommit(), payload);
+        break;
       case "speech.started":
         this.readyEpoch++;
         this.ready.clear();
@@ -1008,34 +1290,47 @@ export class RealtimeSession {
         break;
       case "response.started": {
         const ref = payload.response;
-        if (this.responses.has(ref.responseId))
+        if (
+          this.responses.has(ref.responseId) ||
+          this.evictedResponses.has(ref.responseId)
+        )
           throw new RimeStreamError("Duplicate response.created");
-        responseInterruptions.set(
+        this.admitProtection();
+        // Prism keeps playing a greeting or a reply that cannot be
+        // interrupted, so local playback must keep it too. The request
+        // decides before any settings revision does.
+        const holds =
+          (payload.cause === "greeting" && !this.greetingInterruptible) ||
+          this.pending.get(echo ?? "")?.interruptible === false;
+        responseOnSpeech.set(
           ref,
-          this.interruptionPolicies.resolve(payload.settingsRevision),
+          holds
+            ? "protected"
+            : sessionOnSpeech(
+                this.interruptionPolicies.resolve(payload.settingsRevision),
+              ),
         );
         this.responses.set(ref.responseId, new ResponseState(ref));
         for (const state of this.responses.values()) state.changed.set();
         this.latest = ref.responseId;
         this.readyEpoch++;
         this.ready.clear();
-        while (this.responses.size > LIMIT) {
-          const oldest = this.responses.values().next().value!;
-          if (!oldest.done.isSet)
-            throw new RimeResourceLimitError(
-              "Too many retained active responses",
-            );
-          this.responses.delete(oldest.ref.responseId);
-        }
+        this.pruneResponses();
         this.settle(echo, payload);
         break;
       }
       case "response.ended": {
-        const state = this.wireResponse(payload.response.responseId);
+        this.reviews?.end(payload.response.responseId);
+        const state = this.responses.get(payload.response.responseId);
+        if (!state) {
+          if (this.evictedResponses.has(payload.response.responseId)) return;
+          throw new RimeStreamError("Event refers to an unknown response");
+        }
         if (state.done.isSet) return;
         state.token = payload.drainToken;
         state.done.set();
         state.changed.set();
+        this.pruneResponses();
         for (const [key, pending] of this.pending)
           if (
             pending.request.kind === "response.cancel" &&
@@ -1043,7 +1338,7 @@ export class RealtimeSession {
           )
             this.settle(key, payload);
         const { drainToken, ...ended } = payload;
-        this.publish(ended, event.eventId, echo);
+        this.publish(ended, event.eventId, echo, event.serverTimeMs);
         return;
       }
       case "tool.call": {
@@ -1059,7 +1354,9 @@ export class RealtimeSession {
           throw new RimeResourceLimitError(
             "Too many tool calls in one response",
           );
+        this.admitProtection(state);
         state.calls.set(callId, null);
+        this.pruneResponses();
         break;
       }
       case "message.started": {
@@ -1080,6 +1377,9 @@ export class RealtimeSession {
           error = new t.RimeRealtimeError(fault);
         if (NOT_READY.has(fault.code)) this.ready.clear();
         this.reject(fault.requestId, error);
+        if (fault.code === "pending_speech_overflow" && fault.requestId == null)
+          // Prism refuses a commit over its pending audio budget without naming it.
+          this.reject(this.pendingCommit(), error);
         if (fault.code === "typed_turn_superseded" && fault.itemId)
           for (const [key, pending] of this.pending)
             if (pending.itemId === fault.itemId) this.reject(key, error);
@@ -1090,7 +1390,7 @@ export class RealtimeSession {
         break;
       }
     }
-    this.publish(payload, event.eventId, echo);
+    this.publish(payload, event.eventId, echo, event.serverTimeMs);
   }
   private wireResponse(id: string): ResponseState {
     const state = this.responses.get(id);
@@ -1102,6 +1402,7 @@ export class RealtimeSession {
     payload: t.SessionEvent<t.NormalizedRealtimeFault>["payload"],
     eventId = "",
     requestId: string | null = null,
+    serverTimeMs?: number,
   ) {
     if (this.queue.length >= 256) {
       const error = new RimeResourceLimitError(
@@ -1113,6 +1414,7 @@ export class RealtimeSession {
     this.queue.push(
       Object.freeze({
         sessionId: this.id(),
+        ...(serverTimeMs === undefined ? {} : { serverTimeMs }),
         eventId,
         requestId,
         payload: Object.freeze(payload),
@@ -1129,8 +1431,17 @@ export class RealtimeSession {
           this.fail(error);
           this.failure = null;
         }
-        await this.socket.close();
-        await Promise.allSettled([...this.tasks]);
+        try {
+          await this.socket.close();
+          await Promise.allSettled([...this.tasks]);
+          await this.reviews?.close();
+        } finally {
+          for (const state of this.responses.values())
+            responseOnSpeech.delete(state.ref);
+          this.responses.clear();
+          this.evictedResponses.clear();
+          for (const hold of this.responseHolds) hold.release();
+        }
       })();
     }
     await this.closing;

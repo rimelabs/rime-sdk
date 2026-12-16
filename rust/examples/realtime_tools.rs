@@ -8,15 +8,15 @@ use serde_json::json;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::builder().build()?;
-    let tool = ToolDefinition {
-        name: "store_hours".into(),
-        description: "Return today's store hours".into(),
-        parameters: json!({"type":"object","properties":{},"additionalProperties":false})
+    let tool = ToolDefinition::new(
+        "store_hours",
+        "Return today's store hours",
+        json!({"type":"object","properties":{},"additionalProperties":false})
             .as_object()
             .unwrap()
             .clone(),
-        prism_filler: Some(PrismFiller::Text("I will check the hours.".into())),
-    };
+    )
+    .with_prism_filler(PrismFiller::Text("I will check the hours.".into()));
     let session = client
         .realtime()
         .connect(RealtimeConnectOptions::default().tools(vec![tool]))

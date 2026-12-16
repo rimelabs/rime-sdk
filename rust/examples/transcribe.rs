@@ -50,11 +50,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = async {
         while let Some(update) = transcript.next().await {
             match update? {
-                TranscriptionUpdate::Delta { text } => println!("delta: {text}"),
-                TranscriptionUpdate::Partial { text } => println!("partial: {text}"),
-                TranscriptionUpdate::Final { text, language } => {
+                TranscriptionUpdate::Delta { text, .. } => println!("delta: {text}"),
+                TranscriptionUpdate::Partial { text, .. } => println!("partial: {text}"),
+                TranscriptionUpdate::Final { text, language, .. } => {
                     println!("final ({language}): {text}")
                 }
+                _ => {}
             }
         }
         Ok::<_, Error>(())

@@ -1,4 +1,4 @@
-use crate::realtime::protocol::decode;
+use crate::realtime::{client, protocol::decode};
 use serde_json::Value;
 
 #[test]
@@ -70,6 +70,19 @@ fn connect_without_runtime_returns_input_error() {
     }
 }
 
+/// The SDK's value for an expected added line in wire form, where type
+/// "unknown" stands for a type the SDK does not recognize.
+fn added_line(expected: &Value) -> crate::realtime::AddedLineSetting {
+    use crate::realtime::AddedLineSetting;
+    match expected["type"].as_str() {
+        Some("auto") => AddedLineSetting::Auto,
+        Some("text") => AddedLineSetting::Text(expected["text"].as_str().unwrap().into()),
+        Some("none") => AddedLineSetting::None,
+        Some("unknown") => AddedLineSetting::Unknown,
+        _ => panic!("unexpected added line {expected}"),
+    }
+}
+
 #[test]
 fn shared_protocol() {
     let cases: Value =
@@ -80,6 +93,20 @@ fn shared_protocol() {
             assert!(result.is_err(), "{}", c["name"])
         } else {
             let event = result.unwrap_or_else(|e| panic!("{}: {e}", c["name"]));
+            if let Some(expected) = c.get("expected_fault") {
+                let Some(crate::realtime::RealtimeEvent::Fault(fault)) =
+                    &event.as_ref().unwrap().payload
+                else {
+                    panic!("missing fault: {}", c["name"]);
+                };
+                assert_eq!(fault.code, expected["code"].as_str().unwrap());
+                assert_eq!(fault.scope, expected["scope"].as_str().unwrap());
+                assert_eq!(fault.review_id.as_deref(), expected["review_id"].as_str());
+                assert_eq!(
+                    fault.response_id.as_deref(),
+                    expected["response_id"].as_str()
+                );
+            }
             if let Some(expected) = c.get("expected_truncation") {
                 let Some(crate::realtime::RealtimeEvent::ResponseEnded { truncation, .. }) =
                     &event.as_ref().unwrap().payload
@@ -131,7 +158,82 @@ fn shared_protocol() {
                 );
             }
             if let Some(expected) = c.get("expected_idle_timeout_s") {
-                assert_eq!(event.as_ref().unwrap().idle_timeout_s, expected.as_f64());
+                let idle = event.as_ref().unwrap().idle_timeout.as_ref();
+                assert_eq!(idle.map(|idle| idle.idle_timeout_s), expected.as_f64());
+            }
+            if let Some(expected) = c.get("expected_idle_reason") {
+                let idle = event.as_ref().unwrap().idle_timeout.as_ref();
+                assert_eq!(idle.map(|idle| idle.reason.as_str()), expected.as_str());
+            }
+            if let Some(expected) = c.get("expected_cause") {
+                let Some(crate::realtime::RealtimeEvent::ResponseStarted { cause, .. }) =
+                    &event.as_ref().unwrap().payload
+                else {
+                    panic!("missing response start: {}", c["name"]);
+                };
+                assert_eq!(Some(cause.as_str()), expected.as_str(), "{}", c["name"]);
+            }
+            // Compare decoded settings in their wire form, which the SDK sends.
+            if let Some(expected) = c.get("expected_greeting") {
+                let info = event.as_ref().unwrap().info.as_ref().unwrap();
+                let greeting = info.greeting.as_ref().map(client::greeting);
+                assert_eq!(&greeting.unwrap_or(Value::Null), expected, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_silence_prompts") {
+                let info = event.as_ref().unwrap().info.as_ref().unwrap();
+                let prompts = info.silence_prompts.as_ref().map(client::silence_prompts);
+                assert_eq!(&prompts.unwrap_or(Value::Null), expected, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_min_silence_ms") {
+                let Some(crate::realtime::RealtimeEvent::SpeechStopped {
+                    end_of_turn_min_silence_ms,
+                    ..
+                }) = &event.as_ref().unwrap().payload
+                else {
+                    panic!("missing speech stop: {}", c["name"]);
+                };
+                assert_eq!(
+                    *end_of_turn_min_silence_ms,
+                    expected.as_u64(),
+                    "{}",
+                    c["name"]
+                );
+            }
+            if let Some(expected) = c.get("expected_context_terms") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                let want: Option<Vec<String>> = serde_json::from_value(expected.clone()).unwrap();
+                assert_eq!(info.context_terms, want, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_custom_lexicon") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                let want = expected.as_array().map(|entries| {
+                    entries
+                        .iter()
+                        .map(|entry| {
+                            crate::PronunciationEntry::new(
+                                entry["spelling"].as_str().unwrap(),
+                                entry["pronunciation"].as_str().unwrap(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                });
+                assert_eq!(info.custom_lexicon, want, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_barge_in_opener") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                assert_eq!(info.barge_in_opener, added_line(expected), "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_empty_reply") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                assert_eq!(info.empty_reply, added_line(expected), "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_reason") {
+                let Some(crate::realtime::RealtimeEvent::ResponseEnded { reason, .. }) =
+                    &event.as_ref().unwrap().payload
+                else {
+                    panic!("missing response end: {}", c["name"]);
+                };
+                assert_eq!(reason.as_deref(), expected.as_str(), "{}", c["name"]);
             }
             if c.get("expected_kept_text").is_some() {
                 let Some(crate::realtime::RealtimeEvent::ItemTruncated {
@@ -172,10 +274,12 @@ async fn options_validate_before_connection() {
         RealtimeConnectOptions::default().turn_detection(TurnDetection {
             eagerness: Some("invalid".into()),
             end_of_turn_timeout_ms: None,
+            ..TurnDetection::default()
         }),
         RealtimeConnectOptions::default().turn_detection(TurnDetection {
             eagerness: None,
             end_of_turn_timeout_ms: Some(999),
+            ..TurnDetection::default()
         }),
         RealtimeConnectOptions::default().tools(vec![ToolDefinition {
             name: "tool".into(),

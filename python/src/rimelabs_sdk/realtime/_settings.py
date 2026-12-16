@@ -1,4 +1,4 @@
-"""Shared validation and snapshots for connection and session tool settings."""
+"""Shared validation and snapshots for connection and session settings."""
 
 import copy
 import json
@@ -6,8 +6,127 @@ from collections import deque
 from collections.abc import Sequence
 
 from .._errors import RimeInputError, RimeResourceLimitError
-from ._protocol import _Tool
+from ..tts._lexicon import PronunciationEntry, snapshot
+from . import _types as t
+from ._protocol import _LexiconEntry, _Tool
 from ._types import JsonObject, PrismFiller, ToolDefinition
+
+
+def context_terms_setting(terms: Sequence[str]) -> list[str]:
+    """Copy the terms in order. Prism refuses an update that breaks speech-to-text's limits."""
+    if isinstance(terms, (str, bytes)) or not isinstance(terms, Sequence):
+        raise RimeInputError("context_terms must be a sequence of strings")
+    result = list(terms)
+    for term in result:
+        if not isinstance(term, str):
+            raise RimeInputError("context_terms must contain strings")
+        try:
+            term.encode("utf-8")
+        except UnicodeEncodeError:
+            raise RimeInputError("context_terms must be valid UTF-8") from None
+    return result
+
+
+def custom_lexicon_setting(entries: Sequence[PronunciationEntry]) -> list[_LexiconEntry]:
+    """Copy the entries in order. Prism refuses an update over its limits or with bad X-SAMPA."""
+    return [
+        {"spelling": entry.spelling, "pronunciation": entry.pronunciation}
+        for entry in snapshot(entries)
+    ]
+
+
+def _line_setting(line: t.SpokenLine) -> JsonObject:
+    return {"text": line.text} if line.text is not None else {"instruction": line.instruction}
+
+
+def greeting_setting(value: t.Greeting) -> JsonObject:
+    """Encode the greeting. Prism refuses blank or overlong text with invalid_session.
+    An unset interruptible stays out, so Prism's default applies."""
+    if not isinstance(value, t.Greeting):
+        raise RimeInputError("greeting must be a Greeting value")
+    result = _line_setting(value)
+    if value.interruptible is not None:
+        result["interruptible"] = value.interruptible
+    return result
+
+
+def silence_prompts_setting(value: t.SilencePrompts) -> JsonObject:
+    """Encode the silence prompts as given. Prism owns the limits: it refuses after_ms, a
+    number of prompts, or a then outside them with invalid_client_event, and a blank or
+    overlong prompt with invalid_session. An unset then stays out, so Prism's default
+    applies."""
+    if not isinstance(value, t.SilencePrompts):
+        raise RimeInputError("silence_prompts must be a SilencePrompts value")
+    result: JsonObject = {
+        "after_ms": value.after_ms,
+        "prompts": [_line_setting(line) for line in value.prompts],
+    }
+    if value.then is not None:
+        result["then"] = value.then
+    return result
+
+
+def speed_setting(value: float) -> float:
+    """Validate the supplied speech rate without supplying a default."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.85 <= value <= 1.3:
+        raise RimeInputError("Speed must be a number from 0.85 to 1.3")
+    return value
+
+
+def reasoning_settings(value: t.ReasoningEffort) -> dict[str, t.JsonValue]:
+    """The wire setting for a supplied reasoning effort."""
+    if value not in t.REASONING_EFFORTS:
+        raise RimeInputError("reasoning_effort must be none, low, medium, or max")
+    return {"effort": value}
+
+
+def turn_settings(value: t.TurnDetectionUpdate) -> dict[str, t.JsonValue]:
+    """Snapshot supplied turn settings. Empty phrase lists clear the server setting."""
+    if not isinstance(value, t.TurnDetectionUpdate):
+        raise RimeInputError("turn_detection must be a TurnDetectionUpdate value")
+    result: dict[str, t.JsonValue] = {}
+    for name in ("interrupt_min_words", "interrupt_phrases", "acknowledgment_phrases"):
+        setting = getattr(value, name)
+        if setting is not None:
+            result[name] = list(setting) if isinstance(setting, tuple) else setting
+    if isinstance(value, t.TurnDetection):
+        for name, wire in (
+            ("eagerness", "eagerness"),
+            ("end_of_turn_timeout_ms", "prism_end_of_turn_timeout_ms"),
+            ("end_of_turn_min_silence_ms", "end_of_turn_min_silence_ms"),
+        ):
+            setting = getattr(value, name)
+            if setting is not None:
+                result[wire] = setting
+    return result
+
+
+def review_settings(value: t.ReviewSettings) -> t.JsonObject:
+    """Encode the fixed review policy independently of the callback."""
+    if not isinstance(value, t.ReviewSettings):
+        raise RimeInputError("review must be a Review value")
+    action = value.on_timeout
+    result: t.JsonObject = {
+        "timeout_ms": value.timeout_ms,
+        "on_timeout": "stop"
+        if isinstance(action, t.Stop)
+        else "speak"
+        if isinstance(action, t.Speak)
+        else "say",
+    }
+    if isinstance(action, t.Say):
+        result["timeout_line"] = action.text
+    return result
+
+
+def added_line_setting(value: t.AddedLineSetting, name: str) -> JsonObject:
+    """Encode a barge-in opener or empty reply with PrismFiller's checks."""
+    if not isinstance(value, t.AddedLineSetting):
+        raise RimeInputError(f"{name} must be an AddedLineSetting value")
+    if value.text is None:
+        return {"type": value.type}
+    t.check_line_text(value.text, f"{name} text")
+    return {"type": value.type, "text": value.text}
 
 
 def _filler_settings(filler: PrismFiller) -> JsonObject:

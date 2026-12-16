@@ -1,19 +1,19 @@
 [
   {
-    "name": "filler rejects Unicode next-line whitespace",
-    "schema": "fillerText",
+    "name": "line text rejects Unicode next-line whitespace",
+    "schema": "lineText",
     "value": "\u0085",
     "valid": false
   },
   {
-    "name": "filler accepts byte-order mark as text",
-    "schema": "fillerText",
+    "name": "line text accepts byte-order mark as text",
+    "schema": "lineText",
     "value": "\ufeff",
     "valid": true
   },
   {
-    "name": "filler accepts information separator as text",
-    "schema": "fillerText",
+    "name": "line text accepts information separator as text",
+    "schema": "lineText",
     "value": "\u001c",
     "valid": true
   },
@@ -195,6 +195,74 @@
     "valid": false
   },
   {
+    "name": "nudge says words as written",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": "I'm transferring you now.",
+        "interruptible": false
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "nudge with an instruction that is not interruptible",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "prism_instruction": "Read the disclosure.",
+        "interruptible": false
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "say rejects an object",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": { "text": "Hi." }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "say rejects blank text",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": " "
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "interruptible rejects a string",
+    "schema": "responseCreateEvent",
+    "value": {
+      "type": "response.create",
+      "event_id": "evt-1",
+      "response": {
+        "metadata": { "prism_cause": "proactive" },
+        "say": "Hi.",
+        "interruptible": "no"
+      }
+    },
+    "valid": false
+  },
+  {
     "name": "turn detection: omitted timing",
     "schema": "turnDetection",
     "value": {},
@@ -293,6 +361,80 @@
     "valid": false
   },
   {
+    "name": "speech stopped reports its minimum silence",
+    "schema": "inputAudioBufferSpeechStoppedEvent",
+    "value": {
+      "type": "input_audio_buffer.speech_stopped",
+      "event_id": "event-1",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "prism_end_reason": "semantic",
+      "end_of_turn_min_silence_ms": 300
+    },
+    "valid": true
+  },
+  {
+    "name": "speech stopped from an older server omits its minimum silence",
+    "schema": "inputAudioBufferSpeechStoppedEvent",
+    "value": {
+      "type": "input_audio_buffer.speech_stopped",
+      "event_id": "event-1",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "prism_end_reason": "semantic"
+    },
+    "valid": true
+  },
+  {
+    "name": "speech stopped minimum silence above range",
+    "schema": "inputAudioBufferSpeechStoppedEvent",
+    "value": {
+      "type": "input_audio_buffer.speech_stopped",
+      "event_id": "event-1",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "prism_end_reason": "semantic",
+      "end_of_turn_min_silence_ms": 5001
+    },
+    "valid": false
+  },
+  {
+    "name": "response cut at its most output tokens",
+    "schema": "responseEndReason",
+    "value": "max_output_tokens",
+    "valid": true
+  },
+  {
+    "name": "response speech cut before its text ended",
+    "schema": "responseEndReason",
+    "value": "audio_cut",
+    "valid": true
+  },
+  {
+    "name": "response stopped by review",
+    "schema": "responseEndReason",
+    "value": "review_stopped",
+    "valid": true
+  },
+  {
+    "name": "response stopped by review timeout",
+    "schema": "responseEndReason",
+    "value": "review_timeout",
+    "valid": true
+  },
+  {
+    "name": "item id already in use error code",
+    "schema": "errorCode",
+    "value": "item_id_in_use",
+    "valid": true
+  },
+  {
+    "name": "call id already in use error code",
+    "schema": "errorCode",
+    "value": "call_id_in_use",
+    "valid": true
+  },
+  {
     "name": "partial session update",
     "schema": "sessionUpdateEvent",
     "value": {
@@ -333,6 +475,135 @@
       }
     },
     "valid": false
+  },
+  {
+    "name": "session update with context terms and a custom lexicon",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "update-4",
+      "session": {
+        "context_terms": ["Skyvale", "Doctor Chen"],
+        "custom_lexicon": [{ "spelling": "kubectl", "pronunciation": "\" k u b . k @ n . % t r\\ oU l" }]
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update clears context terms and the custom lexicon",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-5", "session": { "context_terms": [], "custom_lexicon": [] } },
+    "valid": true
+  },
+  {
+    "name": "session update rejects null context terms",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-6", "session": { "context_terms": null } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects a blank context term",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-7", "session": { "context_terms": ["Skyvale", " 　"] } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects a lexicon entry without a pronunciation",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-8", "session": { "custom_lexicon": [{ "spelling": "kubectl" }] } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects a blank lexicon spelling",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-9", "session": { "custom_lexicon": [{ "spelling": " ", "pronunciation": "k" }] } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects a lexicon entry with another field",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "update-10",
+      "session": { "custom_lexicon": [{ "spelling": "kubectl", "pronunciation": "k", "language": "eng" }] }
+    },
+    "valid": false
+  },
+  {
+    "name": "session update sets the barge-in opener and the empty reply",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "update-11",
+      "session": { "barge_in_opener": { "type": "text", "text": "Sorry, go ahead." }, "empty_reply": { "type": "none" } }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update sets both added lines to auto",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-12", "session": { "barge_in_opener": { "type": "auto" }, "empty_reply": { "type": "auto" } } },
+    "valid": true
+  },
+  {
+    "name": "session update rejects a null added line",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-13", "session": { "barge_in_opener": null } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects an unknown added line type",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-14", "session": { "empty_reply": { "type": "instructions", "text": "Ask again." } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects a text added line without text",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-15", "session": { "empty_reply": { "type": "text" } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects blank added line text",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-16", "session": { "barge_in_opener": { "type": "text", "text": " \u3000" } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects added line text over 500 characters",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-17", "session": { "barge_in_opener": { "type": "text", "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects text beside an auto added line",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-18", "session": { "barge_in_opener": { "type": "auto", "text": "Hmm." } } },
+    "valid": false
+  },
+  {
+    "name": "session update rejects another field beside an added line's type",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-19", "session": { "empty_reply": { "type": "none", "language": "en" } } },
+    "valid": false
+  },
+  {
+    "name": "session view echoes the added lines",
+    "schema": "sessionView",
+    "value": {
+      "id": "session-1", "object": "realtime.session", "model": "prism", "modalities": ["text", "audio"], "instructions": "", "tools": [], "tool_choice": "auto", "input_audio_format": "pcm16", "turn_detection": null, "prism_effective_interrupt_response": true, "prism_tool_waits": { "result_timeout_s": null, "continuation_timeout_s": null },
+      "barge_in_opener": { "type": "auto" },
+      "empty_reply": { "type": "text", "text": "Sorry, I missed that." }
+    },
+    "valid": true
+  },
+  {
+    "name": "session view from an older image omits the added lines",
+    "schema": "sessionView",
+    "value": {
+      "id": "session-1", "object": "realtime.session", "model": "prism", "modalities": ["text", "audio"], "instructions": "", "tools": [], "tool_choice": "auto", "input_audio_format": "pcm16", "turn_detection": null, "prism_effective_interrupt_response": true, "prism_tool_waits": { "result_timeout_s": null, "continuation_timeout_s": null }
+    },
+    "valid": true
   },
   {
     "name": "history anchor ''",
@@ -981,6 +1252,807 @@
         "items_left_out": 12,
         "first_kept_item_id": 3
       }
+    },
+    "valid": false
+  },
+  {"name": "transcript correction can have an empty delta", "schema": "transcriptionDeltaEvent", "value": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "evt", "item_id": "input", "content_index": 0, "delta": "", "transcript": "corrected"}, "valid": true},
+  {"name": "engine cumulative transcript remains nonempty", "schema": "transcriptionDeltaEvent", "value": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "evt", "item_id": "input", "content_index": 0, "delta": "", "transcript": ""}, "valid": false},
+  {"name": "legacy transcript delta omits cumulative text", "schema": "transcriptionDeltaEvent", "value": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "evt", "item_id": "input", "content_index": 0, "delta": "word"}, "valid": true},
+  {"name": "review replacement rejects Unicode next-line whitespace", "schema": "reviewResultEvent", "value": {"type": "prism.review.result", "review_id": "review", "action": "replace", "text": "\u0085"}, "valid": false},
+  {"name": "review replacement accepts byte-order mark as text", "schema": "reviewResultEvent", "value": {"type": "prism.review.result", "review_id": "review", "action": "replace", "text": "\ufeff"}, "valid": true},
+  {"name": "review replacement accepts information separator as text", "schema": "reviewResultEvent", "value": {"type": "prism.review.result", "review_id": "review", "action": "replace", "text": "\u001c"}, "valid": true},
+  {"name": "review result event id is optional in engine contract", "schema": "reviewResultEvent", "value": {"type": "prism.review.result", "review_id": "review", "action": "allow"}, "valid": true},
+  {"name": "review result event id must be a string when supplied", "schema": "reviewResultEvent", "value": {"type": "prism.review.result", "review_id": "review", "action": "allow", "event_id": 7}, "valid": false},
+  {
+    "name": "review timeout error includes chunk owner",
+    "schema": "errorInfo",
+    "value": {
+      "type": "server_error",
+      "code": "review_timeout",
+      "message": "the review had no answer in time",
+      "param": null,
+      "event_id": null,
+      "correlation_id": "diagnostic-1",
+      "scope": "review",
+      "owner": {
+        "kind": "review",
+        "response_id": "reply-1",
+        "review_id": "review-1"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "review owner requires review ID",
+    "schema": "errorInfo",
+    "value": {
+      "type": "server_error",
+      "code": "review_timeout",
+      "message": "the review had no answer in time",
+      "param": null,
+      "event_id": null,
+      "correlation_id": "diagnostic-1",
+      "scope": "review",
+      "owner": {
+        "kind": "review",
+        "response_id": "reply-1"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "review owner requires string review ID",
+    "schema": "errorInfo",
+    "value": {
+      "type": "server_error",
+      "code": "review_timeout",
+      "message": "the review had no answer in time",
+      "param": null,
+      "event_id": null,
+      "correlation_id": "diagnostic-1",
+      "scope": "review",
+      "owner": {
+        "kind": "review",
+        "response_id": "reply-1",
+        "review_id": 7
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "review not found fault with event ownership",
+    "schema": "errorInfo",
+    "value": {
+      "type": "invalid_request_error",
+      "code": "review_not_found",
+      "message": "no review review-missing is open",
+      "param": null,
+      "event_id": null,
+      "correlation_id": "diagnostic-1",
+      "scope": "event",
+      "owner": {
+        "kind": "event",
+        "event_id": "request-1"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "client commit speech end reason",
+    "schema": "speechEndReason",
+    "value": "client_commit",
+    "valid": true
+  },
+  {
+    "name": "commit microphone input",
+    "schema": "inputAudioBufferCommitEvent",
+    "value": { "type": "input_audio_buffer.commit", "event_id": "commit-1" },
+    "valid": true
+  },
+  {
+    "name": "commit rejects fields of its own",
+    "schema": "inputAudioBufferCommitEvent",
+    "value": { "type": "input_audio_buffer.commit", "event_id": "commit-2", "item_id": "item-1" },
+    "valid": false
+  },
+  {
+    "name": "client starts user speech",
+    "schema": "inputAudioBufferStartEvent",
+    "value": { "type": "prism.input_audio_buffer.start", "event_id": "start-1" },
+    "valid": true
+  },
+  {
+    "name": "client start rejects fields of its own",
+    "schema": "inputAudioBufferStartEvent",
+    "value": { "type": "prism.input_audio_buffer.start", "event_id": "start-2", "audio_start_ms": 0 },
+    "valid": false
+  },
+  {
+    "name": "client-ended turns in the first update",
+    "schema": "sessionUpdateEvent",
+    "value": { "type": "session.update", "event_id": "update-3", "session": { "turn_detection": null } },
+    "valid": true
+  },
+  {
+    "name": "reply to client-ended turns without a cause",
+    "schema": "responseCreateEvent",
+    "value": { "type": "response.create", "event_id": "reply-1" },
+    "valid": true
+  },
+  {
+    "name": "reply to client-ended turns with labels",
+    "schema": "responseCreateEvent",
+    "value": { "type": "response.create", "event_id": "reply-2", "response": { "metadata": { "order": "42" } } },
+    "valid": true
+  },
+  {
+    "name": "reply without a cause rejects an instruction",
+    "schema": "responseCreateEvent",
+    "value": { "type": "response.create", "event_id": "reply-3", "response": { "metadata": { "order": "42" }, "instructions": "Hurry" } },
+    "valid": false
+  },
+  {
+    "name": "empty commit error code",
+    "schema": "errorCode",
+    "value": "input_audio_buffer_commit_empty",
+    "valid": true
+  },
+  {
+    "name": "start unavailable error code",
+    "schema": "errorCode",
+    "value": "input_audio_buffer_start_unavailable",
+    "valid": true
+  },
+  {
+    "name": "active response error code",
+    "schema": "errorCode",
+    "value": "conversation_already_has_active_response",
+    "valid": true
+  },
+  {
+    "name": "session update keeps the effort with an empty reasoning",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {}
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update refuses a null reasoning",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": null
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session update refuses a null effort",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {
+          "effort": null
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session view reasoning requires effort",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {}
+    },
+    "valid": false
+  },
+  {
+    "name": "session view reasoning refuses a null effort",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {
+        "effort": null
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session view refuses a null reasoning",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": null
+    },
+    "valid": false
+  },
+  {
+    "name": "session view without reasoning is an older server's",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update takes the effort none",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {
+          "effort": "none"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update takes the effort low",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {
+          "effort": "low"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update takes the effort medium",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {
+          "effort": "medium"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update takes the effort max",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {
+          "effort": "max"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session view reports the effort none",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {
+        "effort": "none"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session view reports the effort low",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {
+        "effort": "low"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session view reports the effort medium",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {
+        "effort": "medium"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session view reports the effort max",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {
+        "effort": "max"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update refuses an effort outside the four",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "evt_1",
+      "session": {
+        "reasoning": {
+          "effort": "xhigh"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session view effort outside the four is not in the schema",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "reasoning": {
+        "effort": "xhigh"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting with text",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Thanks for calling Skyvale."
+    },
+    "valid": true
+  },
+  {
+    "name": "greeting with an instruction",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "instruction": "Greet the caller.",
+      "interruptible": true
+    },
+    "valid": true
+  },
+  {
+    "name": "greeting that cannot be interrupted",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "This call is recorded.",
+      "interruptible": false
+    },
+    "valid": true
+  },
+  {
+    "name": "greeting rejects text with an instruction",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Hi.",
+      "instruction": "Greet the caller."
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting requires text or an instruction",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "interruptible": false
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting rejects blank text",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": " "
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting rejects a nonboolean interruptible",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Hi.",
+      "interruptible": "no"
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting rejects null",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": null,
+    "valid": false
+  },
+  {
+    "name": "greeting rejects unknown fields",
+    "schema": "clientSessionSettings/properties/greeting",
+    "value": {
+      "text": "Hi.",
+      "wait_for_caller_ms": 3000
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "instruction": "Ask if the caller is still there."
+        },
+        {
+          "text": "Goodbye."
+        }
+      ],
+      "then": "end"
+    },
+    "valid": true
+  },
+  {
+    "name": "silence prompts default then",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 5000,
+      "prompts": [
+        {
+          "text": "Are you still there?"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "silence prompts turned off",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": null,
+    "valid": true
+  },
+  {
+    "name": "silence prompts reject a short wait",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 4999,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject a long wait",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 60001,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject a fractional wait",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000.5,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts require a prompt",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": []
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts allow at most five prompts",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        },
+        {
+          "text": "Hello?"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompt rejects text with an instruction",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?",
+          "instruction": "Ask."
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompt rejects a bare string",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        "Hello?"
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject an unknown then",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ],
+      "then": "hang_up"
+    },
+    "valid": false
+  },
+  {
+    "name": "silence prompts reject the former instructions field",
+    "schema": "clientSessionSettings/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "instructions": [
+        "Ask."
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "greeting response cause",
+    "schema": "responseMetadata",
+    "value": {
+      "prism_cause": "greeting"
+    },
+    "valid": true
+  },
+  {
+    "name": "silence prompt response cause",
+    "schema": "responseMetadata",
+    "value": {
+      "prism_cause": "silence_prompt",
+      "prism_instruction_item_id": "item-4"
+    },
+    "valid": true
+  },
+  {
+    "name": "session view silence prompts require then",
+    "schema": "sessionView/properties/silence_prompts",
+    "value": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
     },
     "valid": false
   }

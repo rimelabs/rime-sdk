@@ -12,6 +12,8 @@ import {
   RimeStreamError,
   RimeTimeoutError,
   RimeAuthenticationError,
+  RimeBillingError,
+  RimePermissionError,
   RimeUnavailableError,
   RimeRealtimeError,
   RealtimeAdmissionTimeout,
@@ -91,12 +93,18 @@ test("Prism config, direct credentials, typed output and large incoming audio", 
     truncation: null,
     requestId: null,
     responseMetadata: null,
+    // This peer is a Prism release that does not publish the added lines.
+    bargeInOpener: { type: "auto" },
+    emptyReply: { type: "auto" },
+    contextTerms: null,
+    customLexicon: null,
     model: "prism",
     voice: "test",
     interruptOnSpeech: false,
     toolResultTimeoutS: 20,
     toolContinuationTimeoutS: 5,
     turnDetection: { eagerness: null, endOfTurnTimeoutMs: null },
+    clientEndsTurns: false,
   });
   const ref = await turn(session, peer);
   const start = await payload(events, "response.started");
@@ -611,7 +619,13 @@ for (const mode of [
   });
 }
 
-for (const status of [401, 403, 500, 302]) {
+for (const [status, errorType] of [
+  [401, RimeAuthenticationError],
+  [402, RimeBillingError],
+  [403, RimePermissionError],
+  [500, RimeUnavailableError],
+  [302, RimeUnavailableError],
+]) {
   test(`handshake HTTP ${status} maps to an SDK error without following redirects`, async (t) => {
     const server = createServer((req, res) => {
       res.writeHead(status, { Location: "http://localhost/elsewhere" });
@@ -628,9 +642,7 @@ for (const status of [401, 403, 500, 302]) {
       client.realtime.connect({
         endpoint: `ws://127.0.0.1:${server.address().port}/v1/realtime`,
       }),
-      status < 500 && status !== 302
-        ? RimeAuthenticationError
-        : RimeUnavailableError,
+      errorType,
     );
   });
 }

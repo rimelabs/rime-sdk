@@ -58,7 +58,22 @@ impl Worker {
             Kind::Clear => self.converter = None,
             Kind::Update | Kind::Labels => {
                 let mut info = e.info.ok_or_else(|| failure("missing session view"))?;
+                if info.version.is_none() {
+                    info.version = self
+                        .info
+                        .lock()
+                        .expect("session info mutex")
+                        .as_ref()
+                        .and_then(|previous| previous.version.clone());
+                }
                 info.session_id = self.id.clone();
+                // Only the first update decides this, so a later view cannot undo it.
+                info.client_ends_turns |= self
+                    .info
+                    .lock()
+                    .expect("session info mutex")
+                    .as_ref()
+                    .is_some_and(|previous| previous.client_ends_turns);
                 if !e.interrupt_known {
                     info.interrupt_on_speech = c.body["session"]["turn_detection"]
                         ["interrupt_response"]
@@ -88,6 +103,9 @@ impl Worker {
         Ok(())
     }
     pub(super) fn dispatch(&mut self, mut e: Wire) -> Result<(), Error> {
+        if let Some(request) = e.review.take() {
+            return self.reviews.start(request);
+        }
         let mut matched = vec![];
         for (i, c) in self.pending.iter_mut().enumerate() {
             if c.finished || !c.submitted {
@@ -95,6 +113,10 @@ impl Worker {
             }
             let mut matching = e.request_id.as_deref() == Some(&format!("evt_{}", c.id));
             if c.kind == Kind::Clear && e.kind == "audio.cleared" {
+                matching = true
+            }
+            // Commits wait for one another, so at most one waits for this answer.
+            if c.kind == Kind::Commit && !c.expected.is_empty() && e.kind == "input.committed" {
                 matching = true
             }
             if c.kind == Kind::Truncate
@@ -158,43 +180,47 @@ impl Worker {
                 ResponseStarted {
                     response,
                     settings_revision,
+                    cause,
                     ..
                 } => {
-                    let interrupt = self
+                    // Prism keeps speaking a greeting or a reply that is not
+                    // interruptible, so playback must not cut it either. The
+                    // request decides before any settings revision does.
+                    let uninterruptible = matched
+                        .iter()
+                        .any(|&i| self.pending[i].body["response"]["interruptible"] == false);
+                    let on_speech = if uninterruptible
+                        || (cause == "greeting" && !self.greeting_interruptible)
+                    {
+                        OnSpeech::Protected
+                    } else if self
                         .interrupt_policies
-                        .resolve(*settings_revision, self.interrupt)?;
+                        .resolve(*settings_revision, self.interrupt)?
+                    {
+                        OnSpeech::Cut
+                    } else {
+                        OnSpeech::PlayOn
+                    };
                     self.epoch += 1;
                     let id = &response.response_id;
-                    if self.responses.contains_key(id) {
+                    if self.responses.contains_key(id) || self.evicted_responses.contains(id) {
                         return Err(failure("duplicate response.created"));
                     }
-                    if self.order.len() >= 128 {
-                        let old = self.order.front().expect("response order");
-                        if !self.responses[old].done
-                            || self.pending.iter().any(|c| {
-                                !c.finished
-                                    && (c.reference.as_ref().is_some_and(|r| &r.response_id == old)
-                                        || c.call
-                                            .as_ref()
-                                            .is_some_and(|r| &r.response.response_id == old))
-                            })
-                        {
-                            return Err(Error::new(
-                                ErrorKind::ResourceLimit,
-                                "too many retained active responses",
-                            ));
-                        }
-                        self.responses.remove(old);
-                        self.order.pop_front();
+                    if self.protected_count() >= 128 {
+                        return Err(Error::new(
+                            ErrorKind::ResourceLimit,
+                            "too many protected realtime responses",
+                        ));
                     }
                     self.order.push_back(id.clone());
                     self.response_policies
                         .lock()
                         .expect("response policy mutex")
-                        .insert(response.clone(), interrupt);
+                        .insert(response.clone(), on_speech);
                     self.responses.insert(
                         id.clone(),
                         Response {
+                            holds: vec![],
                             reference: response.clone(),
                             done: false,
                             continued: false,
@@ -208,10 +234,14 @@ impl Worker {
                     self.ready = false;
                 }
                 ResponseEnded { response, .. } => {
-                    let r = self
-                        .responses
-                        .get_mut(&response.response_id)
-                        .ok_or_else(|| failure("unknown response"))?;
+                    self.stop_reviews(&response.response_id, None);
+                    let Some(r) = self.responses.get_mut(&response.response_id) else {
+                        return if self.evicted_responses.contains(&response.response_id) {
+                            Ok(())
+                        } else {
+                            Err(failure("event refers to an unknown response"))
+                        };
+                    };
                     if r.done {
                         return Ok(());
                     }
@@ -233,6 +263,7 @@ impl Worker {
                     {
                         return Err(failure("tool call ID reused"));
                     }
+                    self.admit_protection(r)?;
                     let r = self
                         .responses
                         .get_mut(&call.response.response_id)
@@ -269,6 +300,7 @@ impl Worker {
                             "typed_turn_busy",
                             "instructions_busy",
                             "proactive_unavailable",
+                            "conversation_already_has_active_response",
                         ]
                         .contains(&f.code.as_str());
                     if busy {
@@ -278,13 +310,24 @@ impl Worker {
                         if c.finished {
                             continue;
                         }
+                        // Prism refuses a commit over its pending audio budget
+                        // without naming it.
+                        let overflow = f.code == "pending_speech_overflow"
+                            && f.request_id.is_none()
+                            && c.submitted
+                            && c.kind == Kind::Commit
+                            && !c.expected.is_empty();
                         if (c.submitted
                             && f.request_id.as_deref() == Some(&format!("evt_{}", c.id)))
+                            || overflow
                             || (f.code == "typed_turn_superseded"
                                 && f.item_id
                                     .as_ref()
                                     .is_some_and(|s| !s.is_empty() && s == &c.item_id))
                         {
+                            if let Some(error) = c.error_after_write.take() {
+                                return Err(error);
+                            }
                             if busy && matches!(c.kind, Kind::Text | Kind::Reply) && !c.abandoned()
                             {
                                 c.id = 0;
@@ -293,6 +336,18 @@ impl Worker {
                                 c.written = false;
                                 c.deadline = c.admission_deadline
                             } else {
+                                // Validation consumed no turn. Preserve any newer
+                                // speech, response, or readiness transition.
+                                if matches!(c.kind, Kind::Text | Kind::Reply)
+                                    && f.scope == "event"
+                                    && matches!(
+                                        f.code.as_str(),
+                                        "invalid_typed_input" | "invalid_instruction"
+                                    )
+                                    && c.epoch == self.epoch
+                                {
+                                    self.ready = true;
+                                }
                                 if c.kind == Kind::Continue
                                     && f.code == "tool_continuation_not_ready"
                                 {
@@ -323,10 +378,16 @@ impl Worker {
                         },
                         String::new(),
                         e.request_id.clone(),
+                        None,
                     )?;
                 }
             }
-            self.publish(p.clone(), e.event_id.clone(), e.request_id.clone())?;
+            self.publish(
+                p.clone(),
+                e.event_id.clone(),
+                e.request_id.clone(),
+                e.server_time_ms,
+            )?;
             if let RealtimeEvent::ResponseStarted { response, .. } = p {
                 if let Some(item_id) = &e.instruction_item_id {
                     self.publish(
@@ -336,6 +397,7 @@ impl Worker {
                         },
                         String::new(),
                         e.request_id.clone(),
+                        None,
                     )?;
                 }
             }
@@ -351,6 +413,6 @@ impl Worker {
                 self.pending[i].ack = Some(e)
             }
         }
-        Ok(())
+        self.prune_responses()
     }
 }

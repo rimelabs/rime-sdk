@@ -15,12 +15,6 @@ from . import _types as t
 from ._history import listed_item
 
 
-class _TurnDetection(TypedDict):
-    interrupt_response: bool
-    eagerness: NotRequired[t.TurnEagerness]
-    prism_end_of_turn_timeout_ms: NotRequired[int]
-
-
 class _Function(TypedDict):
     name: str
     description: str
@@ -33,15 +27,29 @@ class _Tool(TypedDict):
     prism_filler: NotRequired[t.JsonObject]
 
 
+class _LexiconEntry(TypedDict):
+    spelling: str
+    pronunciation: str
+
+
 class SessionSettings(TypedDict):
     modalities: list[Literal["text", "audio"]]
     input_audio_format: Literal["pcm16"]
-    turn_detection: _TurnDetection
+    turn_detection: dict[str, t.JsonValue] | None
     tools: list[_Tool]
+    context_terms: NotRequired[list[str]]
+    custom_lexicon: NotRequired[list[_LexiconEntry]]
+    barge_in_opener: NotRequired[t.JsonObject]
+    empty_reply: NotRequired[t.JsonObject]
     voice: NotRequired[str]
     instructions: NotRequired[str]
     prism_response_metadata: NotRequired[t.Labels]
     truncation: NotRequired[t.JsonValue]
+    speed: NotRequired[float]
+    reasoning: NotRequired[dict[str, t.JsonValue]]
+    prism_review: NotRequired[t.JsonObject]
+    greeting: NotRequired[t.JsonObject]
+    silence_prompts: NotRequired[t.JsonObject]
 
 
 def response_metadata(value: object) -> t.Labels:
@@ -66,11 +74,27 @@ class SessionPatch(TypedDict, total=False):
     voice: str
     instructions: str
     tools: list[_Tool]
-    turn_detection: dict[str, bool]
+    context_terms: list[str]
+    custom_lexicon: list[_LexiconEntry]
+    barge_in_opener: t.JsonObject
+    empty_reply: t.JsonObject
+    turn_detection: dict[str, t.JsonValue]
+    speed: float
+    reasoning: dict[str, t.JsonValue]
+    # None turns the silence prompts off.
+    silence_prompts: t.JsonObject | None
 
 
 @dataclass(frozen=True, kw_only=True)
 class SessionView:
+    speed: float | None = None
+    reasoning_effort: t.ReasoningEffort | Literal["unknown"] | None = None
+    version: str | None = None
+    context_terms: tuple[str, ...] | None = None
+    custom_lexicon: tuple[t.PronunciationEntry, ...] | None = None
+    greeting: t.Greeting | None = None
+    silence_prompts: t.SilencePrompts | None = None
+    review: t.ReviewSettings | None = None
     truncation: t.Truncation | None = None
     settings_revision: int | None = None
     id: str
@@ -81,6 +105,9 @@ class SessionView:
     tool_result_timeout_s: float | None
     tool_continuation_timeout_s: float | None
     turn_detection: t.TurnDetectionInfo
+    client_ends_turns: bool = False
+    barge_in_opener: t.AddedLineSettingInfo
+    empty_reply: t.AddedLineSettingInfo
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -129,6 +156,7 @@ class AudioCleared:
 @dataclass(frozen=True, kw_only=True)
 class SessionIdleTimeout:
     idle_timeout_s: float
+    reason: t.IdleTimeoutReason
     kind: Literal["session.idle_timeout"] = field(default="session.idle_timeout", init=False)
 
 
@@ -144,6 +172,7 @@ Acknowledgment: TypeAlias = (
     | ItemCreated
     | ToolResultCreated
     | AudioCleared
+    | t.InputCommitted
     | t.ItemTruncated
     | t.ResponseStarted
     | ResponseEnded
@@ -160,11 +189,13 @@ ServerPayload: TypeAlias = (
     | t.ToolCall
     | t.FaultEvent
     | SessionIdleTimeout
+    | t.ReviewRequest
 )
 
 
 @dataclass(frozen=True, kw_only=True)
 class ServerEvent:
+    server_time_ms: int | None = None
     event_id: str
     request_id: str | None
     payload: ServerPayload
@@ -178,6 +209,7 @@ RequestKind: TypeAlias = Literal[
     "response.create",
     "response.cancel",
     "input_audio_buffer.clear",
+    "input_audio_buffer.commit",
     "conversation.item.truncate",
 ]
 ResultT_co = TypeVar("ResultT_co", bound=Acknowledgment, covariant=True)
@@ -208,6 +240,7 @@ CREATE = Request("response.create", t.ResponseStarted)
 TEXT = Request("response.create", t.ResponseStarted, allows_item_created=True)
 CANCEL = Request("response.cancel", ResponseEnded)
 CLEAR = Request("input_audio_buffer.clear", AudioCleared)
+COMMIT = Request("input_audio_buffer.commit", t.InputCommitted)
 TRUNCATE = Request("conversation.item.truncate", t.ItemTruncated)
 
 
@@ -318,11 +351,132 @@ def _truncation(value: object) -> t.Truncation:
     _invalid("session.truncation")
 
 
+def _optional_integer(view: dict[str, object], name: str, minimum: int, maximum: int) -> int | None:
+    if name not in view:
+        return None
+    value = _integer(view[name], name)
+    if not minimum <= value <= maximum:
+        _invalid(name)
+    return value
+
+
+def _phrases(view: dict[str, object], name: str) -> tuple[str, ...] | None:
+    if name not in view:
+        return None
+    value = view[name]
+    if not isinstance(value, list) or len(value) > 100:
+        _invalid(name)
+    return tuple(_string(item, name) for item in value)
+
+
+def _context_terms(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        _invalid("session.context_terms")
+    return tuple(_string(term, "session.context_terms") for term in value)
+
+
+def _custom_lexicon(value: object) -> tuple[t.PronunciationEntry, ...]:
+    if not isinstance(value, list):
+        _invalid("session.custom_lexicon")
+    entries = [_object(entry, "session.custom_lexicon") for entry in value]
+    return tuple(
+        t.PronunciationEntry(
+            spelling=_string(entry.get("spelling"), "session.custom_lexicon.spelling"),
+            pronunciation=_string(
+                entry.get("pronunciation"), "session.custom_lexicon.pronunciation"
+            ),
+        )
+        for entry in entries
+    )
+
+
+def _line(view: dict[str, object], name: str) -> dict[str, str]:
+    return {
+        key: _string(view[key], f"{name}.{key}") for key in ("text", "instruction") if key in view
+    }
+
+
+def _greeting(value: object) -> t.Greeting:
+    view = _object(value, "session.greeting")
+    # Prism fills in interruptible. The SDK holds no default, so an absent one stays None.
+    interruptible: bool | None = None
+    if "interruptible" in view:
+        value = view["interruptible"]
+        if not isinstance(value, bool):
+            _invalid("session.greeting.interruptible")
+        interruptible = value
+    try:
+        return t.Greeting(**_line(view, "session.greeting"), interruptible=interruptible)
+    except RimeInputError:
+        _invalid("session.greeting")
+
+
+def _silence_prompts(value: object) -> t.SilencePrompts:
+    view = _object(value, "session.silence_prompts")
+    name = "session.silence_prompts.prompts"
+    prompts = view.get("prompts")
+    if not isinstance(prompts, list):
+        _invalid(name)
+    # Prism fills in then. The SDK holds no default, so an absent one stays None.
+    then: Literal["wait", "end", "unknown"] | None = None
+    if "then" in view:
+        value = _string(view["then"], "session.silence_prompts.then")
+        then = cast(Literal["wait", "end"], value) if value in ("wait", "end") else "unknown"
+    try:
+        return t.SilencePrompts(
+            after_ms=_integer(view.get("after_ms"), "session.silence_prompts.after_ms"),
+            prompts=tuple(t.SpokenLine(**_line(_object(line, name), name)) for line in prompts),
+            then=then,
+        )
+    except RimeInputError:
+        _invalid("session.silence_prompts")
+
+
+def _review(value: object) -> t.ReviewSettings:
+    view = _object(value, "prism_review")
+    action = view.get("on_timeout")
+    policy: t.Stop | t.Speak | t.Say
+    if action == "stop":
+        policy = t.Stop()
+    elif action == "speak":
+        policy = t.Speak()
+    elif action == "say":
+        policy = t.Say(_string(view.get("timeout_line"), "timeout_line"))
+    else:
+        _invalid("prism_review.on_timeout")
+    if action != "say" and "timeout_line" in view:
+        _invalid("prism_review.timeout_line")
+    try:
+        return t.ReviewSettings(
+            timeout_ms=_integer(view.get("timeout_ms"), "timeout_ms"), on_timeout=policy
+        )
+    except RimeInputError:
+        _invalid("prism_review")
+
+
+def _added_line(view: dict[str, object], name: str) -> t.AddedLineSettingInfo:
+    """Read an added line as Prism sent it. Absent means Prism's default, auto. A type
+    this SDK does not know reads as unknown; fields beside the type are ignored."""
+    if name not in view:
+        return t.AddedLineSetting(type="auto")
+    setting = _object(view[name], f"session.{name}")
+    kind = _string(setting.get("type"), f"session.{name}.type")
+    if kind == "text":
+        return t.AddedLineSetting(
+            type="text", text=_string(setting.get("text"), f"session.{name}.text")
+        )
+    if kind in ("auto", "none"):
+        return t.AddedLineSetting(type=cast(Literal["auto", "none"], kind))
+    return "unknown"
+
+
 def _session(value: object) -> SessionView:
     view = _object(value, "session")
+    # turn_detection null: the client ends every turn, and there is no detection to report.
+    client_ends_turns = "turn_detection" in view and view["turn_detection"] is None
     detection = (
         _object(view["turn_detection"], "session.turn_detection")
-        if "turn_detection" in view
+        if "turn_detection" in view and not client_ends_turns
         else {}
     )
     eagerness = None
@@ -351,7 +505,37 @@ def _session(value: object) -> SessionView:
         if "prism_effective_interrupt_response" in view:
             _invalid("session.prism_effective_interrupt_response")
         interrupt = None
+    speed = None
+    if "speed" in view:
+        value = view["speed"]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (float, int))
+            or not 0.85 <= value <= 1.3
+        ):
+            _invalid("session.speed")
+        speed = float(value)
+    reasoning_effort: t.ReasoningEffort | Literal["unknown"] | None = None
+    if "reasoning" in view:
+        effort = _object(view["reasoning"], "session.reasoning").get("effort")
+        if not isinstance(effort, str):
+            _invalid("session.reasoning.effort")
+        reasoning_effort = (
+            cast(t.ReasoningEffort, effort) if effort in t.REASONING_EFFORTS else "unknown"
+        )
     return SessionView(
+        speed=speed,
+        reasoning_effort=reasoning_effort,
+        version=_string(view["version"], "session.version") if "version" in view else None,
+        context_terms=_context_terms(view["context_terms"]) if "context_terms" in view else None,
+        custom_lexicon=_custom_lexicon(view["custom_lexicon"])
+        if "custom_lexicon" in view
+        else None,
+        greeting=_greeting(view["greeting"]) if "greeting" in view else None,
+        silence_prompts=_silence_prompts(view["silence_prompts"])
+        if view.get("silence_prompts") is not None
+        else None,
+        review=_review(view["prism_review"]) if "prism_review" in view else None,
         truncation=_truncation(view["truncation"]) if "truncation" in view else None,
         settings_revision=_revision(view, "session.prism_settings_revision"),
         id=_id(view.get("id"), "session.id"),
@@ -366,11 +550,20 @@ def _session(value: object) -> SessionView:
         turn_detection=t.TurnDetectionInfo(
             eagerness=cast(t.TurnEagerness | Literal["unknown"] | None, eagerness),
             end_of_turn_timeout_ms=end_timeout,
+            end_of_turn_min_silence_ms=_optional_integer(
+                detection, "end_of_turn_min_silence_ms", 0, 5000
+            ),
+            interrupt_min_words=_optional_integer(detection, "interrupt_min_words", 1, 10),
+            interrupt_phrases=_phrases(detection, "interrupt_phrases"),
+            acknowledgment_phrases=_phrases(detection, "acknowledgment_phrases"),
         ),
+        client_ends_turns=client_ends_turns,
         tool_result_timeout_s=_duration(waits.get("result_timeout_s"), "result_timeout_s"),
         tool_continuation_timeout_s=_duration(
             waits.get("continuation_timeout_s"), "continuation_timeout_s"
         ),
+        barge_in_opener=_added_line(view, "barge_in_opener"),
+        empty_reply=_added_line(view, "empty_reply"),
     )
 
 
@@ -387,13 +580,20 @@ def _fault(value: object) -> t.RealtimeFault:
         code=_string(error.get("code", "unknown"), "error.code"),
         message=_string(error.get("message", ""), "error.message"),
         scope=cast(
-            Literal["event", "utterance", "response", "tool_roundtrip", "session", "unknown"],
+            Literal[
+                "event", "utterance", "response", "tool_roundtrip", "review", "session", "unknown"
+            ],
             scope
-            if scope in ("event", "utterance", "response", "tool_roundtrip", "session")
+            if scope in ("event", "utterance", "response", "tool_roundtrip", "review", "session")
             else "unknown",
         ),
         request_id=_optional_string(owner.get("event_id"), "error.owner.event_id"),
         response_id=_optional_string(owner.get("response_id"), "error.owner.response_id"),
+        review_id=(
+            _id(owner.get("review_id"), "error.owner.review_id")
+            if scope == "review"
+            else _optional_id(owner.get("review_id"), "error.owner.review_id")
+        ),
         item_id=_optional_string(owner.get("item_id"), "error.owner.item_id"),
         call_ids=tuple(_id(value, "error.owner.call_ids") for value in calls),
         correlation_id=_optional_string(error.get("correlation_id"), "error.correlation_id"),
@@ -458,7 +658,15 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
         return t.ResponseRef(session_id=session_id, response_id=_id(value, "response.id"))
 
     payload: ServerPayload
-    if kind == "session.created":
+    if kind == "prism.review.requested":
+        payload = t.ReviewRequest(
+            review_id=_id(event.get("review_id"), "review_id"),
+            response_id=_id(event.get("response_id"), "response_id"),
+            item_id=_id(event.get("item_id"), "item_id"),
+            index=_integer(event.get("index"), "index"),
+            text=_string(event.get("text"), "text"),
+        )
+    elif kind == "session.created":
         payload = SessionCreated(session=_session(event.get("session")))
     elif kind == "session.updated":
         payload = SessionUpdated(session=_session(event.get("session")))
@@ -483,7 +691,8 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
     elif kind == "input_audio_buffer.cleared":
         payload = AudioCleared()
     elif kind == "session.idle_timeout":
-        if event.get("reason") != "idle_timeout":
+        reason = event.get("reason")
+        if reason not in ("idle_timeout", "silence_prompts"):
             _invalid("reason")
         timeout = event.get("idle_timeout_s")
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
@@ -494,7 +703,9 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
             _invalid("idle_timeout_s")
         if not math.isfinite(idle_timeout_s) or idle_timeout_s < 1:
             _invalid("idle_timeout_s")
-        payload = SessionIdleTimeout(idle_timeout_s=idle_timeout_s)
+        payload = SessionIdleTimeout(
+            idle_timeout_s=idle_timeout_s, reason=cast(t.IdleTimeoutReason, reason)
+        )
     elif kind == "conversation.item.truncated":
         payload = t.ItemTruncated(
             item_id=_id(event.get("item_id"), "item_id"),
@@ -530,15 +741,30 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
                 t.SpeechEndReason | Literal["unknown"] | None,
                 reason
                 if reason
-                in (None, "semantic", "timeout", "silence", "max_duration", "detector_changed")
+                in (
+                    None,
+                    "semantic",
+                    "timeout",
+                    "silence",
+                    "max_duration",
+                    "detector_changed",
+                    "client_commit",
+                )
                 else "unknown",
+            ),
+            end_of_turn_min_silence_ms=_optional_integer(
+                event, "end_of_turn_min_silence_ms", 0, 5000
             ),
         )
     elif kind == "input_audio_buffer.committed":
         payload = t.InputCommitted(item_id=_id(event.get("item_id"), "item_id"))
     elif kind == "conversation.item.input_audio_transcription.delta":
         payload = t.TranscriptDelta(
-            item_id=_id(event.get("item_id"), "item_id"), delta=_string(event.get("delta"), "delta")
+            item_id=_id(event.get("item_id"), "item_id"),
+            delta=_string(event.get("delta"), "delta"),
+            transcript=_string(event["transcript"], "transcript")
+            if "transcript" in event
+            else None,
         )
     elif kind == "conversation.item.input_audio_transcription.completed":
         payload = t.TranscriptFinal(
@@ -582,13 +808,15 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
             settings_revision=_revision(response, "response.prism_settings_revision"),
             response=ref(response.get("id")),
             cause=cast(
-                Literal["speech", "text", "tools", "proactive", "unknown"],
+                t.ResponseCause,
                 "speech"
                 if cause is None
                 else {
                     "user_text": "text",
                     "tool_continuation": "tools",
                     "proactive": "proactive",
+                    "greeting": "greeting",
+                    "silence_prompt": "silence_prompt",
                 }.get(cause, "unknown"),
             ),
             parent=ref(parent) if parent is not None else None,
@@ -675,6 +903,7 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
     else:
         return None
     return ServerEvent(
+        server_time_ms=_optional_integer(event, "server_time_ms", 0, 9007199254740991),
         event_id=_string(event.get("event_id", ""), "event_id"),
         request_id=_optional_string(event.get("prism_request_event_id"), "prism_request_event_id"),
         payload=payload,

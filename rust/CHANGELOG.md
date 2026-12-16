@@ -1,5 +1,92 @@
 # Changelog
 
+## [0.1.0-alpha.22](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.21...rust-v0.1.0-alpha.22) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **rust:** Rust only; Python, TypeScript, and Go need no changes. Rust code can no longer build AudioChunk, PcmFormat, PronunciationEntry, ToolDefinition, TurnDetection, TurnDetectionUpdate, RealtimeTimeouts, ReviewSettings, Transcription, WordTimestamp, TimestampStatus, TimestampResult, or the HistoryItem, PlaybackReport, and TranscriptionUpdate variants with literals. Use the constructors instead, such as AudioChunk::new(data, format), HistoryItem::message(role, text), PlaybackReport::finished(response, played, tail), and TurnDetection::default().with_interrupt_min_words(2). Add `..` to patterns on HistoryItem, PlaybackReport, and TranscriptionUpdate variants, and a wildcard arm to matches on any public enum, such as TranscriptionUpdate, PrismFiller, Truncation, ReviewDecision, HistoryRole, and TranscriptionMode.
+
+### Features
+
+* add Prism barge-in opener and empty reply settings across SDKs ([#156](https://github.com/rimelabs/rime-sdk/issues/156)) ([d9af31d](https://github.com/rimelabs/rime-sdk/commit/d9af31d611cfa4b8f749e3fc32c939f27e75560f))
+* add Prism greeting, silence prompts and say across SDKs ([#155](https://github.com/rimelabs/rime-sdk/issues/155)) ([895a31f](https://github.com/rimelabs/rime-sdk/commit/895a31f09cf3ff3252b7fdd64f69a632f41fd902))
+* **realtime:** let a Prism session set its reasoning effort ([#143](https://github.com/rimelabs/rime-sdk/issues/143)) ([8804fb8](https://github.com/rimelabs/rime-sdk/commit/8804fb88ea1851d82f571055dc7821ef7cd8c34f))
+* **rust:** make every public struct and enum non-exhaustive ([#150](https://github.com/rimelabs/rime-sdk/issues/150)) ([b15f085](https://github.com/rimelabs/rime-sdk/commit/b15f0857020901a580b2dc9538e77d10e9a8b509))
+
+## [0.1.0-alpha.21](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.20...rust-v0.1.0-alpha.21) (2026-12-03)
+
+
+### Features
+
+* add Prism context terms and custom lexicon across SDKs ([#140](https://github.com/rimelabs/rime-sdk/issues/140)) ([4b604f1](https://github.com/rimelabs/rime-sdk/commit/4b604f1e49dc5bc7d6772c757ae9c7542ffa7d90))
+* support client-ended turns in Prism sessions ([#135](https://github.com/rimelabs/rime-sdk/issues/135)) ([bfa696c](https://github.com/rimelabs/rime-sdk/commit/bfa696c7a60891602e41c3c609a1f9b99b427002))
+
+
+### Bug Fixes
+
+* **examples:** keep the Rust and Go recorded Prism examples sending silence until the reply ends ([#139](https://github.com/rimelabs/rime-sdk/issues/139)) ([f48c54e](https://github.com/rimelabs/rime-sdk/commit/f48c54e709bd91fed4ed179069789a5d0d01b187))
+
+## [0.1.0-alpha.20](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.19...rust-v0.1.0-alpha.20) (2026-11-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* Rust and Go only; Python and TypeScript need no changes. Rust: SessionEvent, SessionInfo, RealtimeFault, RealtimeIdleTimeout, ReviewRequest, ResponseUsage, ResponseTruncation, and RealtimeEvent variants with named fields are non-exhaustive; build them with the new constructors instead of struct literals, and add `..` to patterns that list every field. Go: use keyed SpeechStopped struct literals.
+
+### Features
+
+* report Prism's turn minimum silence and catch up the protocol fixture ([#136](https://github.com/rimelabs/rime-sdk/issues/136)) ([09f0322](https://github.com/rimelabs/rime-sdk/commit/09f03225fb37a7615ba016d1200b1fe2f549f972))
+
+## [0.1.0-alpha.19](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.18...rust-v0.1.0-alpha.19) (2026-11-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* Config gains EnableTTSKeepalive. Replace positional Config literals with keyed fields, such as Config{APIKey: key, Model: "mistv3"}. HTTP/2 keepalive remains disabled by default; set EnableTTSKeepalive: true for the hosted Coda and Mist connections to opt in.
+* distinguish billing refusals from authentication failures ([#130](https://github.com/rimelabs/rime-sdk/issues/130))
+
+### Features
+
+* add opt-in TTS keepalive across SDKs ([#134](https://github.com/rimelabs/rime-sdk/issues/134)) ([586a747](https://github.com/rimelabs/rime-sdk/commit/586a7471fb5c621117351e1bfdff99c9998e2599))
+
+
+### Bug Fixes
+
+* distinguish billing refusals from authentication failures ([#130](https://github.com/rimelabs/rime-sdk/issues/130)) ([8a4dd0c](https://github.com/rimelabs/rime-sdk/commit/8a4dd0cf5b2dd592320dca10634eca7e6ab0e1bd))
+
+## [0.1.0-alpha.18](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.17...rust-v0.1.0-alpha.18) (2026-11-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* Rust public structs and transcript event variants have new fields. Update explicit literals and exhaustive field patterns as documented in rust/README.md. Go callers must replace positional public struct literals with keyed fields. Full new-image end-to-end validation remains pending.
+
+### Features
+
+* add Prism settings and speech review callbacks ([#131](https://github.com/rimelabs/rime-sdk/issues/131)) ([107e5ce](https://github.com/rimelabs/rime-sdk/commit/107e5cee69d45f3ffe01d7e322d28993f95f819b))
+
+## [0.1.0-alpha.17](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.16...rust-v0.1.0-alpha.17) (2026-11-03)
+
+
+### Features
+
+* support Coda timestamps across SDKs ([#126](https://github.com/rimelabs/rime-sdk/issues/126)) ([d7c2e3c](https://github.com/rimelabs/rime-sdk/commit/d7c2e3c0f909244633566f5c2f7a2ec9d0adf74c))
+
+## [0.1.0-alpha.16](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.15...rust-v0.1.0-alpha.16) (2026-11-01)
+
+
+### Features
+
+* add realtime response holds across SDKs ([#121](https://github.com/rimelabs/rime-sdk/issues/121)) ([4729933](https://github.com/rimelabs/rime-sdk/commit/4729933648e7c55eaff83556577d0b52046afa6f))
+
+## [0.1.0-alpha.15](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.14...rust-v0.1.0-alpha.15) (2026-10-30)
+
+
+### Features
+
+* expose realtime connection diagnostics across SDKs ([#116](https://github.com/rimelabs/rime-sdk/issues/116)) ([da50cf4](https://github.com/rimelabs/rime-sdk/commit/da50cf41b0ca4631c0c71e48ef31cd207ab5e713))
+
 ## [0.1.0-alpha.14](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.13...rust-v0.1.0-alpha.14) (2026-10-28)
 
 

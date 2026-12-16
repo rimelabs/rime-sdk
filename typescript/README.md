@@ -140,6 +140,31 @@ These optional `new Rime({...})` fields configure TTS. They do not configure STT
 | `model` | Select `"coda"` or `"mistv3"`. | No | `"coda"` |
 | `endpoint` | Override the TTS TLS hostname and optional port, such as `"coda.api.rime.ai:443"`; no scheme or path. | No | `coda.api.rime.ai:443` for Coda; `mist.api.rime.ai:443` for Mist v3. |
 | `timeout` | Overall TTS timeout in positive seconds, such as `60`; `null` disables it. | No | No overall timeout. |
+| `enableTTSKeepalive` | Enable HTTP/2 keepalive for hosted Coda/Mist TTS connections. | No | `false` |
+
+### Connection keepalive
+
+The optional `enableTTSKeepalive` field is backward-compatible; valid existing
+client configurations need no changes.
+
+HTTP/2 keepalive is disabled by default. Enable it with
+`new Rime({ enableTTSKeepalive: true })` to configure a 60-second keepalive
+interval, a 20-second response timeout, and pings between RPCs. The policy applies
+to normalized `coda.api.rime.ai:443` and `mist.api.rime.ai:443` targets, including
+explicit `endpoint` overrides naming them. Other hosts and ports, STT, and Prism
+are excluded.
+
+The native `grpc-js` timer can also send pings during active traffic; the interval
+is not limited to periods without received audio. When a probe fails, gRPC retires
+the transport; a subsequent call can reconnect through the same client. Synthesis
+is not replayed or resumed. A transport closure can interrupt every RPC sharing
+it. Keepalive checks the gateway connection, not model health, and does not
+override gRPC's channel idle retirement.
+
+Keep overall deadlines and cancel unfinished streams. The SDK's progress timers
+pause while waiting for caller text or for buffered audio to be read, so a
+healthy connection can carry an unfinished request without a fixed lifetime
+when no overall timeout is set.
 
 ### Synthesis options
 
@@ -153,7 +178,7 @@ All three TTS methods accept the same `SynthesisOptions` fields. Import
 | `audioFormat` | Output encoding: `AudioFormat.PCM`, `.WAV`, `.MP3`, `.PCM_24000`, or `.MULAW_8000`. | No | Raw PCM16 at 24 kHz (`PCM_24000`). |
 | `sampleRate` | Requested output rate in Hz: `8000`, `16000`, or `24000`. | No | `24000`; `8000` for `MULAW_8000`. |
 | `timeScaleFactor` | Duration multiplier from `0.4` to `2.5`; below `1` speeds speech up, above `1` slows it down. | No | Omitted; normal duration (`1`). |
-| `timestamps` | `true` requests word timings; supported only with Mist v3. | No | `false` |
+| `timestamps` | `true` requests word timings; supported by Coda v2 and Mist v3. | No | `false` |
 | `customLexicon` | Array of `{ spelling, pronunciation }` entries for Coda; pronunciations use space-separated X-SAMPA strings. | No | Empty array. |
 | `timeout` | Override the overall timeout with positive seconds, or `null` to disable it. | No | Inherits the client timeout. |
 
@@ -216,6 +241,15 @@ text and start/end seconds. Nonzero alignment status does not fail the audio.
 The buffer helper returns only bytes, so use an audio stream to access timings.
 Custom lexicons apply to the whole request; the service validates pronunciations
 and model/language support.
+
+Coda v2 returns the original request words, such as `22` or `LiveKit`.
+Mist v3 returns normalized spoken words, such as `twenty` and `two`.
+Times refer to the delivered audio and include the requested speed factor.
+A word the service does not speak can have no span; zero-length spans can occur.
+Timestamp support and limits depend on the deployment. Coda v2 currently aligns
+German, English, Spanish, French, Italian, and Portuguese, with an audio limit
+of 180 seconds. An unsupported language, an exceeded alignment limit, or a
+missing aligner returns a nonzero timestamp status while audio remains available.
 
 ## STT
 
@@ -321,6 +355,23 @@ Use `await transcript.cancel()` or the supplied `AbortSignal` to stop one
 utterance. Closing the client cancels all its operations. Audio sources must
 yield without blocking the event loop. Connection, acceptance, and completion
 limits still apply when the overall timeout is disabled.
+
+## Compatibility
+
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Event payload unions and string unions, such as `SpeechEndReason`, can gain
+  members. Give a `switch` on them a `default` branch instead of an exhaustive
+  `never` check.
+- Objects the SDK returns can gain properties.
+- Options objects can gain optional properties.
+
+Interfaces you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain required members. A new capability arrives
+as an optional member that the SDK checks for on your object.
 
 ## Help and licenses
 

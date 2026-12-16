@@ -26,6 +26,9 @@ type realtimePeer struct {
 	updates chan rtObject
 	// Refuse automatically handled updates with invalid_session.
 	refuse atomic.Bool
+	// Pass requests after the first update that violate the schema to the
+	// test, which answers them as Prism would, instead of failing it.
+	passInvalid atomic.Bool
 }
 
 func newRealtimePeer(t *testing.T) *realtimePeer { return newRealtimePeerWithPause(t, false) }
@@ -33,6 +36,9 @@ func newRealtimePeerWithPause(t *testing.T, pause bool) *realtimePeer {
 	return newRealtimePeerWithSession(t, pause, nil)
 }
 func newRealtimePeerWithSession(t *testing.T, pause bool, initial rtObject) *realtimePeer {
+	return newRealtimePeerWithViews(t, pause, rtObject{"id": "session-1"}, initial)
+}
+func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObject) *realtimePeer {
 	if initial == nil {
 		initial = rtObject{"id": "session-1", "voice": "test"}
 	}
@@ -57,7 +63,7 @@ func newRealtimePeerWithSession(t *testing.T, pause bool, initial rtObject) *rea
 		}
 		p.conn <- c
 		send := func(v rtObject) error { b, _ := json.Marshal(v); return c.Write(r.Context(), websocket.MessageText, b) }
-		_ = send(rtObject{"type": "session.created", "session": rtObject{"id": "session-1"}})
+		_ = send(rtObject{"type": "session.created", "session": created})
 		initialized := false
 		for {
 			_, b, e := c.Read(r.Context())
@@ -69,7 +75,9 @@ func newRealtimePeerWithSession(t *testing.T, pause bool, initial rtObject) *rea
 				t.Error(e)
 				return
 			}
-			if err := rtValidateRequest(v); err != nil {
+			// The first update always meets the schema: only the request under
+			// test may break it.
+			if err := rtValidateRequest(v); err != nil && !(initialized && p.passInvalid.Load()) {
 				t.Errorf("request %v violates Prism schema: %v", v["type"], err)
 				return
 			}
