@@ -31,6 +31,10 @@ channels:
         $ref: '#/components/messages/inputAudioBufferAppend'
       inputAudioBufferClear:
         $ref: '#/components/messages/inputAudioBufferClear'
+      inputAudioBufferCommit:
+        $ref: '#/components/messages/inputAudioBufferCommit'
+      inputAudioBufferStart:
+        $ref: '#/components/messages/inputAudioBufferStart'
       conversationItemCreate:
         $ref: '#/components/messages/conversationItemCreate'
       responseCreate:
@@ -106,6 +110,8 @@ operations:
       - $ref: '#/channels/realtime/messages/conversationGet'
       - $ref: '#/channels/realtime/messages/inputAudioBufferAppend'
       - $ref: '#/channels/realtime/messages/inputAudioBufferClear'
+      - $ref: '#/channels/realtime/messages/inputAudioBufferCommit'
+      - $ref: '#/channels/realtime/messages/inputAudioBufferStart'
       - $ref: '#/channels/realtime/messages/conversationItemCreate'
       - $ref: '#/channels/realtime/messages/responseCreate'
       - $ref: '#/channels/realtime/messages/responseCancel'
@@ -170,6 +176,16 @@ components:
       title: Clear microphone input
       payload:
         $ref: '#/components/schemas/inputAudioBufferClearEvent'
+    inputAudioBufferCommit:
+      name: input_audio_buffer.commit
+      title: Commit microphone input
+      payload:
+        $ref: '#/components/schemas/inputAudioBufferCommitEvent'
+    inputAudioBufferStart:
+      name: prism.input_audio_buffer.start
+      title: User speech started, by the client
+      payload:
+        $ref: '#/components/schemas/inputAudioBufferStartEvent'
     conversationItemCreate:
       name: conversation.item.create
       title: Add a conversation item
@@ -434,7 +450,7 @@ components:
                 type:
                   const: auto
                 instructions:
-                  $ref: '#/components/schemas/fillerText'
+                  $ref: '#/components/schemas/lineText'
             - type: object
               required: [type, text]
               additionalProperties: false
@@ -442,7 +458,7 @@ components:
                 type:
                   const: text
                 text:
-                  $ref: '#/components/schemas/fillerText'
+                  $ref: '#/components/schemas/lineText'
             - type: object
               required: [type]
               additionalProperties: false
@@ -456,10 +472,33 @@ components:
       # Match Rust Unicode White_Space across Python and JavaScript validators.
       pattern: '[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
 
-    fillerText:
+    lineText:
       allOf:
       - $ref: '#/components/schemas/nonBlankText'
       maxLength: 500
+
+    addedLineSetting:
+      oneOf:
+        - type: object
+          required: [type]
+          additionalProperties: false
+          properties:
+            type:
+              const: auto
+        - type: object
+          required: [type, text]
+          additionalProperties: false
+          properties:
+            type:
+              const: text
+            text:
+              $ref: '#/components/schemas/lineText'
+        - type: object
+          required: [type]
+          additionalProperties: false
+          properties:
+            type:
+              const: none
 
     turnDetection:
       type: object
@@ -530,13 +569,29 @@ components:
           default: []
           items:
             $ref: '#/components/schemas/tool'
+        context_terms:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/nonBlankText'
+        custom_lexicon:
+          type: array
+          maxItems: 500
+          default: []
+          items:
+            $ref: '#/components/schemas/pronunciationEntry'
+        barge_in_opener:
+          $ref: '#/components/schemas/addedLineSetting'
+        empty_reply:
+          $ref: '#/components/schemas/addedLineSetting'
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
           $ref: '#/components/schemas/audioFormat'
         turn_detection:
-          allOf:
+          oneOf:
           - $ref: '#/components/schemas/turnDetection'
+          - type: 'null'
         prism_client_caps:
           type: array
           uniqueItems: true
@@ -551,9 +606,100 @@ components:
           minimum: 0.85
           maximum: 1.3
           default: 1
+        reasoning:
+          $ref: '#/components/schemas/reasoning'
         prism_review:
           allOf:
           - $ref: '#/components/schemas/reviewSettings'
+        greeting:
+          $ref: '#/components/schemas/greetingSettings'
+        silence_prompts:
+          oneOf:
+          - $ref: '#/components/schemas/silencePromptSettings'
+          - type: 'null'
+
+    spokenText:
+      type: string
+      minLength: 1
+      pattern: '\S'
+
+    spokenLine:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [text]
+          properties:
+            text:
+              $ref: '#/components/schemas/spokenText'
+        - type: object
+          additionalProperties: false
+          required: [instruction]
+          properties:
+            instruction:
+              $ref: '#/components/schemas/spokenText'
+
+    greetingSettings:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [text]
+          properties:
+            text:
+              $ref: '#/components/schemas/spokenText'
+            interruptible:
+              type: boolean
+              default: true
+        - type: object
+          additionalProperties: false
+          required: [instruction]
+          properties:
+            instruction:
+              $ref: '#/components/schemas/spokenText'
+            interruptible:
+              type: boolean
+              default: true
+
+    silencePromptSettings:
+      type: object
+      additionalProperties: false
+      required: [after_ms, prompts]
+      properties:
+        after_ms:
+          type: integer
+          minimum: 5000
+          maximum: 60000
+        prompts:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/spokenLine'
+        then:
+          enum: [wait, end]
+          default: wait
+
+    pronunciationEntry:
+      type: object
+      additionalProperties: false
+      required:
+      - spelling
+      - pronunciation
+      properties:
+        spelling:
+          $ref: '#/components/schemas/nonBlankText'
+        pronunciation:
+          type: string
+
+    reasoning:
+      type: object
+      additionalProperties: false
+      properties:
+        effort:
+          $ref: '#/components/schemas/reasoningEffort'
+
+    reasoningEffort:
+      enum: [none, low, medium, max]
+      default: none
 
     truncation:
       oneOf:
@@ -604,6 +750,12 @@ components:
           type: string
         truncation:
           $ref: '#/components/schemas/truncation'
+        reasoning:
+          type: object
+          required: [effort]
+          properties:
+            effort:
+              $ref: '#/components/schemas/reasoningEffort'
         prism_response_metadata:
           $ref: '#/components/schemas/labels'
         object:
@@ -620,12 +772,26 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/tool'
+        context_terms:
+          type: array
+          items:
+            type: string
+        custom_lexicon:
+          type: array
+          items:
+            $ref: '#/components/schemas/pronunciationEntry'
+        barge_in_opener:
+          $ref: '#/components/schemas/addedLineSetting'
+        empty_reply:
+          $ref: '#/components/schemas/addedLineSetting'
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
           $ref: '#/components/schemas/audioFormat'
         turn_detection:
-          $ref: '#/components/schemas/turnDetectionView'
+          oneOf:
+            - $ref: '#/components/schemas/turnDetectionView'
+            - type: 'null'
         prism_effective_interrupt_response:
           type: boolean
         prism_tool_waits:
@@ -653,6 +819,13 @@ components:
             required:
             - timeout_ms
             - on_timeout
+        greeting:
+          $ref: '#/components/schemas/greetingSettings'
+        silence_prompts:
+          allOf:
+          - $ref: '#/components/schemas/silencePromptSettings'
+          - type: object
+            required: [then]
         version:
           type: string
 
@@ -709,6 +882,8 @@ components:
         - const: user_text
         - const: tool_continuation
         - const: proactive
+        - const: greeting
+        - const: silence_prompt
 
     requestMetadata:
       type: object
@@ -775,6 +950,12 @@ components:
           properties:
             prism_cause:
               const: proactive
+        say:
+          type: string
+          minLength: 1
+          pattern: '\S'
+        interruptible:
+          type: boolean
         prism_instruction:
           type: string
           minLength: 1
@@ -850,11 +1031,15 @@ components:
     responseEndReason:
       oneOf:
         - const: stop
+        - const: max_output_tokens
+        - const: audio_cut
         - const: client_cancelled
         - const: turn_detected
         - const: disconnected
         - const: turn_failed
         - const: response_timeout
+        - const: review_stopped
+        - const: review_timeout
     responseView:
       type: object
       required: [id, object, status, output, usage]
@@ -956,6 +1141,8 @@ components:
         - const: voice_required
         - const: invalid_voice
         - const: item_not_found
+        - const: item_id_in_use
+        - const: call_id_in_use
         - const: invalid_content_index
         - const: truncate_not_current
         - const: response_cancel_not_active
@@ -978,6 +1165,9 @@ components:
         - const: response_superseded
         - const: pending_speech_overflow
         - const: deferred_capture_overflow
+        - const: input_audio_buffer_commit_empty
+        - const: input_audio_buffer_start_unavailable
+        - const: conversation_already_has_active_response
         - const: capacity_exceeded
         - const: unavailable
         - const: invalid_request
@@ -1105,6 +1295,24 @@ components:
           const: input_audio_buffer.clear
         event_id:
           $ref: '#/components/schemas/clientEventId'
+    inputAudioBufferCommitEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: input_audio_buffer.commit
+        event_id:
+          $ref: '#/components/schemas/clientEventId'
+    inputAudioBufferStartEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: prism.input_audio_buffer.start
+        event_id:
+          $ref: '#/components/schemas/clientEventId'
 
     conversationItemCreateEvent:
       type: object
@@ -1149,6 +1357,13 @@ components:
             - $ref: '#/components/schemas/typedTurnRequest'
             - $ref: '#/components/schemas/toolContinuationRequest'
             - $ref: '#/components/schemas/nudgeRequest'
+            - type: object
+              additionalProperties: false
+              properties:
+                metadata:
+                  $ref: '#/components/schemas/labels'
+                instructions:
+                  type: 'null'
         metadata:
           allOf:
             - $ref: '#/components/schemas/requestMetadata'
@@ -1258,7 +1473,7 @@ components:
             type:
               const: session.idle_timeout
             reason:
-              const: idle_timeout
+              enum: [idle_timeout, silence_prompts]
             idle_timeout_s:
               type: number
               minimum: 1
@@ -1311,9 +1526,13 @@ components:
               minimum: 0
             prism_end_reason:
               $ref: '#/components/schemas/speechEndReason'
+            end_of_turn_min_silence_ms:
+              type: integer
+              minimum: 0
+              maximum: 5000
     speechEndReason:
       type: string
-      enum: [semantic, timeout, silence, max_duration, detector_changed]
+      enum: [semantic, timeout, silence, max_duration, detector_changed, client_commit]
     inputAudioBufferCommittedEvent:
       allOf:
         - $ref: '#/components/schemas/serverEvent'
@@ -1838,7 +2057,7 @@ components:
           - const: say
         timeout_line:
           allOf:
-          - $ref: '#/components/schemas/fillerText'
+          - $ref: '#/components/schemas/lineText'
       if:
         properties:
           on_timeout:

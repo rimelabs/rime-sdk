@@ -20,10 +20,20 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 		Event             json.RawMessage `json:"event"`
 		Invalid           bool            `json:"invalid"`
 		Expected          string          `json:"expected_kind"`
+		BargeInOpener     json.RawMessage `json:"expected_barge_in_opener"`
+		EmptyReply        json.RawMessage `json:"expected_empty_reply"`
 		Usage             json.RawMessage `json:"expected_usage"`
 		InstructionItemID *string         `json:"expected_instruction_item_id"`
 		IdleTimeoutS      *float64        `json:"expected_idle_timeout_s"`
 		KeptText          *string         `json:"expected_kept_text"`
+		MinSilenceMS      json.RawMessage `json:"expected_min_silence_ms"`
+		ContextTerms      json.RawMessage `json:"expected_context_terms"`
+		CustomLexicon     json.RawMessage `json:"expected_custom_lexicon"`
+		Reason            *string         `json:"expected_reason"`
+		IdleReason        *string         `json:"expected_idle_reason"`
+		Cause             *string         `json:"expected_cause"`
+		Greeting          json.RawMessage `json:"expected_greeting"`
+		SilencePrompts    json.RawMessage `json:"expected_silence_prompts"`
 		Fault             *struct {
 			Code       string `json:"code"`
 			Scope      string `json:"scope"`
@@ -63,6 +73,46 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 					t.Fatalf("unexpected fault: %#v", fault)
 				}
 			}
+			if c.MinSilenceMS != nil {
+				var want *uint64
+				if err := json.Unmarshal(c.MinSilenceMS, &want); err != nil {
+					t.Fatal(err)
+				}
+				payload, ok := e.payload.(SpeechStopped)
+				if !ok || !reflect.DeepEqual(payload.EndOfTurnMinSilenceMS, want) {
+					t.Fatalf("unexpected minimum silence: %#v", e.payload)
+				}
+			}
+			if c.ContextTerms != nil {
+				var want []string
+				if err := json.Unmarshal(c.ContextTerms, &want); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(e.info.ContextTerms, want) {
+					t.Fatalf("unexpected context terms: %#v", e.info.ContextTerms)
+				}
+			}
+			if c.CustomLexicon != nil {
+				var want []PronunciationEntry
+				if err := json.Unmarshal(c.CustomLexicon, &want); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(e.info.CustomLexicon, want) {
+					t.Fatalf("unexpected custom lexicon: %#v", e.info.CustomLexicon)
+				}
+			}
+			if c.BargeInOpener != nil {
+				rtExpectAddedLine(t, "barge-in opener", c.BargeInOpener, e.info.BargeInOpener)
+			}
+			if c.EmptyReply != nil {
+				rtExpectAddedLine(t, "empty reply", c.EmptyReply, e.info.EmptyReply)
+			}
+			if c.Reason != nil {
+				payload, ok := e.payload.(ResponseEnded)
+				if !ok || payload.Reason != *c.Reason {
+					t.Fatalf("unexpected response end reason: %#v", e.payload)
+				}
+			}
 			if kind == "item.truncated" {
 				payload, ok := e.payload.(ItemTruncated)
 				if !ok || !reflect.DeepEqual(payload.KeptText, c.KeptText) || payload.ItemID != "retained-item" || payload.ContentIndex != 0 || payload.AudioEndMS != 1200 {
@@ -95,8 +145,67 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 			if c.IdleTimeoutS != nil && e.idleTimeoutS != *c.IdleTimeoutS {
 				t.Fatalf("unexpected idle timeout: %#v", e)
 			}
+			if c.IdleReason != nil && e.idleReason != *c.IdleReason {
+				t.Fatalf("unexpected idle reason: %#v", e)
+			}
+			if c.Cause != nil {
+				if payload, ok := e.payload.(ResponseStarted); !ok || payload.Cause != *c.Cause {
+					t.Fatalf("unexpected cause: %#v", e.payload)
+				}
+			}
+			if c.Greeting != nil {
+				if want := rtExpectedGreeting(t, c.Greeting); !reflect.DeepEqual(e.info.Greeting, want) {
+					t.Fatalf("unexpected greeting: %#v, want %#v", e.info.Greeting, want)
+				}
+			}
+			if c.SilencePrompts != nil {
+				if want := rtExpectedSilencePrompts(t, c.SilencePrompts); !reflect.DeepEqual(e.info.SilencePrompts, want) {
+					t.Fatalf("unexpected silence prompts: %#v, want %#v", e.info.SilencePrompts, want)
+				}
+			}
 		})
 	}
+}
+
+// rtExpectedLine reads a shared case's spoken line in wire form.
+type rtExpectedLine struct {
+	Text        string `json:"text"`
+	Instruction string `json:"instruction"`
+}
+
+func rtExpectedGreeting(t *testing.T, raw json.RawMessage) *Greeting {
+	t.Helper()
+	var wire *struct {
+		rtExpectedLine
+		Interruptible *bool `json:"interruptible"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire == nil {
+		return nil
+	}
+	return &Greeting{Text: wire.Text, Instruction: wire.Instruction, Interruptible: wire.Interruptible}
+}
+
+func rtExpectedSilencePrompts(t *testing.T, raw json.RawMessage) *SilencePrompts {
+	t.Helper()
+	var wire *struct {
+		AfterMS uint64           `json:"after_ms"`
+		Prompts []rtExpectedLine `json:"prompts"`
+		Then    string           `json:"then"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire == nil {
+		return nil
+	}
+	prompts := make([]SpokenLine, 0, len(wire.Prompts))
+	for _, line := range wire.Prompts {
+		prompts = append(prompts, SpokenLine(line))
+	}
+	return &SilencePrompts{AfterMS: wire.AfterMS, Prompts: prompts, Then: SilencePromptsThen(wire.Then)}
 }
 
 func TestRealtimeReviewFaultRequiresOwnerID(t *testing.T) {
@@ -121,7 +230,7 @@ func TestRealtimeNudgeInstructionAndUsage(t *testing.T) {
 	result := make(chan ResponseRef, 1)
 	done := make(chan error, 1)
 	go func() {
-		ref, err := s.RequestReply(context.Background(), ReplyOptions{"Check in.", nil})
+		ref, err := s.RequestReply(context.Background(), ReplyOptions{Instruction: "Check in."})
 		result <- ref
 		done <- err
 	}()

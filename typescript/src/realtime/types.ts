@@ -1,5 +1,6 @@
 import type { PCMFormat } from "../pcm.js";
 export type { PCMFormat } from "../pcm.js";
+import type { PronunciationEntry } from "../tts/lexicon.js";
 import { RimeError, RimeTimeoutError } from "../errors.js";
 import { normalizeFault } from "./faults.js";
 
@@ -42,6 +43,20 @@ export type PrismFiller =
       readonly text?: never;
     };
 
+/** What Prism says for a line it adds to a spoken reply on its own. `auto` is
+ * Prism's line in the session's language, the default. `text` is this line,
+ * said as given: nonblank and at most 500 Unicode scalar values. `none` adds
+ * no line. */
+export type AddedLineSetting =
+  | { readonly type: "auto"; readonly text?: never }
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "none"; readonly text?: never };
+
+/** An added line as Prism confirmed it: `unknown` is a type this SDK release
+ * does not recognize, which cannot be sent. */
+export type AddedLineSettingInfo =
+  AddedLineSetting | { readonly type: "unknown"; readonly text?: never };
+
 export interface ToolDefinition {
   readonly name: string;
   readonly parameters: JsonObject;
@@ -52,6 +67,10 @@ export interface ToolDefinition {
 export type Truncation =
   "auto" | "disabled" | { readonly retentionRatio: number };
 export type TurnEagerness = "low" | "medium" | "high" | "auto";
+/** The model's thinking budget before each reply. A new session starts at
+ * none; omitting the effort from an update keeps the current value. A model
+ * that does not think ignores it. */
+export type ReasoningEffort = "none" | "low" | "medium" | "max";
 /** Mutable interruption rules. Omission preserves a value; an empty list clears it. */
 export interface TurnDetectionUpdate {
   readonly interruptMinWords?: number;
@@ -109,9 +128,38 @@ export interface Review {
   /** Defaults to stop. */
   readonly onTimeout?: ReviewTimeout;
 }
+/** A line Prism speaks: `text` as written, or an `instruction` the model
+ * follows to write the line. Set exactly one. */
+export type SpokenLine =
+  | { readonly text: string; readonly instruction?: never }
+  | { readonly instruction: string; readonly text?: never };
+/** What Prism says first. Fixed at connection. With `interruptible: false`,
+ * Prism answers what the caller says over it once it ends. */
+export type Greeting = SpokenLine & {
+  /** Unset, Prism's default applies: the caller can cut the greeting off. */
+  readonly interruptible?: boolean;
+};
+/** Lines Prism speaks when the caller stays silent, one per silence. Prism
+ * owns the limits below and refuses values outside them with
+ * `invalid_client_event`. */
+export interface SilencePrompts {
+  /** Silence before each prompt: an integer from 5000 to 60000 ms. */
+  readonly afterMs: number;
+  /** From 1 to 5 lines, spoken in order. */
+  readonly prompts: readonly SpokenLine[];
+  /** After the last prompt, wait for the caller or end the call. Unset,
+   * Prism's default applies: it waits. Session info reports a value that this
+   * SDK release does not recognize as `"unknown"`. */
+  readonly then?: "wait" | "end" | "unknown";
+}
 export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   /** Speech rate, 0.85 through 1.3. Omission preserves the server default. */
   readonly speed?: number;
+  /** Omission preserves the server default, none. */
+  readonly reasoningEffort?: ReasoningEffort;
+  /** Omission waits for the caller to speak first. */
+  readonly greeting?: Greeting;
+  readonly silencePrompts?: SilencePrompts;
   readonly review?: Review;
   readonly truncation?: Truncation;
   /** Defaults to wss://prism.api.rime.ai/v1/realtime. */
@@ -120,8 +168,29 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   readonly voice?: string | null;
   readonly instructions?: string | null;
   readonly tools?: readonly ToolDefinition[];
+  /** Words and phrases speech-to-text favors in the caller's turns, such as
+   * `["Skyvale"]`. Omitted sends none, since older Prism releases refuse it. */
+  readonly contextTerms?: readonly string[];
+  /** How replies say words, as Coda's custom lexicon takes it. Omitted sends
+   * none, since older Prism releases refuse it. */
+  readonly customLexicon?: readonly PronunciationEntry[];
+  /** What a spoken reply opens with after the caller cut the previous one
+   * off. Prism's `auto` line is short, such as "Hmm.". Omitted sends none,
+   * since older Prism releases refuse it. */
+  readonly bargeInOpener?: AddedLineSetting;
+  /** What a spoken reply says when the model wrote nothing and called no
+   * tool. Prism's `auto` line is one such as "Sorry, could you say that
+   * again?". With `none` the reply completes with empty text and no audio;
+   * after a barge-in it says only the opener. Omitted sends none, since older
+   * Prism releases refuse it. */
+  readonly emptyReply?: AddedLineSetting;
   readonly interruptOnSpeech?: boolean;
   readonly turnDetection?: TurnDetection;
+  /** Prism detects no turns: the session starts and ends each one with
+   * `startTurn` and `endTurn`, and asks for replies with `replyToTurns`.
+   * `turnDetection` and `interruptOnSpeech: false` do not apply then.
+   * This cannot change later in the session. */
+  readonly clientEndsTurns?: boolean;
   readonly timeouts?: RealtimeTimeouts;
   /** Sent as the upgrade's `x-request-id`. It must be nonblank printable ASCII, or
    * `connect` throws `RimeInputError`. Prism replaces IDs longer than 128 characters.
@@ -134,13 +203,24 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
    * refuses keys starting with `prism_`. Omitted or `null` sets none. */
   readonly responseMetadata?: Labels | null;
 }
-/** Omitted fields keep their values. Empty instructions or tools clear them. */
+/** Omitted fields keep their values. Empty instructions, tools, context terms
+ * or custom lexicon clear them; a supplied list replaces the whole list. */
 export interface RealtimeUpdateOptions extends RealtimeOperationOptions {
   readonly speed?: number;
+  /** Applies from the next reply; a reply under way keeps its effort. */
+  readonly reasoningEffort?: ReasoningEffort;
+  /** Different prompts start over from the first, the same ones change
+   * nothing, and "off" turns them off. */
+  readonly silencePrompts?: SilencePrompts | "off";
   readonly turnDetection?: TurnDetectionUpdate;
   readonly truncation?: Truncation;
   readonly instructions?: string;
   readonly tools?: readonly ToolDefinition[];
+  readonly contextTerms?: readonly string[];
+  readonly customLexicon?: readonly PronunciationEntry[];
+  /** A reply keeps the added lines in force when it starts. */
+  readonly bargeInOpener?: AddedLineSetting;
+  readonly emptyReply?: AddedLineSetting;
   readonly voice?: string;
   readonly interruptOnSpeech?: boolean;
 }
@@ -150,6 +230,13 @@ export interface ReplyRequestOptions extends RealtimeOperationOptions {
 }
 export interface ReplyOptions extends ReplyRequestOptions {
   readonly instruction?: string | null;
+  /** Words Prism says as written, without the model. Not with
+   * `instruction` or `toolCall`. */
+  readonly say?: string | null;
+  /** Whether the caller's speech cuts this reply off. Defaults to true. With
+   * false, the reply plays to its end, and Prism then answers what the
+   * caller said over it. */
+  readonly interruptible?: boolean | null;
   readonly toolCall?: ToolCallRef | null;
 }
 export interface AudioChunk {
@@ -200,6 +287,9 @@ export interface OutputRef {
 }
 export interface SessionInfo {
   readonly speed?: number;
+  /** The effort for the next reply; "unknown" for a value this SDK does not
+   * know, and absent when the server does not publish it. */
+  readonly reasoningEffort?: ReasoningEffort | "unknown";
   /** Opaque server release or commit string. */
   readonly version?: string;
   readonly review?: ReviewSettings;
@@ -215,12 +305,32 @@ export interface SessionInfo {
   /** The labels replies carry, as Prism last confirmed them. Null when the
    * server does not publish them. */
   readonly responseMetadata: Labels | null;
+  /** The added lines as Prism last confirmed them; `auto` when the server
+   * does not publish them, as Prism then says its own lines. Optional on
+   * caller-created values for compatibility. */
+  readonly bargeInOpener?: AddedLineSettingInfo;
+  readonly emptyReply?: AddedLineSettingInfo;
+  /** The words speech-to-text favors, as Prism last confirmed them. Null when
+   * the server does not publish them. Optional on caller-created values for
+   * compatibility. */
+  readonly contextTerms?: readonly string[] | null;
+  /** How replies say words, as Prism last confirmed them. Null when the
+   * server does not publish them. Optional on caller-created values for
+   * compatibility. */
+  readonly customLexicon?: readonly PronunciationEntry[] | null;
+  /** Absent when the session has none or the server does not publish it. */
+  readonly greeting?: Greeting;
+  /** Absent when the session has none or the server does not publish them. */
+  readonly silencePrompts?: SilencePrompts;
   readonly model: "prism";
   readonly voice: string;
   readonly interruptOnSpeech: boolean;
   readonly toolResultTimeoutS: number | null;
   readonly toolContinuationTimeoutS: number | null;
   readonly turnDetection: TurnDetectionInfo;
+  /** True when the client starts and ends each user turn; Prism then detects
+   * none. Optional on caller-created values for compatibility. */
+  readonly clientEndsTurns?: boolean;
 }
 export interface RealtimeFault {
   readonly code: string;
@@ -254,10 +364,19 @@ export interface NormalizedRealtimeFault extends RealtimeFault {
   readonly retryable: boolean;
 }
 export class RealtimeAdmissionTimeout extends RimeTimeoutError {}
-/** Prism closed the conversation after this many idle seconds. */
+/** Prism closed the conversation after this many idle seconds. With reason
+ * `silence_prompts`, the caller stayed silent through every silence prompt,
+ * and `idleTimeoutS` is the silence before each prompt. */
 export class RealtimeIdleTimeout extends RimeTimeoutError {
-  constructor(readonly idleTimeoutS: number) {
-    super(`Realtime session idle for ${idleTimeoutS} seconds`);
+  constructor(
+    readonly idleTimeoutS: number,
+    readonly reason: "idle_timeout" | "silence_prompts" = "idle_timeout",
+  ) {
+    super(
+      reason === "silence_prompts"
+        ? "Realtime caller stayed silent through every silence prompt"
+        : `Realtime session idle for ${idleTimeoutS} seconds`,
+    );
   }
 }
 export class RimeRealtimeError extends RimeError {
@@ -293,15 +412,25 @@ export interface SpeechStarted {
  * - `max_duration`: the user spoke for the longest turn Prism takes; what
  *   they say next starts a new turn.
  * - `detector_changed`: Prism switched between its main and backup turn
- *   detection while the user spoke; nothing the user did ended the turn. */
+ *   detection while the user spoke; nothing the user did ended the turn.
+ * - `client_commit`: the client's `endTurn` ended the turn. */
 export type SpeechEndReason =
-  "semantic" | "timeout" | "silence" | "max_duration" | "detector_changed";
+  | "semantic"
+  | "timeout"
+  | "silence"
+  | "max_duration"
+  | "detector_changed"
+  | "client_commit";
 export interface SpeechStopped {
   readonly kind: "speech.stopped";
   readonly itemId: string;
   readonly audioEndMs: number;
   /** Null means the server did not publish the field. */
   readonly endReason: SpeechEndReason | "unknown" | null;
+  /** Minimum silence in force when the turn ended; absent on older servers.
+   * With `eagerness: "auto"` and no configured minimum, Prism adjusts it
+   * during the call. */
+  readonly endOfTurnMinSilenceMs?: number;
 }
 export interface InputCommitted {
   readonly kind: "input.committed";
@@ -330,7 +459,14 @@ export interface ResponseStarted {
   readonly settingsRevision?: number | null;
   readonly kind: "response.started";
   readonly response: ResponseRef;
-  readonly cause: "speech" | "text" | "proactive" | "tools" | "unknown";
+  readonly cause:
+    | "speech"
+    | "text"
+    | "proactive"
+    | "tools"
+    | "greeting"
+    | "silence_prompt"
+    | "unknown";
   readonly parent: ResponseRef | null;
   readonly inputItemId: string | null;
   /** Saved nudge instruction; pass this ID to deleteItem to remove it. */

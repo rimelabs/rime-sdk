@@ -356,6 +356,23 @@ utterance. Closing the client cancels all its operations. Audio sources must
 yield without blocking the event loop. Connection, acceptance, and completion
 limits still apply when the overall timeout is disabled.
 
+## Compatibility
+
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Event payload unions and string unions, such as `SpeechEndReason`, can gain
+  members. Give a `switch` on them a `default` branch instead of an exhaustive
+  `never` check.
+- Objects the SDK returns can gain properties.
+- Options objects can gain optional properties.
+
+Interfaces you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain required members. A new capability arrives
+as an optional member that the SDK checks for on your object.
+
 ## Help and licenses
 
 See the [TTS guide](https://github.com/rimelabs/rime-sdk/blob/main/typescript/docs/tts.md),

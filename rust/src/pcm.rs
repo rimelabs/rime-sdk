@@ -2,6 +2,7 @@ use crate::{Error, ErrorKind};
 
 /// Headerless signed little-endian PCM16 input, fixed for an utterance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PcmFormat {
     /// Frames per second: 8000, 16000, 24000, or 48000.
     pub sample_rate: u32,
@@ -17,6 +18,14 @@ impl Default for PcmFormat {
     }
 }
 impl PcmFormat {
+    /// Describe PCM16 input. `validate` checks the rate and channel count when
+    /// the format is used.
+    pub fn new(sample_rate: u32, channels: u16) -> Self {
+        Self {
+            sample_rate,
+            channels,
+        }
+    }
     pub(crate) fn validate(self) -> Result<(), Error> {
         if !matches!(self.sample_rate, 8000 | 16000 | 24000 | 48000)
             || !matches!(self.channels, 1 | 2)

@@ -159,11 +159,18 @@ Use `session.set_response_metadata` to replace reply labels.
 | `voice: str \| None` | If the server has no default voice | `None` uses the server default. A supplied string must be nonblank. |
 | `instructions: str \| None` | No | `None` uses server defaults. A supplied string must be nonblank. |
 | `tools: Sequence[ToolDefinition]` | No | `()`. Sends an empty tool list when omitted. |
+| `context_terms: Sequence[str] \| None` | No | `None` sends none. Words speech-to-text favors; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
+| `custom_lexicon: Sequence[PronunciationEntry] \| None` | No | `None` sends none. How replies say words; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
+| `barge_in_opener: AddedLineSetting \| None` | No | `None` sends none, and Prism uses its own line. What a spoken reply opens with after the caller cut the last one off; see [Barge-in opener and empty reply](#barge-in-opener-and-empty-reply). |
+| `empty_reply: AddedLineSetting \| None` | No | `None` sends none, and Prism uses its own line. What a spoken reply says when the model wrote nothing and called no tool; see [Barge-in opener and empty reply](#barge-in-opener-and-empty-reply). |
 | `interrupt_on_speech: bool` | No | `True`. Requests interruption when the server confirms user speech. |
 | `turn_detection: TurnDetection \| None` | No | Omitted settings use the server's turn timing defaults. |
+| `client_ends_turns: bool` | No | `False`. `True` makes your application start and end each user turn; see [Client-ended turns](#client-ended-turns). |
 | `timeouts: RealtimeTimeouts` | No | Connection 10 s, readiness 30 s, request 10 s. |
 | `model` | No | `"prism"`, the only accepted value. |
 | `request_id: str \| None` | No | Sent as `x-request-id`. It must be nonblank printable ASCII, or the SDK raises `RimeInputError`. Prism replaces IDs longer than 128 characters. A gateway can replace shorter IDs too. Read `session.info.request_id` for the ID Prism actually used. |
+| `greeting: Greeting \| None` | No | `None` waits for the caller to speak first. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
+| `silence_prompts: SilencePrompts \| None` | No | `None` sends none, and the idle timeout ends a silent call. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
 | `response_metadata: Labels \| None` | No | Labels every reply carries in `ResponseStarted.metadata`, such as `{"step": "3"}`: up to 16 strings, keys up to 64 characters and values up to 512, no key starting with `prism_`. Prism refuses labels that break these limits, or keys starting with `prism_`, with `RimeRealtimeError` code `invalid_session`. |
 
 All arguments are keyword-only. Credentials come from `Rime(api_key=...)` or
@@ -212,6 +219,49 @@ server reported in its initialization acknowledgment. A missing field is
 default. An unrecognized server eagerness becomes `"unknown"`.
 `interrupt_on_speech` remains a separate connection option.
 
+## Client-ended turns
+
+With `client_ends_turns=True`, Prism detects no turns. Your application starts
+and ends each user turn, for example with a push-to-talk button, and asks for
+each reply itself.
+
+```python
+async with client.realtime.connect(client_ends_turns=True) as session:
+    await session.start_turn()  # The button goes down.
+    # Send the caller's audio with session.send_audio, as usual.
+    await session.end_turn()  # The button goes up.
+    reply = await session.reply_to_turns()
+```
+
+- `start_turn()` starts the turn. Audio sent before it is not part of the turn.
+  Prism announces the turn with `SpeechStarted` and cuts off any reply, so stop
+  playback and report what the caller heard, as for any interruption.
+  `run_conversation` does this for you.
+- `end_turn()` ends the turn at the audio sent so far and returns once Prism
+  commits it. Prism does not reply on its own. A turn longer than 55 s keeps
+  its last 55 s.
+- `reply_to_turns(*, metadata=None)` asks for the reply. It answers every turn
+  ended since the last reply. It first waits until the last reply has ended and
+  finished playing, for at most `ready_s`, then raises
+  `RealtimeAdmissionTimeout`. Each call asks for a reply, so two calls get two
+  replies.
+- Without `start_turn()`, the turn is the audio since the last `end_turn()` or
+  `clear_audio()`. Prism does not announce it, send transcript deltas for it, or
+  stop a reply. Stop a reply yourself with `cancel` and `report_playback`.
+
+If Prism refuses the turn, `end_turn` raises `RimeRealtimeError`. A press
+under 100 ms is refused with `input_audio_buffer_commit_empty`: nothing is
+committed, so don't ask for a reply. `start_turn` gets no acknowledgment.
+
+The setting is fixed for the session. With it, `connect` raises
+`RimeInputError` for `turn_detection` or `interrupt_on_speech=False`, and
+`update` raises it for any `turn_detection` or `interrupt_on_speech`.
+`session.info.client_ends_turns` is
+`True` once Prism confirms it, and `session.info.interrupt_on_speech` is
+`False`, because speech alone interrupts nothing. `end_turn()` also works
+without this setting: it ends the turn under way and returns once sent, and
+Prism replies as usual.
+
 ## Update session settings
 
 This method is available in the repository source and requires an SDK release
@@ -230,7 +280,8 @@ await session.continue_reply(parent)
 ```
 
 `update` accepts optional keyword arguments `instructions`, `tools`, `voice`,
-and `interrupt_on_speech`. Omitted arguments and `None` keep their values.
+`interrupt_on_speech`, and `silence_prompts`. Omitted arguments and `None` keep
+their values.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -258,15 +309,18 @@ Each method is async. Arguments without a default are required.
 
 | Method | Use it to | Result |
 | --- | --- | --- |
-| `update(*, instructions=None, tools=None, voice=None, interrupt_on_speech=None)` | Change supplied settings without reconnecting. | `SessionInfo` after acknowledgment |
+| `update(*, instructions=None, tools=None, context_terms=None, custom_lexicon=None, voice=None, interrupt_on_speech=None, silence_prompts=None)` | Change supplied settings without reconnecting. | `SessionInfo` after acknowledgment |
 | `send_text(text, *, metadata=None)` | Start a new user turn after readiness. | `ResponseRef` at response creation |
 | `send_audio(chunk)` | Send microphone audio. | `None` |
-| `request_reply(*, instruction=None, tool_call=None, metadata=None)` | Ask for a reply without new user input, optionally about a recorded tool result. | `ResponseRef` at response creation |
+| `request_reply(*, instruction=None, say=None, interruptible=None, tool_call=None, metadata=None)` | Ask for a reply without new user input, optionally with words to say or about a recorded tool result. See [Say a line in a reply](#say-a-line-in-a-reply). | `ResponseRef` at response creation |
 | `add_message(role, text)` | Add user or assistant history without requesting a reply. | `ItemRef` after acknowledgment |
 | `submit_tool_result(call, output)` | Record a tool result without requesting a reply. | `None` after acknowledgment |
 | `continue_reply(parent, *, metadata=None)` | Continue a tool round after parent completion and all result acknowledgments. | New `ResponseRef` |
 | `cancel(response)` | Request that generation stop. | `None` when the response is terminal |
 | `clear_audio()` | Clear buffered input and reset audio conversion. | `None` after acknowledgment |
+| `start_turn()` | Start the user's turn, with `client_ends_turns`. | `None` once sent |
+| `end_turn()` | End the user's turn at the audio sent so far. | `None` once committed, with `client_ends_turns`; else once sent |
+| `reply_to_turns(*, metadata=None)` | Ask for the reply to the turns you ended, with `client_ends_turns`. | `ResponseRef` at response creation |
 | `set_response_metadata(metadata)` | Replace the labels for later replies. | `None` once Prism confirms |
 | `report_playback(report)` | Report interrupted or finished playback. | `None` |
 | `close()` | Close the session and release its resources. | `None`; safe to repeat |
@@ -382,7 +436,7 @@ nullable `request_id`, and a typed `payload` with a fixed `kind` string.
 | `InputReady` | No data fields; `send_text` and `request_reply` handle this wait for you. |
 | `SpeechHint` | `audio_start_ms`; the user may have started speaking over a playing reply. It can be a false alarm: lower playback, do not stop it. |
 | `SpeechStarted` | `item_id`, `audio_start_ms` |
-| `SpeechStopped` | `item_id`, `audio_end_ms`, `end_reason`: what ended the turn (`semantic`, `timeout`, `silence`, `max_duration` or `detector_changed`), `unknown` for a newer value, or None from a server that does not send it |
+| `SpeechStopped` | `item_id`, `audio_end_ms`, `end_reason`: what ended the turn (`semantic`, `timeout`, `silence`, `max_duration`, `detector_changed` or `client_commit`), `unknown` for a newer value, or None from a server that does not send it; `end_of_turn_min_silence_ms`: the minimum silence in force when the turn ended, or None from an older server |
 | `InputCommitted` | `item_id` |
 | `TranscriptDelta`, `TranscriptFinal` | `item_id` and `delta` or `text` |
 | `TranscriptFailed` | `item_id`, `error` |
@@ -394,6 +448,17 @@ nullable `request_id`, and a typed `payload` with a fixed `kind` string.
 | `ResponseEnded` | `response`, `status`; optional `reason` and `usage` |
 | `ResponseAbandoned` | `response`; the SDK is cancelling a response accepted after its caller was cancelled. |
 | `FaultEvent` | `error`, a `RealtimeFault` |
+
+`ResponseEnded.reason` is Prism's value as sent. Two reasons mean a completed
+reply is shorter than the model's text: `max_output_tokens` (the text stops
+where the output limit cut it, for example mid-sentence) and `audio_cut` (speech
+stopped before the text ended; the text, transcript, and history keep only the
+words spoken). `review_stopped` and `review_timeout` end a reviewed reply as
+`cancelled`.
+
+Prism adds new values over time. Response end reasons and error codes arrive as
+sent, so handle values you do not recognize. A status or speech end reason the
+SDK does not know arrives as `unknown`.
 
 References come from the SDK. Pass them back to identify the object you mean:
 
@@ -489,8 +554,10 @@ is never replayed. Named refusals that made no change can allow a retry; the SDK
 handles typed-turn readiness retries within `ready_s`.
 
 `RealtimeIdleTimeout` means Prism closed an idle session. Its `idle_timeout_s`
-is the limit reported by Prism. Pending operations and the event iterator raise
-this error; reconnect to start a new conversation.
+is the limit reported by Prism. Its `reason` is `"silence_prompts"` when the
+caller stayed silent through every [silence prompt](#greeting-and-silence-prompts),
+else `"idle_timeout"`. Pending operations and the event iterator raise this
+error; reconnect to start a new conversation.
 
 Protocol faults appear as `FaultEvent` and can also raise `RimeRealtimeError` on
 the affected request. Its `.fault` contains `code`, `message`, `scope`, and any
@@ -561,13 +628,13 @@ a revision use the current acknowledged setting.
 
 ## Conversation history operations
 
-Available in the next SDK release. The Prism server must support history operations.
-Read history to obtain the items the next reply would see, in server order.
-Create messages with user, assistant, or system roles, past function calls, and
-function results. Creating an item does not start a reply or execute a tool.
-Prism bounds each message's text by its model's context window in Unicode code
-points. The SDK returns the server's refusal. Optional client item IDs have 1 to
-32 characters. Tool arguments and results preserve the supplied strings.
+The Prism server must support history operations. Read history to obtain the
+items the next reply would see, in server order. Create messages with user,
+assistant, or system roles, past function calls, and function results. Creating
+an item does not start a reply or execute a tool. Prism bounds each message's
+text by its model's context window in Unicode code points. The SDK returns the
+server's refusal. Optional client item IDs have 1 to 32 characters. Tool
+arguments and results preserve the supplied strings.
 
 Omit the insertion anchor to append, use `root` to insert first, or give an item
 ID to insert after its whole turn. Results go after their calls and cannot take
@@ -591,9 +658,9 @@ Import `HistoryMessage`, `HistoryFunctionCall`, and `HistoryFunctionResult` from
 
 ## History truncation
 
-Available in the next SDK release. Set `truncation` at connection setup or during
-an existing session. Omit it to preserve compatibility with older Prism servers.
-The server must support truncation before you send this setting.
+Set `truncation` at connection setup or during an existing session. Omit it to
+preserve compatibility with older Prism servers. The server must support
+truncation before you send this setting.
 
 `auto` drops the oldest turns and retains 0.8 of the available history capacity.
 `disabled` keeps all history and reports `context_length_exceeded` when it no
@@ -610,9 +677,9 @@ Import `RetentionRatio` from `rimelabs_sdk.realtime`.
 
 ## Retained text after interruption
 
-Available in the next SDK release. A `conversation.item.truncated` acknowledgment
-also appears in `session.events` as `ItemTruncated`. The conversation runner
-forwards it to `on_event`. Playback reporting does not wait for event consumption.
+A `conversation.item.truncated` acknowledgment also appears in `session.events`
+as `ItemTruncated`. The conversation runner forwards it to `on_event`. Playback
+reporting does not wait for event consumption.
 
 Use `item_id`, `content_index`, and `audio_end_ms` to identify the reported audio.
 `kept_text` is the text retained in server history. An empty string means no words
@@ -645,11 +712,11 @@ to `delete_item` to remove it from later history.
 
 ## History excluded from a reply
 
-Available in the next SDK release. `ResponseEnded.truncation` exposes the server's
-`response.prism_truncation` summary. It contains `items_left_out` and optional
-`first_kept_item_id`. The count refers to conversation items excluded from this
-reply's prompt, not turns or items deleted from history. Already hidden items do
-not count. The first ID is absent when no item from before this turn was retained.
+`ResponseEnded.truncation` exposes the server's `response.prism_truncation`
+summary. It contains `items_left_out` and optional `first_kept_item_id`. The
+count refers to conversation items excluded from this reply's prompt, not turns
+or items deleted from history. Already hidden items do not count. The first ID
+is absent when no item from before this turn was retained.
 
 `truncation` is `None` when the server reports no exclusions or the information is
 unavailable, including older servers or a reply that ended before usage was counted.
@@ -664,13 +731,168 @@ if isinstance(event.payload, ResponseEnded) and event.payload.truncation is not 
     print(summary.items_left_out, summary.first_kept_item_id)
 ```
 
+## Barge-in opener and empty reply
+
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
+
+```python
+from rimelabs_sdk import realtime as r
+
+async with client.realtime.connect(
+    barge_in_opener=r.AddedLineSetting(type="text", text="Sorry, go ahead."),
+) as session:
+    info = await session.update(empty_reply=r.AddedLineSetting(type="none"))
+    if isinstance(info.empty_reply, r.AddedLineSetting):
+        print(info.empty_reply.type)  # none
+```
+
+Prism adds two lines of its own to a spoken reply. `barge_in_opener` is what
+the reply opens with after the caller cut the previous one off, by default a
+short line such as "Hmm.". `empty_reply` is what the reply says when the model
+wrote nothing and called no tool, by default a line such as "Sorry, could you
+say that again?". Each takes an `AddedLineSetting`:
+
+- `type="auto"`: Prism's line, in the session's language. This is the default.
+- `type="text"`: `text`, said as given. Prism refuses blank text or text over
+  500 Unicode scalar values; the SDK checks both before sending.
+- `type="none"`: no line. With `empty_reply` set to `none`, a reply that says
+  nothing completes with empty text and no audio. After a barge-in it still
+  says the opener, which plays before the reply is known to be empty.
+
+A reply keeps the settings in force when it starts. `session.info.barge_in_opener`
+and `session.info.empty_reply` are the settings Prism confirmed. A server that
+does not publish them reads as `auto`, the line it uses. A type this SDK release
+does not recognize reads as `"unknown"`, which cannot be sent. Each field is an
+`AddedLineSettingInfo`: `AddedLineSetting | Literal["unknown"]`.
+
+## Context terms and custom lexicon
+
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
+
+```python
+from rimelabs_sdk import PronunciationEntry
+
+async with client.realtime.connect(
+    context_terms=["Skyvale", "Doctor Chen"],
+    custom_lexicon=[PronunciationEntry("kubectl", '" k u b . k @ n . % t r\\ oU l')],
+) as session:
+    info = await session.update(context_terms=["Velkora"])
+    print(info.context_terms)  # ('Velkora',)
+```
+
+`context_terms` are words and phrases speech-to-text favors in the caller's
+turns, under the rules of [STT's `context_terms`](https://github.com/rimelabs/rime-sdk/blob/main/python/docs/stt.md): joined with `", "`,
+they take at most 1024 bytes. `custom_lexicon` says how replies pronounce a word
+or phrase, as Coda's custom lexicon takes it: at most 500 entries with X-SAMPA
+pronunciations. Prism checks these rules. A refusal raises `RimeRealtimeError`
+with code `invalid_client_event` for a limit, or `invalid_session` for an
+ill-formed pronunciation or one the deployment cannot say, and the update
+changes nothing.
+
+A supplied list replaces the whole list; an empty one clears it.
+`session.info.context_terms` and `session.info.custom_lexicon` are the lists
+Prism confirmed, or `None` on a server that does not publish them.
+
+## Greeting and silence prompts
+
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
+
+```python
+from rimelabs_sdk import realtime as r
+
+async with client.realtime.connect(
+    greeting=r.Greeting(text="This call is recorded. How can I help?", interruptible=False),
+    silence_prompts=r.SilencePrompts(
+        after_ms=15000,
+        prompts=(
+            r.SpokenLine(instruction="Ask if the caller is still there."),
+            r.SpokenLine(text="I'll end the call now. Goodbye."),
+        ),
+        then="end",
+    ),
+) as session:
+    await session.update(silence_prompts="off")  # For example, while the caller is on hold.
+```
+
+Prism speaks the greeting first, before the caller says anything. Without one,
+it waits for the caller. The greeting is fixed at connection.
+
+A `SpokenLine` sets exactly one of `text` or `instruction`. Prism says `text` as
+written, after normalizing it, so `"$5"` is said as "five dollars". The model
+writes the words for an `instruction`. `Greeting` takes the same fields.
+
+A greeting is interruptible by default. With `interruptible=False`, Prism
+finishes it even if the caller talks, then answers what they said, and
+`run_conversation` keeps playing it. Use this for words the caller must hear,
+such as a recording notice.
+
+After `after_ms` of silence, from 5000 to 60000, Prism says the next of 1 to 5
+prompts. The caller's speech, or a reply that is not a prompt or a tool
+continuation, starts them over. With `then="end"`, Prism ends the call once the
+last prompt has played, and the session raises `RealtimeIdleTimeout` with `reason="silence_prompts"`. So make the
+last prompt a goodbye. The default, `then="wait"`, leaves the call open until
+the idle timeout.
+
+`session.update(silence_prompts=...)` with different prompts replaces them and
+starts them over. The same prompts change nothing, and `silence_prompts="off"`
+turns them off. Prism owns the limits: the SDK sends `after_ms`, the prompts,
+and `then` as given, and Prism refuses values outside them with
+`invalid_client_event`, and a blank or overlong line with `invalid_session`.
+With `client_ends_turns=True`, Prism refuses silence prompts and a greeting with
+`interruptible=False` with `invalid_session`.
+
+`ResponseStarted.cause` is `"greeting"` or `"silence_prompt"` for these replies.
+`session.info.greeting` and `session.info.silence_prompts` are the settings
+Prism confirmed, or `None` when the session has none. A `then` that this SDK
+release does not recognize is `"unknown"`.
+
+## Say a line in a reply
+
+Needs a Prism release that takes `response.say` and `response.interruptible`.
+Older releases refuse them, so the SDK sends each only when you set it.
+
+`request_reply(say=...)` has Prism speak your words without new caller input,
+such as a notice before a transfer. `interruptible=False` keeps the caller from
+cutting the reply off.
+
+```python
+await session.request_reply(say="I'm transferring you to billing now.", interruptible=False)
+```
+
+Prism says `say` as written, without the model, after normalizing it as a reply.
+Set `say` or `instruction`, not both, and don't pair `say` with `tool_call`,
+because the model writes a tool's report. The SDK raises `RimeInputError` for
+these and sends nothing. `interruptible` works with `instruction` too, or with
+neither. With `interruptible=False`, the reply plays to its end, Prism answers
+what the caller said once it has played, and `run_conversation` keeps playing
+it when the caller speaks. With `client_ends_turns=True`, Prism refuses
+`interruptible=False` with `invalid_instruction`, because starting a turn cuts
+any reply off.
+
 ## Optional Prism settings and speech review
 
-Available in the next SDK release. `connect(speed=1.1)` and
-`session.update(speed=0.9)` set speech speed from 0.85 through 1.3.
-`SessionInfo.speed` is the server-confirmed value. `SessionInfo.version` is an
-opaque build string when the server reports one. An omitted version in a later
-update retains the last reported build. Older servers can omit both values.
+`connect(speed=1.1)` and `session.update(speed=0.9)` set speech speed from 0.85
+through 1.3. `SessionInfo.speed` is the server-confirmed value.
+`SessionInfo.version` is an opaque build string when the server reports one. An
+omitted version in a later update retains the last reported build. Older servers
+can omit both values.
+
+`connect(reasoning_effort="low")` and `session.update(reasoning_effort="max")`
+set the model's thinking budget before each reply: `"none"`, `"low"`,
+`"medium"`, or `"max"`. A new session starts at `"none"`, and an update without
+the option keeps the current value. A change applies from the next reply, and a
+reply already under way keeps its effort. A model without thinking support
+accepts every valid effort and ignores it. `SessionInfo.reasoning_effort` is the
+server-confirmed value, `"unknown"` for a value this SDK does not know.
+
+Prism `20261210` is the first release that accepts the effort. Omit the option
+when connecting to an older Prism server. Sending any effort, including
+`"none"`, makes that server reject the update with `invalid_client_event`.
+Each `session.updated` replaces the value: one without `reasoning` sets
+`SessionInfo.reasoning_effort` to `None`, even if Prism reported an effort earlier.
 
 `TurnDetection` accepts `end_of_turn_min_silence_ms` from 0 through 5000 at
 connection setup. It also accepts `interrupt_min_words` from 1 through 10,
@@ -679,6 +901,14 @@ those last three fields on an open session. Omitted fields do not change server
 settings. An empty phrase list clears that list. Lists are copied on construction.
 The silence floor is connect-only. `turn_detection=None` keeps its existing
 automatic turn behavior.
+
+Leave `end_of_turn_min_silence_ms` unset with `eagerness="auto"` to let Prism
+adjust the minimum silence during the call, from 0 through 900 ms. It waits
+longer after the caller keeps talking just after Prism ends their turn, and
+shorter after several turns without that. Setting a value, including `0`, fixes
+it for the call. `session.info.turn_detection.end_of_turn_min_silence_ms` is None
+unless you set it; each `SpeechStopped.end_of_turn_min_silence_ms` reports the
+value in force.
 
 ```python
 from rimelabs_sdk import realtime as r

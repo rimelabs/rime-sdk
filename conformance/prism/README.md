@@ -5,16 +5,45 @@ tests. The schema uses AsyncAPI 3.0.0 and describes protocol version 1.0.0.
 Prism events and fields use `prism.` and `prism_`. The SDK does not send or
 recognize the former `prsm` names.
 
+## Source
+
+The fixtures follow `interfaces/speech_to_speech.asyncapi.yaml` in
+`rimelabs/rime` at `31e7b1d5e155c9da6b98bb5f13b49eeb2aebce57`, the latest change
+to that file when they were last updated. Update this one pin when you bring in
+newer server changes. The fixture differs from that file on purpose in these ways:
+
+- **Not yet supported by the SDK.** The session's `prism_recording`,
+  `prism_effective_recording`, and `language`, and the error codes
+  `recording_not_allowed` and `invalid_language`. Decoders pass the error codes
+  through and ignore these session fields.
+- **Optional for older images.** Fields current servers always send stay
+  optional here: `server_time_ms`, the cumulative `transcript` on transcription
+  deltas, the session's `request_id`, `speed`, `version`, `truncation`,
+  `prism_settings_revision`, `prism_response_metadata`, `context_terms`,
+  `custom_lexicon`, `reasoning`, `barge_in_opener`, and `empty_reply`, the turn
+  detection interrupt settings, the response's `prism_settings_revision`, and
+  `end_of_turn_min_silence_ms` on `input_audio_buffer.speech_stopped`.
+- **SDK rules.** Line text (fillers, review replacements and added lines) uses
+  the nonblank-text rule described below. The error codes `invalid_request` and
+  `session_already_initialized` remain for older servers.
+- **Not yet reconciled.** The engine contract has since dropped `minLength` on
+  some item and call IDs, merged the function call output item shape, and limits
+  `requestMetadata` values to strings of at most 512 code points under keys of at
+  most 64. Review these before the next pin.
+- **Ahead of the pin.** `barge_in_opener`, `empty_reply`, and the `lineText`
+  name (formerly `fillerText`) follow `rimelabs/rime#5067`, merged as
+  `ec20b47ef0d7453af91746afea573401b8d1d14c`.
+
 - `speech_to_speech.asyncapi.yaml` contains message shapes and validation rules.
   It is a test fixture. Descriptive annotations and server connection settings
   are omitted.
-  The tool filler rules follow `interfaces/speech_to_speech.asyncapi.yaml` in
-  `rimelabs/rime` at commit `e0ce7ac08`, which added per-tool filler controls.
-  The filler and review replacement schemas share a nonblank-text rule that
-  spells out Unicode `White_Space` to match
-  the engine's Rust validation in both Python and JavaScript. Their `\S`
-  patterns use different whitespace sets. SDK tests also reject invalid UTF-8
-  before connection setup, as required by the engine's JSON parser.
+  The line text, context term, and lexicon spelling schemas share a
+  nonblank-text rule that spells out Unicode `White_Space` to match the
+  engine's Rust validation in both Python and JavaScript. Their `\S` patterns
+  use different whitespace sets. The SDKs apply the rule to line text only;
+  Prism refuses blank context terms and spellings. SDK tests
+  also reject invalid UTF-8 before connection setup, as required by the engine's
+  JSON parser.
 - `schema.json` checks whether values match the current protocol schema,
   including rejection of requests with the former prefix.
 - `protocol.json` checks all four SDK decoders, including malformed messages,
@@ -22,7 +51,7 @@ recognize the former `prsm` names.
   instruction IDs, and idle timeouts.
 - `error-retry.json` checks retry classification for every code in the schema
   fixture and unknown codes. The classification and `context_length_exceeded`
-  follow `rimelabs/rime#3356` at commit `61ddc5429`. Only `capacity_exceeded`,
+  follow `rimelabs/rime#3356`. Only `capacity_exceeded`,
   `unavailable`, and `response_timeout` are retryable. This is SDK metadata,
   derived from the code, not a field sent by Prism. Existing error codes in this
   fixture remain supported even if newer contracts replace them.
@@ -34,9 +63,7 @@ A future server value can fail the current schema check and still be accepted
 by the SDK decoder. The SDK does not use this fixture to reject incoming events.
 
 Review faults carry scope `review` and name their chunk in `owner.review_id`,
-alongside `owner.response_id`. The error schemas and ownership cases follow
-`interfaces/speech_to_speech.asyncapi.yaml` in `rimelabs/rime` at
-`20a1b933cc9edecc9bb6fc83e4c195b4561ef7f0`. A review timeout applies the
+alongside `owner.response_id`. A review timeout applies the
 session's timeout policy; `speak` and `say` can still complete the response.
 
 Each SDK runs the cases in `schema.json` against the schema fixture. Local test
@@ -79,7 +106,6 @@ For SDK usage and connection settings, see the
 [Python realtime guide](../../python/docs/realtime.md) or the
 [Node.js realtime guide](../../typescript/docs/realtime.md).
 
-Session updates follow `rimelabs/rime` at `d83e3bbf40068d16c2c0a10d14789cc35ac9f276`.
 The fixture includes `prism_settings_revision` on session and response views,
 and `session_setting_fixed`. Revision fields remain optional here so the same
 fixture can validate messages from older servers. Decoder cases reject malformed
@@ -125,12 +151,18 @@ The [response lifetime contract](response-lifetime.md) records the common
 ownership rules and links to executable language tests. It does not change the
 Prism wire schema.
 
-The optional speed, version, timestamp, cumulative transcript, interruption,
-silence-floor, and review shapes follow `rimelabs/rime` at `0c61366ab`.
 The schema keeps newer server fields optional so older image fixtures remain
 valid. Typed input, proactive instructions, and history text have no local
 4,000-character limit. New client settings remain absent unless requested.
-SERVE-273 manual turn controls are excluded from this update.
+
+`input_audio_buffer.speech_stopped` carries `end_of_turn_min_silence_ms`, the
+minimum silence in force when the turn ended (`rimelabs/rime#4323`). With
+eagerness `auto` and no configured minimum, Prism adjusts it during the call, and
+the session's `turn_detection` then omits it. The shared cases distinguish
+absent from `0` and reject values outside 0 through 5000, fractions, `null`, and
+strings. `response.done` reasons now include `max_output_tokens`, `audio_cut`,
+`review_stopped`, and `review_timeout`; decoders pass every reason through as
+sent, including future ones.
 
 The engine schema requires nonempty cumulative transcript text but permits an
 empty delta for a correction. SDK decoders also accept an empty cumulative
@@ -141,3 +173,55 @@ server values.
 Review results permit an omitted `event_id` in the engine contract. SDK writers
 still supply one for error correlation. The fixture follows the engine's optional
 field rule rather than making the SDK's stricter sending convention mandatory.
+
+## Context terms and custom lexicon
+
+`session.update` and the session view carry `context_terms` and
+`custom_lexicon` (`rimelabs/rime#4430`, `rimelabs/rime#4431`). The SDKs send
+each list only when the caller supplies one, because older Prism releases refuse
+fields they do not declare. Prism owns the limits: the 1024-byte term budget,
+blank terms, 500 entries, and X-SAMPA checks. The SDKs return its refusal as
+sent. The shared cases distinguish an absent list from an empty one and accept
+unknown fields in a lexicon entry.
+
+## Greeting and silence prompts
+
+`session.update` and the session view carry `greeting` and `silence_prompts`
+(`rimelabs/rime#4331`, `rimelabs/rime#4356`). Each line is `{"text"}` or
+`{"instruction"}`, never both. Prism checks that itself and refuses with
+`invalid_session`; the fixture states it as a `oneOf` so local peers catch an
+SDK that sends both. A later update may set `silence_prompts` to `null` to turn
+the prompts off, the only session field besides `turn_detection` that accepts
+`null`. Replies Prism starts for them carry `prism_cause` `greeting` or
+`silence_prompt`. With `then` `end`, the session ends after the last prompt with
+`session.idle_timeout` reason `silence_prompts`, whose `idle_timeout_s` is the
+prompts' `after_ms` in seconds. Decoders still reject other idle reasons.
+
+A nudge's `response.create` carries `say` and `interruptible`
+(`rimelabs/rime#4526`). Prism refuses `say` with `prism_instruction` or
+`prism_call_id`; the SDKs refuse both pairs before sending.
+
+The SDKs send each of these only when the caller sets it, because older Prism
+releases refuse fields they do not declare. An unset `interruptible` or `then`
+stays out too, so Prism's default applies, and decoders leave one that Prism
+leaves out unset. Prism owns the limits: `after_ms`
+(5000 to 60000), the number of prompts (1 to 5), `then`, and the blank and
+length checks on a line. The SDKs send what the caller sets and return Prism's
+refusal as sent. Decoders keep values outside today's limits and report an
+unknown `then` as `unknown`.
+
+## Barge-in opener and empty reply
+
+`session.update` and the session view carry `barge_in_opener`, what a spoken
+reply opens with after the caller cut the previous one off, and `empty_reply`,
+what a spoken reply says when the model wrote nothing and called no tool
+(`rimelabs/rime#5067`). Each is `{"type": "auto"}`, Prism's line and the
+default; `{"type": "text", "text": "..."}`; or `{"type": "none"}`. Prism
+refuses `null`, another type, blank or overlong text, and a field beside `type`
+with `invalid_client_event`.
+
+The SDKs send each only when the caller sets it, because older Prism releases
+refuse fields they do not declare. Prism echoes both on every session view;
+decoders read an absent one as `auto`, as Prism does, and a type they do not
+recognize as `unknown`. They reject `null` and a `text` setting without text,
+and ignore other fields beside `type`.

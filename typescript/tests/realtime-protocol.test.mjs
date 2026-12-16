@@ -215,6 +215,45 @@ for (const item of cases) {
         assert.equal(fault.reviewId, item.expected_fault.review_id);
         assert.equal(fault.responseId, item.expected_fault.response_id);
       }
+      if ("expected_min_silence_ms" in item) {
+        const stopped = decode(raw, "session-1").payload;
+        assert.equal(stopped.kind, "speech.stopped");
+        assert.equal(
+          stopped.endOfTurnMinSilenceMs,
+          item.expected_min_silence_ms ?? undefined,
+        );
+        assert.equal(
+          "endOfTurnMinSilenceMs" in stopped,
+          item.expected_min_silence_ms !== null,
+        );
+      }
+      if ("expected_context_terms" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.contextTerms,
+          item.expected_context_terms,
+        );
+      if ("expected_custom_lexicon" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.customLexicon,
+          item.expected_custom_lexicon,
+        );
+      // The cases spell an added line as on the wire, which is also its
+      // decoded shape.
+      if ("expected_barge_in_opener" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.bargeInOpener,
+          item.expected_barge_in_opener,
+        );
+      if ("expected_empty_reply" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.emptyReply,
+          item.expected_empty_reply,
+        );
+      if ("expected_reason" in item) {
+        const ended = decode(raw, "session-1").payload;
+        assert.equal(ended.kind, "response.ended");
+        assert.equal(ended.reason, item.expected_reason);
+      }
       if ("expected_kept_text" in item) {
         assert.deepEqual(decode(raw, "session-1").payload, {
           kind: "item.truncated",
@@ -260,6 +299,34 @@ for (const item of cases) {
           decode(raw, "session-1").payload.idleTimeoutS,
           item.expected_idle_timeout_s,
         );
+      if ("expected_idle_reason" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.reason,
+          item.expected_idle_reason,
+        );
+      if ("expected_cause" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.cause,
+          item.expected_cause,
+        );
+      if ("expected_greeting" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.greeting,
+          item.expected_greeting,
+        );
+      if ("expected_silence_prompts" in item) {
+        const expected = item.expected_silence_prompts;
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.silencePrompts,
+          expected === null
+            ? null
+            : {
+                afterMs: expected.after_ms,
+                prompts: expected.prompts,
+                ...("then" in expected ? { then: expected.then } : {}),
+              },
+        );
+      }
     }
   });
   if (item.invalid)

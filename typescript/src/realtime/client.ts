@@ -10,13 +10,19 @@ import { RealtimeSession } from "./session.js";
 import { RealtimeConnection } from "./transport.js";
 import type { RealtimeConnectOptions, RealtimeTimeouts } from "./types.js";
 import {
+  addedLineSetting,
+  contextTermsSetting,
+  customLexiconSetting,
   toolSettings,
   turnSettings,
+  reasoningSettings,
   speechSpeed,
   reviewSettings,
+  greetingSettings,
+  silencePromptSettings,
 } from "./settings.js";
 import { responseMetadata, truncationSettings } from "./protocol.js";
-import type { SessionSettings } from "./protocol.js";
+import type { SessionSettings, TurnSettings } from "./protocol.js";
 
 const DEFAULT_ENDPOINT = "wss://prism.api.rime.ai/v1/realtime";
 
@@ -92,23 +98,55 @@ export class Realtime {
       typeof options.interruptOnSpeech !== "boolean"
     )
       throw new RimeInputError("interruptOnSpeech must be a boolean");
+    const detection: TurnSettings = {
+      interrupt_response: options.interruptOnSpeech ?? true,
+    };
     const settings: SessionSettings = {
       modalities: ["text", "audio"],
       input_audio_format: "pcm16",
-      turn_detection: { interrupt_response: options.interruptOnSpeech ?? true },
+      turn_detection: detection,
       tools: toolSettings(options.tools ?? []),
     };
+    if (options.contextTerms !== undefined)
+      settings.context_terms = contextTermsSetting(options.contextTerms);
+    if (options.customLexicon !== undefined)
+      settings.custom_lexicon = customLexiconSetting(options.customLexicon);
+    if (options.bargeInOpener !== undefined)
+      settings.barge_in_opener = addedLineSetting(
+        options.bargeInOpener,
+        "bargeInOpener",
+      );
+    if (options.emptyReply !== undefined)
+      settings.empty_reply = addedLineSetting(options.emptyReply, "emptyReply");
     if (options.truncation !== undefined)
       settings.truncation = truncationSettings(options.truncation);
     if (options.speed !== undefined)
       settings.speed = speechSpeed(options.speed);
+    if (options.reasoningEffort !== undefined)
+      settings.reasoning = reasoningSettings(options.reasoningEffort);
     if (options.review !== undefined)
       settings.prism_review = reviewSettings(options.review);
+    if (options.greeting !== undefined)
+      settings.greeting = greetingSettings(options.greeting);
+    if (options.silencePrompts !== undefined)
+      settings.silence_prompts = silencePromptSettings(options.silencePrompts);
     if (options.turnDetection !== undefined)
-      Object.assign(
-        settings.turn_detection,
-        turnSettings(options.turnDetection, true),
-      );
+      Object.assign(detection, turnSettings(options.turnDetection, true));
+    if (
+      options.clientEndsTurns !== undefined &&
+      typeof options.clientEndsTurns !== "boolean"
+    )
+      throw new RimeInputError("clientEndsTurns must be a boolean");
+    if (options.clientEndsTurns) {
+      if (
+        options.turnDetection !== undefined ||
+        options.interruptOnSpeech === false
+      )
+        throw new RimeInputError(
+          "Turn settings do not apply with clientEndsTurns",
+        );
+      settings.turn_detection = null;
+    }
     if (options.responseMetadata != null)
       settings.prism_response_metadata = responseMetadata(
         options.responseMetadata,

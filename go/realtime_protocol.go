@@ -60,6 +60,7 @@ type rtWire struct {
 	createdID                               string
 	interruptKnown                          bool
 	kind, eventID, requestID, target, token string
+	idleReason                              string
 	index                                   uint64
 	idleTimeoutS                            float64
 	info                                    SessionInfo
@@ -111,6 +112,22 @@ func (decoder *rtDecoder) integer(v any) uint64 {
 	return uint64(x)
 }
 
+// maxMinSilenceMS is the longest end_of_turn_min_silence_ms Prism accepts.
+const maxMinSilenceMS = 5000
+
+// minSilence reads an optional end_of_turn_min_silence_ms within Prism's limit.
+func (decoder *rtDecoder) minSilence(o rtObject) *uint64 {
+	v, present := o["end_of_turn_min_silence_ms"]
+	if !present {
+		return nil
+	}
+	n := decoder.integer(v)
+	if n > maxMinSilenceMS {
+		decoder.bad("minimum silence")
+	}
+	return &n
+}
+
 func (decoder *rtDecoder) responseTruncation(response rtObject) *ResponseTruncation {
 	v, present := response["prism_truncation"]
 	if !present {
@@ -140,6 +157,32 @@ func rtLabels(metadata rtObject) map[string]string {
 	}
 	return labels
 }
+
+// addedLine reads an added line setting as Prism confirmed it. Absent reads
+// as auto, as Prism reads it, and a type this release does not recognize as
+// "unknown". Prism owns the text rule, so the text is kept as sent.
+func (decoder *rtDecoder) addedLine(view rtObject, key string) AddedLineSetting {
+	value, present := view[key]
+	if !present {
+		return AddedLineSetting{Type: "auto"}
+	}
+	setting, ok := value.(map[string]any)
+	if !ok {
+		decoder.bad("session." + key)
+	}
+	kind, ok := setting["type"].(string)
+	if !ok {
+		decoder.bad("session." + key + ".type")
+	}
+	result := AddedLineSetting{Type: rtEnum(kind, "auto", "text", "none")}
+	if result.Type == "text" {
+		if result.Text, ok = setting["text"].(string); !ok {
+			decoder.bad("session." + key + ".text")
+		}
+	}
+	return result
+}
+
 func rtEnum(s string, values ...string) string {
 	for _, v := range values {
 		if s == v {
@@ -148,6 +191,60 @@ func rtEnum(s string, values ...string) string {
 	}
 	return "unknown"
 }
+
+// spokenLine reads {"text"} or {"instruction"}, exactly one, nonempty.
+func (decoder *rtDecoder) spokenLine(o rtObject, field string) SpokenLine {
+	text, hasText := o["text"]
+	instruction, hasInstruction := o["instruction"]
+	var line SpokenLine
+	switch {
+	case hasText && !hasInstruction:
+		line.Text = decoder.string(text)
+	case hasInstruction && !hasText:
+		line.Instruction = decoder.string(instruction)
+	}
+	if line.Text == "" && line.Instruction == "" {
+		decoder.bad(field)
+	}
+	return line
+}
+
+func (decoder *rtDecoder) greeting(v any) *Greeting {
+	o := decoder.object(v)
+	line := decoder.spokenLine(o, "session.greeting")
+	greeting := &Greeting{Text: line.Text, Instruction: line.Instruction}
+	// Prism fills in interruptible. The SDK holds no default, so an absent one
+	// stays nil.
+	if value, present := o["interruptible"]; present {
+		b, ok := value.(bool)
+		if !ok {
+			decoder.bad("session.greeting.interruptible")
+		}
+		greeting.Interruptible = &b
+	}
+	return greeting
+}
+
+// silencePrompts reads the prompts as Prism confirmed them. Prism owns their
+// limits, so values outside today's are kept.
+func (decoder *rtDecoder) silencePrompts(v any) *SilencePrompts {
+	o := decoder.object(v)
+	result := &SilencePrompts{AfterMS: decoder.integer(o["after_ms"])}
+	prompts, ok := o["prompts"].([]any)
+	if !ok {
+		decoder.bad("session.silence_prompts.prompts")
+	}
+	for _, prompt := range prompts {
+		result.Prompts = append(result.Prompts, decoder.spokenLine(decoder.object(prompt), "session.silence_prompts.prompts"))
+	}
+	// Prism fills in then. The SDK holds no default, so an absent one stays
+	// empty.
+	if value, present := o["then"]; present {
+		result.Then = SilencePromptsThen(rtEnum(decoder.string(value), string(SilencePromptsWait), string(SilencePromptsEnd)))
+	}
+	return result
+}
+
 func (decoder *rtDecoder) view(v any) SessionInfo {
 	o := decoder.object(v)
 	s := SessionInfo{SessionID: decoder.id(o["id"]), Model: "prism", InterruptOnSpeech: true}
@@ -161,6 +258,17 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 			decoder.bad("session.speed")
 		}
 		s.Speed = &speed
+	}
+	if value, present := o["reasoning"]; present {
+		effort, ok := decoder.object(value)["effort"].(string)
+		if !ok {
+			decoder.bad("session.reasoning.effort")
+		}
+		reasoning := ReasoningEffort(effort)
+		if rtReasoningEffort(reasoning) != nil {
+			reasoning = ReasoningEffortUnknown
+		}
+		s.ReasoningEffort = &reasoning
 	}
 	if value, present := o["prism_review"]; present {
 		review := decoder.object(value)
@@ -176,7 +284,7 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 			policy = ReviewTimeoutSpeak{}
 		case "say":
 			text := decoder.string(review["timeout_line"])
-			if rtText(text, 500) != nil {
+			if rtLineText(text) != nil {
 				decoder.bad("session.prism_review.timeout_line")
 			}
 			policy = ReviewTimeoutSay{Text: text}
@@ -212,6 +320,39 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 	if v, ok := o["prism_response_metadata"]; ok {
 		s.ResponseMetadata = rtLabels(decoder.object(v))
 	}
+	s.BargeInOpener = decoder.addedLine(o, "barge_in_opener")
+	s.EmptyReply = decoder.addedLine(o, "empty_reply")
+	if v, ok := o["context_terms"]; ok {
+		terms, ok := v.([]any)
+		if !ok {
+			decoder.bad("session.context_terms")
+		}
+		s.ContextTerms = make([]string, 0, len(terms))
+		for _, term := range terms {
+			s.ContextTerms = append(s.ContextTerms, decoder.string(term))
+		}
+	}
+	if v, ok := o["custom_lexicon"]; ok {
+		entries, ok := v.([]any)
+		if !ok {
+			decoder.bad("session.custom_lexicon")
+		}
+		s.CustomLexicon = make([]PronunciationEntry, 0, len(entries))
+		for _, value := range entries {
+			entry := decoder.object(value)
+			s.CustomLexicon = append(s.CustomLexicon, PronunciationEntry{
+				Spelling:      decoder.string(entry["spelling"]),
+				Pronunciation: decoder.string(entry["pronunciation"]),
+			})
+		}
+	}
+	if v, ok := o["greeting"]; ok {
+		s.Greeting = decoder.greeting(v)
+	}
+	// An off update leaves the prompts absent; null means the same.
+	if v := o["silence_prompts"]; v != nil {
+		s.SilencePrompts = decoder.silencePrompts(v)
+	}
 	if v, ok := o["prism_effective_interrupt_response"]; ok {
 		b, ok := v.(bool)
 		if !ok {
@@ -219,15 +360,12 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 		}
 		s.InterruptOnSpeech = b
 	}
-	if v, ok := o["turn_detection"]; ok {
+	// turn_detection null: the client ends every turn, and there is no detection to report.
+	if v, ok := o["turn_detection"]; ok && v == nil {
+		s.ClientEndsTurns = true
+	} else if ok {
 		d := decoder.object(v)
-		if v, present := d["end_of_turn_min_silence_ms"]; present {
-			n := decoder.integer(v)
-			if n > 5000 {
-				decoder.bad("minimum silence")
-			}
-			s.EndOfTurnMinSilenceMS = &n
-		}
+		s.EndOfTurnMinSilenceMS = decoder.minSilence(d)
 		if v, present := d["interrupt_min_words"]; present {
 			n := decoder.integer(v)
 			if n < 1 || n > 10 {
@@ -384,7 +522,8 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 	case "input_audio_buffer.cleared":
 		w.kind = "audio.cleared"
 	case "session.idle_timeout":
-		if decoder.string(o["reason"]) != "idle_timeout" {
+		w.idleReason = decoder.string(o["reason"])
+		if w.idleReason != "idle_timeout" && w.idleReason != "silence_prompts" {
 			decoder.bad("reason")
 		}
 		timeout, ok := o["idle_timeout_s"].(float64)
@@ -416,9 +555,14 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 		w.kind = "speech.stopped"
 		reason := ""
 		if v, ok := o["prism_end_reason"]; ok {
-			reason = rtEnum(decoder.string(v), "semantic", "timeout", "silence", "max_duration", "detector_changed")
+			reason = rtEnum(decoder.string(v), "semantic", "timeout", "silence", "max_duration", "detector_changed", "client_commit")
 		}
-		w.payload = SpeechStopped{decoder.id(o["item_id"]), decoder.integer(o["audio_end_ms"]), reason}
+		w.payload = SpeechStopped{
+			ItemID:                decoder.id(o["item_id"]),
+			AudioEndMS:            decoder.integer(o["audio_end_ms"]),
+			EndReason:             reason,
+			EndOfTurnMinSilenceMS: decoder.minSilence(o),
+		}
 	case "input_audio_buffer.committed":
 		w.kind = "input.committed"
 		w.payload = InputCommitted{decoder.id(o["item_id"])}
@@ -456,6 +600,10 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 					cause = "tools"
 				case "proactive":
 					cause = "proactive"
+				case "greeting":
+					cause = "greeting"
+				case "silence_prompt":
+					cause = "silence_prompt"
 				default:
 					cause = "unknown"
 				}

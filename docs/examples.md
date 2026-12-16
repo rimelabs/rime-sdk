@@ -218,6 +218,13 @@ show one tool round and discard audio. These are connection and protocol checks.
 The original TTS `stream.py` / `stream.mjs` examples also save raw PCM.
 Raw output is mono 24 kHz signed little-endian PCM16, without a WAV header.
 
+The greeting examples need no microphone. Prism greets first, checks on the
+silent caller twice, and then ends the call: [Python](../python/examples/realtime/greeting.py),
+[Node.js](../typescript/examples/realtime/greeting.mjs),
+[Go](../go/examples/realtime/greeting/main.go), and
+[Rust](../rust/examples/realtime_greeting.rs). They take about 40 seconds and
+need a Prism release that supports `greeting` and `silence_prompts`.
+
 ## Manual checks
 
 Run these on each supported OS before publishing the device examples:

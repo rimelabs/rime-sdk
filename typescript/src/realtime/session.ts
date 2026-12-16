@@ -20,9 +20,14 @@ import * as p from "./protocol.js";
 import { historyId, itemSettings } from "./history.js";
 import {
   InterruptionPolicies,
+  addedLineSetting,
+  contextTermsSetting,
+  customLexiconSetting,
   toolSettings,
   turnSettings,
+  reasoningSettings,
   speechSpeed,
+  silencePromptSettings,
 } from "./settings.js";
 import { Reviews } from "./review.js";
 
@@ -30,17 +35,31 @@ const NOT_READY = new Set([
   "typed_turn_busy",
   "instructions_busy",
   "proactive_unavailable",
+  "conversation_already_has_active_response",
 ]);
 const LIMIT = 128;
 const closeErrors = new WeakSet<object>();
-const responseInterruptions = new WeakMap<t.ResponseRef, boolean>();
+/**
+ * @internal What the caller's speech does to a reply's local playback.
+ * "cut" and "play-on" follow the session's `interruptOnSpeech`. "protected" is
+ * a greeting or reply that is not interruptible, which Prism plays to its end.
+ */
+export type OnSpeech = "cut" | "play-on" | "protected";
+const responseOnSpeech = new WeakMap<t.ResponseRef, OnSpeech>();
 
-/** @internal Read the policy captured before queuing the response event. */
-export function responseInterruptsSpeech(
+function sessionOnSpeech(interruptOnSpeech: boolean): OnSpeech {
+  return interruptOnSpeech ? "cut" : "play-on";
+}
+
+/** @internal Read the rule captured before queuing the response event. */
+export function responseOnSpeechRule(
   session: RealtimeSession,
   response: t.ResponseRef,
-): boolean {
-  return responseInterruptions.get(response) ?? session.info.interruptOnSpeech;
+): OnSpeech {
+  return (
+    responseOnSpeech.get(response) ??
+    sessionOnSpeech(session.info.interruptOnSpeech)
+  );
 }
 
 /** @internal Recognize only failures created by intentional session closure. */
@@ -56,6 +75,9 @@ interface Pending {
   target?: string;
   itemId?: string;
   interruptOnSpeech?: boolean;
+  /** A reply request's `interruptible`: false, Prism plays the reply to its
+   * end, so local playback keeps it too. */
+  interruptible?: boolean;
 }
 class ResponseState {
   readonly done = new Flag();
@@ -121,6 +143,10 @@ export class RealtimeSession {
   private readonly tasks = new Set<Promise<unknown>>();
   private converter: InputConverter | null = null;
   private readonly reviews?: Reviews;
+  // The first update fixes the greeting. Keep what the client sent, so a
+  // server echo without `interruptible` cannot make the runner cut it. Only
+  // false keeps it playing: unset, Prism lets the caller cut it off.
+  private greetingInterruptible = true;
 
   /** @internal Use client.realtime.connect(). */
   constructor(
@@ -169,6 +195,7 @@ export class RealtimeSession {
     } finally {
       deadline.dispose();
     }
+    this.greetingInterruptible = settings.greeting?.interruptible !== false;
     const event = await this.request(
       p.requests.update,
       { session: settings },
@@ -264,7 +291,7 @@ export class RealtimeSession {
           this.evictedResponses.delete(
             this.evictedResponses.values().next().value!,
           );
-        responseInterruptions.delete(state.ref);
+        responseOnSpeech.delete(state.ref);
         ordinary--;
       }
     }
@@ -431,6 +458,10 @@ export class RealtimeSession {
         request.kind === "session.update"
           ? (body.session as p.SessionPatch).turn_detection?.interrupt_response
           : undefined,
+      interruptible:
+        request.kind === "response.create"
+          ? (body.response as { interruptible?: boolean })?.interruptible
+          : undefined,
     });
     const deadline = scope(
       [this.lifetime.signal],
@@ -551,17 +582,33 @@ export class RealtimeSession {
       release();
     }
   }
-  /** Apply supplied settings and wait for acknowledgment. Tools replace the
-   * complete list. Replies already started keep their original settings.
-   * Cancellation after submission does not undo an accepted update. */
+  /** Apply supplied settings and wait for acknowledgment. Tools, context terms
+   * and the custom lexicon each replace the complete list. Replies already
+   * started keep their original settings. Cancellation after submission does
+   * not undo an accepted update. */
   async update(options: t.RealtimeUpdateOptions = {}): Promise<t.SessionInfo> {
+    if (
+      this.info.clientEndsTurns &&
+      (options.turnDetection !== undefined ||
+        options.interruptOnSpeech !== undefined)
+    )
+      throw new RimeInputError(
+        "Turn settings do not apply with clientEndsTurns",
+      );
     const settings: p.SessionPatch = {};
     if (options.speed !== undefined)
       settings.speed = speechSpeed(options.speed);
+    if (options.reasoningEffort !== undefined)
+      settings.reasoning = reasoningSettings(options.reasoningEffort);
     if (options.turnDetection !== undefined)
       settings.turn_detection = turnSettings(options.turnDetection);
     if (options.truncation !== undefined)
       settings.truncation = p.truncationSettings(options.truncation);
+    if (options.silencePrompts !== undefined)
+      settings.silence_prompts =
+        options.silencePrompts === "off"
+          ? null
+          : silencePromptSettings(options.silencePrompts);
     for (const name of ["instructions", "voice"] as const) {
       const value = options[name];
       if (value !== undefined) {
@@ -572,6 +619,17 @@ export class RealtimeSession {
     }
     if (options.tools !== undefined)
       settings.tools = toolSettings(options.tools);
+    if (options.contextTerms !== undefined)
+      settings.context_terms = contextTermsSetting(options.contextTerms);
+    if (options.customLexicon !== undefined)
+      settings.custom_lexicon = customLexiconSetting(options.customLexicon);
+    if (options.bargeInOpener !== undefined)
+      settings.barge_in_opener = addedLineSetting(
+        options.bargeInOpener,
+        "bargeInOpener",
+      );
+    if (options.emptyReply !== undefined)
+      settings.empty_reply = addedLineSetting(options.emptyReply, "emptyReply");
     if (options.interruptOnSpeech !== undefined) {
       if (typeof options.interruptOnSpeech !== "boolean")
         throw new RimeInputError("interruptOnSpeech must be a boolean");
@@ -617,6 +675,21 @@ export class RealtimeSession {
     if (options.instruction != null) {
       text(options.instruction);
       body.prism_instruction = options.instruction;
+    }
+    if (options.say != null) {
+      if (options.instruction != null)
+        throw new RimeInputError("Set either say or instruction, not both");
+      if (options.toolCall != null)
+        throw new RimeInputError(
+          "say cannot report a tool call: the model writes the report",
+        );
+      text(options.say);
+      body.say = options.say;
+    }
+    if (options.interruptible != null) {
+      if (typeof options.interruptible !== "boolean")
+        throw new RimeInputError("interruptible must be a boolean");
+      body.interruptible = options.interruptible;
     }
     if (options.toolCall != null) {
       const state = this.response(options.toolCall);
@@ -844,6 +917,69 @@ export class RealtimeSession {
       }),
     );
   }
+  /** Start the user's turn here, for example as a push-to-talk button goes
+   * down. Only with `clientEndsTurns`. Audio sent before this is not part of
+   * the turn. Prism announces the turn with `speech.started` and cuts off any
+   * reply. Prism sends no acknowledgment; a refusal arrives as an `error`
+   * event. */
+  async startTurn(options: t.RealtimeOperationOptions = {}): Promise<void> {
+    this.requireClientTurns();
+    return this.sendUnacknowledged("prism.input_audio_buffer.start", options);
+  }
+  /** End the user's turn at the audio sent so far, for example as a button
+   * goes up. With `clientEndsTurns`, this resolves once Prism commits the turn,
+   * and rejects with `RimeRealtimeError` if Prism refuses it, as it refuses a
+   * press under 100 ms; Prism then waits for `replyToTurns`. Otherwise Prism
+   * replies as when it ends the turn itself; it sends no acknowledgment, and a
+   * refusal arrives as an `error` event. */
+  async endTurn(options: t.RealtimeOperationOptions = {}): Promise<void> {
+    if (!this.info.clientEndsTurns)
+      // A commit just after Prism ended the turn itself gets no answer.
+      return this.sendUnacknowledged("input_audio_buffer.commit", options);
+    return this.operation(options, (signal) =>
+      this.locked(this.audioLock, signal, async () => {
+        await this.request(p.requests.commit, {}, signal);
+      }),
+    );
+  }
+  /** Ask for the reply to the conversation as it is, after `endTurn`. Only
+   * with `clientEndsTurns`. The reply answers every turn ended since the last
+   * reply. This first waits until the last reply has ended and finished
+   * playing, for at most `readyS`, then rejects with
+   * `RealtimeAdmissionTimeout`. Each call asks for a reply, so two calls get
+   * two replies. */
+  async replyToTurns(
+    options: t.ReplyRequestOptions = {},
+  ): Promise<t.ResponseRef> {
+    this.requireClientTurns();
+    const body: Record<string, unknown> =
+      options.metadata == null
+        ? {}
+        : { metadata: p.requestMetadata(options.metadata, {}) };
+    return this.operation(options, (signal) => this.create(body, signal));
+  }
+  private requireClientTurns(): void {
+    this.check();
+    if (!this.info.clientEndsTurns)
+      throw new RimeInputError(
+        "This needs a session opened with clientEndsTurns",
+      );
+  }
+  /** Prism answers these only with a correlated error, which reaches the
+   * event stream. Audio order holds: the event follows audio already sent. */
+  private async sendUnacknowledged(
+    type: string,
+    options: t.RealtimeOperationOptions,
+  ): Promise<void> {
+    return this.operation(options, (signal) =>
+      this.locked(this.audioLock, signal, () =>
+        this.send(
+          { type, event_id: `evt_${randomUUID().replaceAll("-", "")}` },
+          signal,
+        ),
+      ),
+    );
+  }
   async sendAudio(
     chunk: t.AudioChunk,
     options: t.RealtimeOperationOptions = {},
@@ -964,7 +1100,14 @@ export class RealtimeSession {
       pending.result.resolve(result);
     }
   }
-  private reject(key: string | null, error: RimeError) {
+  /** The audio lock keeps at most one commit waiting. With client-ended turns,
+   * only a commit commits a turn, so Prism's next answer about one is its own. */
+  private pendingCommit(): string | undefined {
+    for (const [key, pending] of this.pending)
+      if (pending.request === p.requests.commit) return key;
+    return undefined;
+  }
+  private reject(key: string | null | undefined, error: RimeError) {
     this.pending.get(key ?? "")?.result.reject(error);
   }
   private fail(error: RimeError) {
@@ -1026,7 +1169,9 @@ export class RealtimeSession {
         this.reviews.request(payload);
         return;
       case "session.idle_timeout":
-        this.fail(new t.RealtimeIdleTimeout(payload.idleTimeoutS));
+        this.fail(
+          new t.RealtimeIdleTimeout(payload.idleTimeoutS, payload.reason),
+        );
         return;
       case "session.created":
         if (this.sessionId === null) {
@@ -1044,8 +1189,15 @@ export class RealtimeSession {
         this.sessionInfo = Object.freeze({
           sessionId: this.id(),
           ...(view.speed === undefined ? {} : { speed: view.speed }),
+          ...(view.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: view.reasoningEffort }),
           ...(version === undefined ? {} : { version }),
           ...(view.review === undefined ? {} : { review: view.review }),
+          ...(view.greeting === null ? {} : { greeting: view.greeting }),
+          ...(view.silencePrompts === null
+            ? {}
+            : { silencePrompts: view.silencePrompts }),
           model: "prism",
           voice: view.voice,
           interruptOnSpeech:
@@ -1056,10 +1208,17 @@ export class RealtimeSession {
           toolResultTimeoutS: view.toolResultTimeoutS,
           toolContinuationTimeoutS: view.toolContinuationTimeoutS,
           turnDetection: view.turnDetection,
+          // Only the first update decides this, so a later view cannot undo it.
+          clientEndsTurns:
+            view.clientEndsTurns || this.sessionInfo?.clientEndsTurns === true,
           settingsRevision: view.settingsRevision,
           truncation: view.truncation,
           requestId: view.requestId,
           responseMetadata: view.responseMetadata,
+          bargeInOpener: view.bargeInOpener,
+          emptyReply: view.emptyReply,
+          contextTerms: view.contextTerms,
+          customLexicon: view.customLexicon,
         });
         this.interruptionPolicies.record(
           view.settingsRevision,
@@ -1120,6 +1279,9 @@ export class RealtimeSession {
         this.readyEpoch++;
         this.ready.set();
         break;
+      case "input.committed":
+        this.settle(this.pendingCommit(), payload);
+        break;
       case "speech.started":
         this.readyEpoch++;
         this.ready.clear();
@@ -1134,9 +1296,19 @@ export class RealtimeSession {
         )
           throw new RimeStreamError("Duplicate response.created");
         this.admitProtection();
-        responseInterruptions.set(
+        // Prism keeps playing a greeting or a reply that cannot be
+        // interrupted, so local playback must keep it too. The request
+        // decides before any settings revision does.
+        const holds =
+          (payload.cause === "greeting" && !this.greetingInterruptible) ||
+          this.pending.get(echo ?? "")?.interruptible === false;
+        responseOnSpeech.set(
           ref,
-          this.interruptionPolicies.resolve(payload.settingsRevision),
+          holds
+            ? "protected"
+            : sessionOnSpeech(
+                this.interruptionPolicies.resolve(payload.settingsRevision),
+              ),
         );
         this.responses.set(ref.responseId, new ResponseState(ref));
         for (const state of this.responses.values()) state.changed.set();
@@ -1205,6 +1377,9 @@ export class RealtimeSession {
           error = new t.RimeRealtimeError(fault);
         if (NOT_READY.has(fault.code)) this.ready.clear();
         this.reject(fault.requestId, error);
+        if (fault.code === "pending_speech_overflow" && fault.requestId == null)
+          // Prism refuses a commit over its pending audio budget without naming it.
+          this.reject(this.pendingCommit(), error);
         if (fault.code === "typed_turn_superseded" && fault.itemId)
           for (const [key, pending] of this.pending)
             if (pending.itemId === fault.itemId) this.reject(key, error);
@@ -1262,7 +1437,7 @@ export class RealtimeSession {
           await this.reviews?.close();
         } finally {
           for (const state of this.responses.values())
-            responseInterruptions.delete(state.ref);
+            responseOnSpeech.delete(state.ref);
           this.responses.clear();
           this.evictedResponses.clear();
           for (const hold of this.responseHolds) hold.release();

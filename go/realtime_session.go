@@ -54,6 +54,10 @@ type RealtimeSession struct {
 	interruptionPolicies []rtInterruptionPolicy
 	lastSettingsRevision *uint64
 	terminal             error
+
+	// uninterruptibleGreeting is true when the caller's speech must not cut the
+	// greeting: Prism keeps speaking it, so playback must too.
+	uninterruptibleGreeting bool
 }
 
 // ResponseHold retains response metadata. Call Release when the owner is done.
@@ -122,6 +126,8 @@ type rtCommand struct {
 	accepted                      *ResponseRef
 	ack                           *rtWire
 	digest                        [32]byte
+	// uninterruptible marks a reply request with interruptible false.
+	uninterruptible bool
 }
 type rtResponse struct {
 	holds                      []*ResponseHold
@@ -227,6 +233,10 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 		n := *v.Speed
 		v.Speed = &n
 	}
+	if v.ReasoningEffort != nil {
+		effort := *v.ReasoningEffort
+		v.ReasoningEffort = &effort
+	}
 	if v.Version != nil {
 		text := *v.Version
 		v.Version = &text
@@ -234,6 +244,19 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 	if v.Review != nil {
 		settings := *v.Review
 		v.Review = &settings
+	}
+	if v.Greeting != nil {
+		greeting := *v.Greeting
+		if greeting.Interruptible != nil {
+			b := *greeting.Interruptible
+			greeting.Interruptible = &b
+		}
+		v.Greeting = &greeting
+	}
+	if v.SilencePrompts != nil {
+		prompts := *v.SilencePrompts
+		prompts.Prompts = slices.Clone(prompts.Prompts)
+		v.SilencePrompts = &prompts
 	}
 	if v.EndOfTurnMinSilenceMS != nil {
 		n := *v.EndOfTurnMinSilenceMS
@@ -245,6 +268,8 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 	}
 	v.InterruptPhrases = slices.Clone(v.InterruptPhrases)
 	v.AcknowledgmentPhrases = slices.Clone(v.AcknowledgmentPhrases)
+	v.ContextTerms = slices.Clone(v.ContextTerms)
+	v.CustomLexicon = slices.Clone(v.CustomLexicon)
 	if v.Truncation != nil {
 		t := *v.Truncation
 		v.Truncation = &t
@@ -400,6 +425,9 @@ func (s *RealtimeSession) invoke(ctx context.Context, c *rtCommand) (rtResult, e
 // Replies already started keep their settings. Cancellation after submission
 // does not undo an accepted update.
 func (s *RealtimeSession) Update(ctx context.Context, options RealtimeUpdateOptions) (SessionInfo, error) {
+	if s.Info().ClientEndsTurns && (options.TurnDetection != nil || options.InterruptOnSpeech != nil) {
+		return SessionInfo{}, failure(ErrInput, "turn settings do not apply with ClientEndsTurns")
+	}
 	settings, err := rtPatch(options)
 	if err != nil {
 		return SessionInfo{}, err
@@ -453,7 +481,22 @@ func (s *RealtimeSession) RequestReplyWithOptions(ctx context.Context, o ReplyOp
 		}
 		b["prism_instruction"] = o.Instruction
 	}
-	c := &rtCommand{kind: "reply", body: rtObject{"response": b}}
+	if o.Say != "" {
+		if o.Instruction != "" {
+			return ResponseRef{}, failure(ErrInput, "set either Say or Instruction, not both")
+		}
+		if o.ToolCall != nil {
+			return ResponseRef{}, failure(ErrInput, "Say cannot report a tool call: the model writes the report")
+		}
+		if e := rtInputText(o.Say); e != nil {
+			return ResponseRef{}, e
+		}
+		b["say"] = o.Say
+	}
+	if o.Interruptible != nil {
+		b["interruptible"] = *o.Interruptible
+	}
+	c := &rtCommand{kind: "reply", body: rtObject{"response": b}, uninterruptible: o.Interruptible != nil && !*o.Interruptible}
 	if o.ToolCall != nil {
 		c.call = *o.ToolCall
 		b["prism_call_id"] = c.call.callID
@@ -499,6 +542,61 @@ func (s *RealtimeSession) SetResponseMetadata(ctx context.Context, labels map[st
 func (s *RealtimeSession) ClearAudio(ctx context.Context) error {
 	_, e := s.invoke(ctx, &rtCommand{kind: "clear", body: rtObject{}})
 	return e
+}
+
+// StartTurn starts the user's turn here, for example as a push-to-talk button
+// goes down. It needs ClientEndsTurns. Audio sent before it is not part of the
+// turn. Prism announces the turn with SpeechStarted and cuts off any reply.
+// Prism sends no acknowledgment; a refusal arrives as a FaultEvent.
+func (s *RealtimeSession) StartTurn(ctx context.Context) error {
+	if e := s.requireClientTurns(); e != nil {
+		return e
+	}
+	_, e := s.invoke(ctx, &rtCommand{kind: "start", body: rtObject{}})
+	return e
+}
+
+// EndTurn ends the user's turn at the audio sent so far, for example as a
+// button goes up. With ClientEndsTurns, it returns once Prism commits the turn,
+// and returns a *RealtimeFault error if Prism refuses it, as it refuses a press
+// under 100 ms; Prism then waits for ReplyToTurns. Otherwise Prism replies as
+// when it ends the turn itself; it sends no acknowledgment, and a refusal
+// arrives as a FaultEvent.
+func (s *RealtimeSession) EndTurn(ctx context.Context) error {
+	_, e := s.invoke(ctx, &rtCommand{kind: "commit", body: rtObject{}})
+	return e
+}
+
+// ReplyToTurns asks for the reply to the conversation as it is, after EndTurn.
+// It needs ClientEndsTurns. The reply answers every turn ended since the last
+// reply. It first waits until the last reply has ended and finished playing,
+// for at most the Ready timeout, then returns an error matching ErrTimeout.
+// Each call asks for a reply, so two calls get two replies.
+func (s *RealtimeSession) ReplyToTurns(ctx context.Context) (ResponseRef, error) {
+	return s.ReplyToTurnsWithOptions(ctx, ReplyRequestOptions{})
+}
+
+// ReplyToTurnsWithOptions is ReplyToTurns with labels for this reply.
+func (s *RealtimeSession) ReplyToTurnsWithOptions(ctx context.Context, options ReplyRequestOptions) (ResponseRef, error) {
+	if e := s.requireClientTurns(); e != nil {
+		return ResponseRef{}, e
+	}
+	b := rtObject{}
+	if options.Metadata != nil {
+		metadata, err := rtRequestMetadata(options.Metadata, rtObject{})
+		if err != nil {
+			return ResponseRef{}, err
+		}
+		b["metadata"] = metadata
+	}
+	r, e := s.invoke(ctx, &rtCommand{kind: "reply", body: rtObject{"response": b}})
+	return r.ref, e
+}
+func (s *RealtimeSession) requireClientTurns() error {
+	if !s.Info().ClientEndsTurns {
+		return failure(ErrInput, "this needs a session opened with ClientEndsTurns")
+	}
+	return nil
 }
 
 // SendAudio converts and submits PCM16 input. Cancellation before submission sends
@@ -579,7 +677,11 @@ func (s *RealtimeSession) run(address, key, requestID string, settings rtObject)
 	socketDone.Add(2)
 	go func() { defer socketDone.Done(); rtReadLoop(ctx, conn, reads) }()
 	go func() { defer socketDone.Done(); rtWriteLoop(ctx, conn, writes, written, s.timeouts.Request) }()
-	w := rtWorker{s: s, responses: map[string]*rtResponse{}, interrupt: settings["turn_detection"].(map[string]any)["interrupt_response"].(bool)}
+	interrupt := false
+	if detection, ok := settings["turn_detection"].(map[string]any); ok {
+		interrupt = detection["interrupt_response"].(bool)
+	}
+	w := rtWorker{s: s, responses: map[string]*rtResponse{}, interrupt: interrupt}
 	defer w.cancelReviews("")
 	initDeadline := time.NewTimer(time.Until(connectionDeadline))
 	defer initDeadline.Stop()
@@ -845,13 +947,19 @@ func (w *rtWorker) advance(writes chan<- rtWrite) error {
 	}
 	return w.pruneResponses()
 }
+
+// rtAudioOrdered names the commands that reach Prism in the order the caller sent
+// them, so a turn's start and end fall where the caller put them in its audio.
+func rtAudioOrdered(kind string) bool {
+	return kind == "audio" || kind == "clear" || kind == "start" || kind == "commit"
+}
 func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 	// Serialize uncorrelated controls and tool results without blocking the worker.
 	for _, p := range w.pending {
 		if p == c {
 			break
 		}
-		if !p.finished && (p.kind == c.kind || ((p.kind == "audio" || p.kind == "clear") && (c.kind == "audio" || c.kind == "clear"))) && (c.kind == "tool" || c.kind == "clear" || c.kind == "truncate" || c.kind == "audio" || c.kind == "cancel") {
+		if !p.finished && (p.kind == c.kind || (rtAudioOrdered(p.kind) && rtAudioOrdered(c.kind))) && (c.kind == "tool" || c.kind == "truncate" || rtAudioOrdered(c.kind) || c.kind == "cancel") {
 			return true, nil
 		}
 	}
@@ -959,6 +1067,16 @@ func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 		c.expected = "audio.cleared"
 	case "audio":
 		wire = "input_audio_buffer.append"
+	// Prism answers a start only with a correlated error, which reaches Recv.
+	case "start":
+		wire = "prism.input_audio_buffer.start"
+	case "commit":
+		wire = "input_audio_buffer.commit"
+		// With client-ended turns, only a commit commits a turn. With turn
+		// detection, a commit just after Prism ended the turn gets no answer.
+		if w.s.Info().ClientEndsTurns {
+			c.expected = "input.committed"
+		}
 	}
 	if c.id != "" {
 		return false, nil
@@ -1072,6 +1190,8 @@ func (w *rtWorker) applySessionInfo(c *rtCommand, e *rtWire) {
 			}
 		}
 	}
+	// Only the first update decides this, so a later view cannot undo it.
+	info.ClientEndsTurns = info.ClientEndsTurns || w.s.Info().ClientEndsTurns
 	w.interrupt = info.InterruptOnSpeech
 	w.s.setInfo(info)
 	e.info = info
@@ -1081,7 +1201,7 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		return w.beginReview(*e.review)
 	}
 	if e.kind == "session.idle_timeout" {
-		timeout := &RealtimeIdleTimeout{IdleTimeoutS: e.idleTimeoutS}
+		timeout := &RealtimeIdleTimeout{IdleTimeoutS: e.idleTimeoutS, Reason: e.idleReason}
 		return &Error{Kind: ErrTimeout, Message: timeout.Error(), Cause: timeout}
 	}
 	var matched []*rtCommand
@@ -1091,6 +1211,10 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		}
 		match := e.requestID != "" && e.requestID == c.id
 		if e.kind == "audio.cleared" && c.kind == "clear" {
+			match = true
+		}
+		// Commits wait for one another, so at most one waits for this answer.
+		if e.kind == "input.committed" && c.kind == "commit" && c.expected != "" {
 			match = true
 		}
 		if e.kind == "item.truncated" && c.kind == "truncate" && c.target == e.target && e.index == 0 {
@@ -1122,11 +1246,17 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		w.ready = false
 		w.latest = ""
 	case ResponseStarted:
-		policy, err := w.s.interruptionPolicy(p.SettingsRevision)
-		if err != nil {
-			return err
+		// Prism plays a greeting or a reply that cannot be interrupted to its
+		// end, so local playback keeps it too. The request decides before any
+		// settings revision does.
+		p.onSpeech = rtOnSpeechProtected
+		if !(p.Cause == "greeting" && w.s.uninterruptibleGreeting) && !slices.ContainsFunc(matched, func(c *rtCommand) bool { return c.uninterruptible }) {
+			interrupt, err := w.s.interruptionPolicy(p.SettingsRevision)
+			if err != nil {
+				return err
+			}
+			p.onSpeech = rtSessionOnSpeech(interrupt)
 		}
-		p.interruptOnSpeech = &policy
 		e.payload = p
 		w.epoch++
 		id := p.Response.responseID
@@ -1204,7 +1334,7 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		if f.Scope == "session" {
 			return rtFaultError(f)
 		}
-		busy := f.Scope == "event" && (f.Code == "typed_turn_busy" || f.Code == "instructions_busy" || f.Code == "proactive_unavailable")
+		busy := f.Scope == "event" && (f.Code == "typed_turn_busy" || f.Code == "instructions_busy" || f.Code == "proactive_unavailable" || f.Code == "conversation_already_has_active_response")
 		if busy {
 			w.ready = false
 		}
@@ -1212,7 +1342,9 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 			if c.finished {
 				continue
 			}
-			if (c.submitted && f.RequestID != "" && c.id == f.RequestID) || (f.Code == "typed_turn_superseded" && f.ItemID != "" && c.itemID == f.ItemID) {
+			// Prism refuses a commit over its pending audio budget without naming it.
+			overflow := f.Code == "pending_speech_overflow" && f.RequestID == "" && c.submitted && c.kind == "commit" && c.expected != ""
+			if (c.submitted && f.RequestID != "" && c.id == f.RequestID) || (f.Code == "typed_turn_superseded" && f.ItemID != "" && c.itemID == f.ItemID) || overflow {
 				if busy && (c.kind == "text" || c.kind == "reply") && c.ctx.Err() == nil {
 					c.id = ""
 					c.frames = nil

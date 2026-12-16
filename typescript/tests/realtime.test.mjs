@@ -93,12 +93,18 @@ test("Prism config, direct credentials, typed output and large incoming audio", 
     truncation: null,
     requestId: null,
     responseMetadata: null,
+    // This peer is a Prism release that does not publish the added lines.
+    bargeInOpener: { type: "auto" },
+    emptyReply: { type: "auto" },
+    contextTerms: null,
+    customLexicon: null,
     model: "prism",
     voice: "test",
     interruptOnSpeech: false,
     toolResultTimeoutS: 20,
     toolContinuationTimeoutS: 5,
     turnDetection: { eagerness: null, endOfTurnTimeoutMs: null },
+    clientEndsTurns: false,
   });
   const ref = await turn(session, peer);
   const start = await payload(events, "response.started");

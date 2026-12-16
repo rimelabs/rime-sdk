@@ -135,17 +135,27 @@ pub struct RealtimeSession {
     commands: mpsc::Sender<Command>,
     events: Arc<Mutex<Option<RealtimeEvents>>>,
     info: Arc<Mutex<Option<SessionInfo>>>,
-    response_policies: Arc<Mutex<HashMap<ResponseRef, bool>>>,
+    response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
     budgets: RealtimeTimeouts,
     done: CancellationToken,
     wake: Arc<Notify>,
     terminal: Arc<Mutex<Option<Error>>>,
 }
+/// What the caller's speech does to a reply's local playback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OnSpeech {
+    Cut,
+    /// The session's setting keeps replies playing through speech.
+    PlayOn,
+    /// A greeting or reply that is not interruptible, which Prism plays to its
+    /// end.
+    Protected,
+}
 /// The session's single owned event stream. Normal closure ends the stream.
 /// A terminal failure takes precedence over queued events, then ends the stream.
 pub struct RealtimeEvents {
     receiver: mpsc::Receiver<SessionEvent>,
-    response_policies: Arc<Mutex<HashMap<ResponseRef, bool>>>,
+    response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
     previous_response: Option<ResponseRef>,
     terminal: Arc<Mutex<Option<Error>>>,
     ended: bool,
@@ -210,6 +220,10 @@ enum Kind {
     Cancel,
     Clear,
     Audio,
+    /// Start the user's turn: Prism answers only with a correlated error.
+    Start,
+    /// End the user's turn: Prism answers only with a correlated error.
+    Commit,
     Truncate,
     Drain,
     Update,
@@ -323,9 +337,12 @@ struct Worker {
     timeouts: RealtimeTimeouts,
     interrupt: bool,
     interrupt_policies: InterruptPolicies,
+    /// Whether the caller's speech may stop the greeting. Fixed at connection.
+    /// Only false keeps it playing: unset, Prism lets the caller cut it off.
+    greeting_interruptible: bool,
     initialized: Option<oneshot::Sender<Result<SessionInfo, Error>>>,
     info: Arc<Mutex<Option<SessionInfo>>>,
-    response_policies: Arc<Mutex<HashMap<ResponseRef, bool>>>,
+    response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
 }
 pub(super) async fn connect(
     inner: Arc<Inner>,
@@ -369,8 +386,12 @@ pub(super) async fn connect(
             sequence: 0,
             converter: None,
             timeouts: options.timeouts,
-            interrupt: options.interrupt,
+            interrupt: options.interrupt && !options.client_ends_turns,
             interrupt_policies: InterruptPolicies::default(),
+            greeting_interruptible: options
+                .greeting
+                .as_ref()
+                .is_none_or(|g| g.interruptible != Some(false)),
             initialized: Some(tx),
             info: worker_info,
             response_policies: worker_response_policies,
@@ -444,10 +465,7 @@ impl RealtimeSession {
             .expect("initialized session")
             .clone()
     }
-    pub(super) fn response_interrupt_on_speech(
-        &self,
-        response: &ResponseRef,
-    ) -> Result<bool, Error> {
+    pub(super) fn response_on_speech(&self, response: &ResponseRef) -> Result<OnSpeech, Error> {
         self.response_policies
             .lock()
             .expect("response policy mutex")
@@ -464,6 +482,14 @@ impl RealtimeSession {
     /// started keep their settings. Dropping the future after submission does
     /// not undo an accepted update.
     pub async fn update(&self, options: RealtimeUpdateOptions) -> Result<SessionInfo, Error> {
+        if self.info().client_ends_turns
+            && (options.detection.is_some() || options.interrupt.is_some())
+        {
+            return Err(Error::new(
+                ErrorKind::Input,
+                "turn settings do not apply with client_ends_turns",
+            ));
+        }
         let settings = super::client::patch(options)?;
         self.invoke(Command::new(Kind::Update, json!({"session": settings})))
             .await?
@@ -617,9 +643,28 @@ impl RealtimeSession {
     pub async fn request_reply(&self, options: ReplyOptions) -> Result<ResponseRef, Error> {
         let metadata = request_metadata(&options.metadata, &[("prism_cause", "proactive")])?;
         let mut body = json!({"response":{"metadata":metadata}});
+        if let Some(s) = &options.say {
+            if options.instruction.is_some() {
+                return Err(Error::new(
+                    ErrorKind::Input,
+                    "set either say or instruction, not both",
+                ));
+            }
+            if options.tool_call.is_some() {
+                return Err(Error::new(
+                    ErrorKind::Input,
+                    "say cannot report a tool call: the model writes the report",
+                ));
+            }
+            text(s, usize::MAX)?;
+            body["response"]["say"] = json!(s)
+        }
         if let Some(s) = options.instruction {
             text(&s, usize::MAX)?;
             body["response"]["prism_instruction"] = json!(s)
+        }
+        if let Some(interruptible) = options.interruptible {
+            body["response"]["interruptible"] = json!(interruptible)
         }
         if let Some(c) = &options.tool_call {
             body["response"]["prism_call_id"] = json!(c.call_id)
@@ -693,6 +738,65 @@ impl RealtimeSession {
         self.invoke(Command::new(Kind::Clear, json!({})))
             .await
             .map(|_| ())
+    }
+    /// Start the user's turn here, for example as a push-to-talk button goes
+    /// down. Needs `client_ends_turns`. Audio sent before it is not part of the
+    /// turn. Prism announces the turn with `SpeechStarted` and cuts off any
+    /// reply. Prism sends no acknowledgment; a refusal arrives as a
+    /// `RealtimeEvent::Fault`.
+    pub async fn start_turn(&self) -> Result<(), Error> {
+        self.require_client_turns()?;
+        self.invoke(Command::new(Kind::Start, json!({})))
+            .await
+            .map(|_| ())
+    }
+    /// End the user's turn at the audio sent so far, for example as a button
+    /// goes up. With `client_ends_turns`, this returns once Prism commits the
+    /// turn, and returns an error carrying a `RealtimeFault` if Prism refuses
+    /// it, as it refuses a press under 100 ms; Prism then waits for
+    /// `reply_to_turns`. Otherwise Prism replies as when it ends the turn
+    /// itself; it sends no acknowledgment, and a refusal arrives as a
+    /// `RealtimeEvent::Fault`.
+    pub async fn end_turn(&self) -> Result<(), Error> {
+        self.invoke(Command::new(Kind::Commit, json!({})))
+            .await
+            .map(|_| ())
+    }
+    /// Ask for the reply to the conversation as it is, after `end_turn`.
+    /// Needs `client_ends_turns`. The reply answers every turn ended since the
+    /// last reply. This first waits until the last reply has ended and finished
+    /// playing, for at most the `ready` timeout, then returns
+    /// `ErrorKind::Timeout`. Each call asks for a reply, so two calls get two
+    /// replies.
+    pub async fn reply_to_turns(&self) -> Result<ResponseRef, Error> {
+        self.reply_to_turns_with_options(ReplyRequestOptions::default())
+            .await
+    }
+    /// Ask for the reply to client-ended turns, with labels for this reply.
+    pub async fn reply_to_turns_with_options(
+        &self,
+        options: ReplyRequestOptions,
+    ) -> Result<ResponseRef, Error> {
+        self.require_client_turns()?;
+        let response = if options.metadata.is_empty() {
+            json!({})
+        } else {
+            json!({"metadata": request_metadata(&options.metadata, &[])?})
+        };
+        self.invoke(Command::new(Kind::Reply, json!({"response": response})))
+            .await?
+            .response
+            .ok_or_else(|| Error::new(ErrorKind::Stream, "missing response"))
+    }
+    fn require_client_turns(&self) -> Result<(), Error> {
+        if self.info().client_ends_turns {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Input,
+                "this needs a session opened with client_ends_turns",
+            ))
+        }
     }
     /// Convert and submit a bounded chunk of complete PCM16 frames.
     /// Dropping this future before submission sends nothing. Dropping it during

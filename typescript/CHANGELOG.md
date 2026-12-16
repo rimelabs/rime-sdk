@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.1.0-alpha.33](https://github.com/rimelabs/rime-sdk/compare/typescript-v0.1.0-alpha.32...typescript-v0.1.0-alpha.33) (2026-12-16)
+
+
+### Features
+
+* add Prism barge-in opener and empty reply settings across SDKs ([#156](https://github.com/rimelabs/rime-sdk/issues/156)) ([d9af31d](https://github.com/rimelabs/rime-sdk/commit/d9af31d611cfa4b8f749e3fc32c939f27e75560f))
+* add Prism greeting, silence prompts and say across SDKs ([#155](https://github.com/rimelabs/rime-sdk/issues/155)) ([895a31f](https://github.com/rimelabs/rime-sdk/commit/895a31f09cf3ff3252b7fdd64f69a632f41fd902))
+* **realtime:** let a Prism session set its reasoning effort ([#143](https://github.com/rimelabs/rime-sdk/issues/143)) ([8804fb8](https://github.com/rimelabs/rime-sdk/commit/8804fb88ea1851d82f571055dc7821ef7cd8c34f))
+
+## [0.1.0-alpha.32](https://github.com/rimelabs/rime-sdk/compare/typescript-v0.1.0-alpha.31...typescript-v0.1.0-alpha.32) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* Python, TypeScript, and Go only; Rust needs no changes. Python and TypeScript: SpeechEndReason gains "client_commit"; exhaustive handling of it needs a new case. Go: RealtimeConnectOptions and SessionInfo gain ClientEndsTurns; use keyed struct literals.
+
+### Features
+
+* add Prism context terms and custom lexicon across SDKs ([#140](https://github.com/rimelabs/rime-sdk/issues/140)) ([4b604f1](https://github.com/rimelabs/rime-sdk/commit/4b604f1e49dc5bc7d6772c757ae9c7542ffa7d90))
+* support client-ended turns in Prism sessions ([#135](https://github.com/rimelabs/rime-sdk/issues/135)) ([bfa696c](https://github.com/rimelabs/rime-sdk/commit/bfa696c7a60891602e41c3c609a1f9b99b427002))
+
+## [0.1.0-alpha.31](https://github.com/rimelabs/rime-sdk/compare/typescript-v0.1.0-alpha.30...typescript-v0.1.0-alpha.31) (2026-11-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* Rust and Go only; Python and TypeScript need no changes. Rust: SessionEvent, SessionInfo, RealtimeFault, RealtimeIdleTimeout, ReviewRequest, ResponseUsage, ResponseTruncation, and RealtimeEvent variants with named fields are non-exhaustive; build them with the new constructors instead of struct literals, and add `..` to patterns that list every field. Go: use keyed SpeechStopped struct literals.
+
+### Features
+
+* report Prism's turn minimum silence and catch up the protocol fixture ([#136](https://github.com/rimelabs/rime-sdk/issues/136)) ([09f0322](https://github.com/rimelabs/rime-sdk/commit/09f03225fb37a7615ba016d1200b1fe2f549f972))
+
+## [0.1.0-alpha.30](https://github.com/rimelabs/rime-sdk/compare/typescript-v0.1.0-alpha.29...typescript-v0.1.0-alpha.30) (2026-11-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* Config gains EnableTTSKeepalive. Replace positional Config literals with keyed fields, such as Config{APIKey: key, Model: "mistv3"}. HTTP/2 keepalive remains disabled by default; set EnableTTSKeepalive: true for the hosted Coda and Mist connections to opt in.
+* distinguish billing refusals from authentication failures ([#130](https://github.com/rimelabs/rime-sdk/issues/130))
+
+### Features
+
+* add opt-in TTS keepalive across SDKs ([#134](https://github.com/rimelabs/rime-sdk/issues/134)) ([586a747](https://github.com/rimelabs/rime-sdk/commit/586a7471fb5c621117351e1bfdff99c9998e2599))
+
+
+### Bug Fixes
+
+* distinguish billing refusals from authentication failures ([#130](https://github.com/rimelabs/rime-sdk/issues/130)) ([8a4dd0c](https://github.com/rimelabs/rime-sdk/commit/8a4dd0cf5b2dd592320dca10634eca7e6ab0e1bd))
+
 ## [0.1.0-alpha.29](https://github.com/rimelabs/rime-sdk/compare/typescript-v0.1.0-alpha.28...typescript-v0.1.0-alpha.29) (2026-11-12)
 
 

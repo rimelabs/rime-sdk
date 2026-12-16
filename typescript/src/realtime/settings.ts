@@ -1,14 +1,53 @@
 import { RimeInputError, RimeResourceLimitError } from "../errors.js";
 import type {
+  Greeting,
   JsonValue,
   PrismFiller,
+  ReasoningEffort,
+  SilencePrompts,
+  SpokenLine,
   ToolDefinition,
   TurnDetection,
   TurnDetectionUpdate,
   Review,
   ReviewDecision,
+  AddedLineSetting,
 } from "./types.js";
-import type { SessionSettings } from "./protocol.js";
+import type {
+  SessionSettings,
+  TurnSettings,
+  WireSilencePrompts,
+  WireSpokenLine,
+} from "./protocol.js";
+import { snapshot, type PronunciationEntry } from "../tts/lexicon.js";
+
+/** Copy the terms in order. Prism refuses an update that breaks
+ * speech-to-text's limits. */
+export function contextTermsSetting(
+  terms: readonly string[],
+): NonNullable<SessionSettings["context_terms"]> {
+  // Array.from also visits holes, which are not strings.
+  if (
+    !Array.isArray(terms) ||
+    Array.from(terms).some((term) => typeof term !== "string")
+  )
+    throw new RimeInputError("contextTerms must be an array of strings");
+  // Unicode mode matches lone surrogates without rejecting valid UTF-16 pairs.
+  if (terms.some((term) => /[\uD800-\uDFFF]/u.test(term)))
+    throw new RimeInputError("contextTerms must contain valid Unicode");
+  return [...terms];
+}
+
+/** Copy the entries in order. Prism refuses an update over its limits or with
+ * bad X-SAMPA. */
+export function customLexiconSetting(
+  entries: readonly PronunciationEntry[],
+): NonNullable<SessionSettings["custom_lexicon"]> {
+  return snapshot(entries).map(({ spelling, pronunciation }) => ({
+    spelling,
+    pronunciation,
+  }));
+}
 
 export function speechSpeed(value: number): number {
   if (
@@ -21,13 +60,37 @@ export function speechSpeed(value: number): number {
   return value;
 }
 
+// The efforts Prism takes. Kept out of the public types so the list is not API;
+// a record, so the compiler checks it names every ReasoningEffort and no other.
+const REASONING_EFFORTS: Readonly<Record<ReasoningEffort, true>> = {
+  none: true,
+  low: true,
+  medium: true,
+  max: true,
+};
+
+/** Whether a value is an effort Prism takes. */
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === "string" && Object.hasOwn(REASONING_EFFORTS, value);
+}
+
+export function reasoningSettings(value: ReasoningEffort): {
+  effort: ReasoningEffort;
+} {
+  if (!isReasoningEffort(value))
+    throw new RimeInputError(
+      "reasoningEffort must be none, low, medium, or max",
+    );
+  return { effort: value };
+}
+
 export function turnSettings(
   value: TurnDetection | TurnDetectionUpdate,
   initial = false,
-): Partial<SessionSettings["turn_detection"]> {
+): Partial<TurnSettings> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new RimeInputError("turnDetection must be an object");
-  const result: Partial<SessionSettings["turn_detection"]> = {};
+  const result: Partial<TurnSettings> = {};
   for (const [name, wire, min, max] of [
     ["interruptMinWords", "interrupt_min_words", 1, 10],
     ["endOfTurnMinSilenceMs", "end_of_turn_min_silence_ms", 0, 5000],
@@ -70,6 +133,73 @@ export function turnSettings(
   return result;
 }
 
+/** Copy one line. Prism checks that it is nonblank and fits its context. */
+function spokenLine(
+  value: SpokenLine,
+  name: string,
+  extra: readonly string[] = [],
+): WireSpokenLine {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError(`${name} must be an object`);
+  const field = value.text === undefined ? "instruction" : "text";
+  const text = value[field];
+  if (
+    (value.text === undefined) === (value.instruction === undefined) ||
+    typeof text !== "string"
+  )
+    throw new RimeInputError(
+      `${name} must set either text or instruction, as a string`,
+    );
+  if (
+    Object.entries(value).some(
+      ([key, item]) =>
+        item !== undefined && key !== field && !extra.includes(key),
+    )
+  )
+    throw new RimeInputError(`${name} has fields Prism does not take`);
+  // Unicode mode matches lone surrogates but preserves valid UTF-16 pairs.
+  if (/[\uD800-\uDFFF]/u.test(text))
+    throw new RimeInputError(`${name} must be valid UTF-8`);
+  return field === "text" ? { text } : { instruction: text };
+}
+
+export function greetingSettings(
+  value: Greeting,
+): NonNullable<SessionSettings["greeting"]> {
+  const line = spokenLine(value, "greeting", ["interruptible"]);
+  // An unset interruptible stays out, so Prism's default applies.
+  const { interruptible } = value;
+  if (interruptible === undefined) return line;
+  if (typeof interruptible !== "boolean")
+    throw new RimeInputError("greeting.interruptible must be a boolean");
+  return { ...line, interruptible };
+}
+
+export function silencePromptSettings(
+  value: SilencePrompts,
+): WireSilencePrompts {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError("silencePrompts must be an object");
+  // Prism owns the limits on afterMs, the number of prompts, and then, and
+  // refuses values outside them with invalid_client_event.
+  const { afterMs, prompts, then } = value;
+  if (!Number.isInteger(afterMs))
+    throw new RimeInputError("silencePrompts.afterMs must be an integer");
+  if (!Array.isArray(prompts))
+    throw new RimeInputError("silencePrompts.prompts must be an array");
+  if (then !== undefined && typeof then !== "string")
+    throw new RimeInputError("silencePrompts.then must be a string");
+  return {
+    after_ms: afterMs,
+    // Array.from visits the holes of a sparse array, which map() skips.
+    prompts: Array.from(prompts, (line) =>
+      spokenLine(line, "silencePrompts.prompts"),
+    ),
+    // An unset then stays out, so Prism's default applies.
+    ...(then === undefined ? {} : { then }),
+  };
+}
+
 export function reviewSettings(
   value: Review,
 ): NonNullable<SessionSettings["prism_review"]> {
@@ -94,21 +224,12 @@ export function reviewSettings(
     !["stop", "speak", "say"].includes(policy.action)
   )
     throw new RimeInputError("review.onTimeout must be stop, speak, or say");
-  if (policy.action === "say") {
-    if (
-      typeof policy.text !== "string" ||
-      !/\P{White_Space}/u.test(policy.text) ||
-      [...policy.text].length > 500
-    )
-      throw new RimeInputError(
-        "review timeout text must be nonblank and at most 500 characters",
-      );
+  if (policy.action === "say")
     return {
       timeout_ms: timeout,
       on_timeout: "say",
-      timeout_line: toolString(policy.text),
+      timeout_line: lineText(policy.text, "review timeout text"),
     };
-  }
   if ("text" in policy && policy.text !== undefined)
     throw new RimeInputError("Only say accepts timeout text");
   return { timeout_ms: timeout, on_timeout: policy.action };
@@ -176,27 +297,61 @@ function fillerSettings(value: PrismFiller): PrismFiller {
     throw new RimeInputError(
       "Prism filler has fields not allowed for its type",
     );
-  const text = field === null ? undefined : value[field];
-  if (kind === "text" || text !== undefined) {
-    // Rust str::trim uses Unicode White_Space, which differs from JS trim.
-    if (
-      typeof text !== "string" ||
-      !/\P{White_Space}/u.test(text) ||
-      [...text].length > 500
-    )
-      throw new RimeInputError(
-        "Prism filler text must be nonblank and at most 500 characters",
-      );
-    // Unicode mode matches lone surrogates but preserves valid UTF-16 pairs.
-    if (/[\uD800-\uDFFF]/u.test(text))
-      throw new RimeInputError("Prism filler text must be valid UTF-8");
-  }
+  const given = field === null ? undefined : value[field];
+  const text =
+    kind === "text" || given !== undefined
+      ? lineText(given, "Prism filler text")
+      : undefined;
   if (kind === "text") return { type: "text", text: text as string };
   if (kind === "auto")
     return text === undefined
       ? { type: "auto" }
       : { type: "auto", instructions: text };
   return { type: "none" };
+}
+
+/** Encode an added line with the same local checks as a filler's; Prism
+ * owns the contract and refuses anything else outside it. */
+export function addedLineSetting(
+  value: AddedLineSetting,
+  name: string,
+): NonNullable<SessionSettings["barge_in_opener"]> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError(`${name} must be an added line object`);
+  const kind = value.type;
+  // unknown only describes what Prism reported; it is not a setting.
+  if (kind !== "auto" && kind !== "text" && kind !== "none")
+    throw new RimeInputError(`${name} type must be auto, text, or none`);
+  if (
+    Object.entries(value).some(
+      ([key, item]) =>
+        item !== undefined &&
+        key !== "type" &&
+        (key !== "text" || kind !== "text"),
+    )
+  )
+    throw new RimeInputError(`${name} has fields not allowed for its type`);
+  return kind === "text"
+    ? { type: kind, text: lineText(value.text, `${name} text`) }
+    : { type: kind };
+}
+
+/** Text Prism says as given, under its one rule for filler, review and added
+ * lines: nonblank, at most 500 Unicode scalar values, and valid UTF-8. */
+function lineText(value: unknown, name: string): string {
+  // Rust str::trim uses Unicode White_Space, which differs from JS trim.
+  if (
+    typeof value !== "string" ||
+    !/\P{White_Space}/u.test(value) ||
+    [...value].length > 500
+  )
+    throw new RimeInputError(
+      `${name} must be nonblank and at most 500 characters`,
+    );
+  // Unicode mode matches lone surrogates but preserves valid UTF-16 pairs.
+  if (/[\uD800-\uDFFF]/u.test(value))
+    throw new RimeInputError(`${name} must be valid UTF-8`);
+  return value;
 }
 
 export function toolSettings(

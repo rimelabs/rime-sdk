@@ -1,5 +1,5 @@
 use super::{session, types::*};
-use crate::{Client, Error, ErrorKind};
+use crate::{Client, Error, ErrorKind, PronunciationEntry};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::http::Uri;
 
@@ -75,6 +75,15 @@ pub(super) fn truncation(value: &Truncation) -> Result<Value, Error> {
         )),
     }
 }
+fn reasoning(value: ReasoningEffort) -> Result<Value, Error> {
+    let effort = value.as_str().ok_or_else(|| {
+        Error::new(
+            ErrorKind::Input,
+            "reasoning effort must be none, low, medium, or max",
+        )
+    })?;
+    Ok(json!({ "effort": effort }))
+}
 fn speed(value: f64) -> Result<Value, Error> {
     if !value.is_finite() || !SPEED_LIMITS.contains(&value) {
         return Err(Error::new(
@@ -129,10 +138,68 @@ pub(super) fn review_settings(value: &ReviewSettings) -> Result<Value, Error> {
     };
     Ok(result)
 }
+/// An added line in its wire form. The SDK checks the text as it checks a
+/// filler's; Prism stays the authority on it.
+pub(super) fn added_line(name: &str, value: &AddedLineSetting) -> Result<Value, Error> {
+    match value {
+        AddedLineSetting::Auto => Ok(json!({"type": "auto"})),
+        AddedLineSetting::Text(line) => {
+            text(line, 500)?;
+            Ok(json!({"type": "text", "text": line}))
+        }
+        AddedLineSetting::None => Ok(json!({"type": "none"})),
+        AddedLineSetting::Unknown => Err(Error::new(
+            ErrorKind::Input,
+            format!("{name} must be auto, text or none"),
+        )),
+    }
+}
+/// The entries in order and unchanged. Prism refuses an update over its limits
+/// or with bad X-SAMPA.
+fn custom_lexicon_settings(entries: &[PronunciationEntry]) -> Value {
+    entries
+        .iter()
+        .map(|entry| json!({"spelling": entry.spelling, "pronunciation": entry.pronunciation}))
+        .collect()
+}
+fn spoken_line(value: &SpokenLine) -> Value {
+    match value {
+        SpokenLine::Text(text) => json!({"text": text}),
+        SpokenLine::Instruction(instruction) => json!({"instruction": instruction}),
+    }
+}
+/// The greeting. An unset `interruptible` stays out, so Prism's default
+/// applies.
+pub(super) fn greeting(value: &Greeting) -> Value {
+    let mut result = spoken_line(&value.line);
+    if let Some(interruptible) = value.interruptible {
+        result["interruptible"] = json!(interruptible);
+    }
+    result
+}
+/// The prompts as given. Prism owns the limits on `after_ms`, the number of
+/// prompts and `then`, and refuses values outside them with
+/// `invalid_client_event`. An unset `then` stays out, so Prism's default
+/// applies.
+pub(super) fn silence_prompts(value: &SilencePrompts) -> Value {
+    let prompts: Vec<Value> = value.prompts.iter().map(spoken_line).collect();
+    let mut result = json!({"after_ms": value.after_ms, "prompts": prompts});
+    if let Some(then) = value.then {
+        result["then"] = json!(match then {
+            SilencePromptsThen::Wait => "wait",
+            SilencePromptsThen::End => "end",
+            SilencePromptsThen::Unknown => "unknown",
+        });
+    }
+    result
+}
 pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     let mut result = json!({});
     if let Some(value) = o.speed {
         result["speed"] = speed(value)?;
+    }
+    if let Some(value) = o.reasoning_effort {
+        result["reasoning"] = reasoning(value)?;
     }
     if let Some(value) = &o.truncation {
         result["truncation"] = truncation(value)?;
@@ -146,6 +213,20 @@ pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     if let Some(value) = o.tools {
         result["tools"] = json!(tool_settings(&value)?)
     }
+    if let Some(terms) = &o.context_terms {
+        result["context_terms"] = json!(terms)
+    }
+    if let Some(entries) = &o.custom_lexicon {
+        result["custom_lexicon"] = custom_lexicon_settings(entries)
+    }
+    match &o.silence_prompts {
+        Some(SilencePromptsUpdate::Replace(value)) => {
+            result["silence_prompts"] = silence_prompts(value)
+        }
+        // Null is the only way to turn the prompts off.
+        Some(SilencePromptsUpdate::Off) => result["silence_prompts"] = Value::Null,
+        None => {}
+    }
     let mut detection = json!({});
     if let Some(value) = o.interrupt {
         detection["interrupt_response"] = json!(value);
@@ -155,6 +236,12 @@ pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     }
     if !detection.as_object().expect("detection object").is_empty() {
         result["turn_detection"] = detection;
+    }
+    if let Some(value) = &o.barge_in_opener {
+        result["barge_in_opener"] = added_line("barge_in_opener", value)?
+    }
+    if let Some(value) = &o.empty_reply {
+        result["empty_reply"] = added_line("empty_reply", value)?
     }
     Ok(result)
 }
@@ -226,17 +313,56 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
         }
     }
     let mut result = json!({"modalities":["text","audio"],"input_audio_format":"pcm16","turn_detection":d,"tools":tools});
+    if o.client_ends_turns {
+        let detection = &o.detection;
+        let tuned = detection.eagerness.is_some()
+            || detection.end_of_turn_timeout_ms.is_some()
+            || detection.end_of_turn_min_silence_ms.is_some()
+            || detection.interrupt_min_words.is_some()
+            || detection.interrupt_phrases.is_some()
+            || detection.acknowledgment_phrases.is_some();
+        if tuned || !o.interrupt {
+            return Err(Error::new(
+                ErrorKind::Input,
+                "turn settings do not apply with client_ends_turns",
+            ));
+        }
+        result["turn_detection"] = Value::Null;
+    }
     if let Some(value) = &o.truncation {
         result["truncation"] = truncation(value)?;
     }
     if let Some(value) = o.speed {
         result["speed"] = speed(value)?;
     }
+    if let Some(value) = o.reasoning_effort {
+        result["reasoning"] = reasoning(value)?;
+    }
     if let Some(value) = &o.review {
         result["prism_review"] = review_settings(&value.settings)?;
     }
+    // Older Prism releases refuse undeclared fields, so send these only when set.
+    if let Some(value) = &o.greeting {
+        result["greeting"] = greeting(value);
+    }
+    if let Some(value) = &o.silence_prompts {
+        result["silence_prompts"] = silence_prompts(value);
+    }
     if let Some(labels) = &o.response_metadata {
         result["prism_response_metadata"] = json!(labels)
+    }
+    if let Some(terms) = &o.context_terms {
+        result["context_terms"] = json!(terms)
+    }
+    if let Some(entries) = &o.custom_lexicon {
+        result["custom_lexicon"] = custom_lexicon_settings(entries)
+    }
+    // Older Prism releases refuse undeclared fields, so send these only when set.
+    if let Some(value) = &o.barge_in_opener {
+        result["barge_in_opener"] = added_line("barge_in_opener", value)?
+    }
+    if let Some(value) = &o.empty_reply {
+        result["empty_reply"] = added_line("empty_reply", value)?
     }
     for (key, value) in [("voice", &o.voice), ("instructions", &o.instructions)] {
         if let Some(s) = value {

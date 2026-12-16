@@ -5,6 +5,7 @@ use rimelabs_api::{SynthesisResponseTrailer, Timestamps};
 /// Coda v2 returns request words; Mist v3 returns normalized words.
 /// Offsets are independent of the output audio sample rate.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct WordTimestamp {
     /// The request word for Coda v2, or normalized word for Mist v3.
     pub text: String,
@@ -16,6 +17,7 @@ pub struct WordTimestamp {
 
 /// Alignment status, independent of audio synthesis success.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TimestampStatus {
     /// The service's google.rpc.Code: zero means OK.
     pub code: i32,
@@ -25,11 +27,40 @@ pub struct TimestampStatus {
 
 /// Final alignment status and word timings. Non-OK statuses carry no spans.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TimestampResult {
     /// Whether alignment succeeded.
     pub status: TimestampStatus,
     /// Spoken words with offsets from the beginning of the entire synthesis.
     pub spans: Vec<WordTimestamp>,
+}
+
+impl WordTimestamp {
+    /// Build a word timing, for example in tests.
+    pub fn new(text: impl Into<String>, start: f64, end: f64) -> Self {
+        Self {
+            text: text.into(),
+            start,
+            end,
+        }
+    }
+}
+
+impl TimestampStatus {
+    /// Build an alignment status, for example in tests. Zero means OK.
+    pub fn new(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl TimestampResult {
+    /// Build an alignment result, for example in tests.
+    pub fn new(status: TimestampStatus, spans: Vec<WordTimestamp>) -> Self {
+        Self { status, spans }
+    }
 }
 
 #[derive(Default)]

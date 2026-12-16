@@ -19,15 +19,17 @@ Add these dependencies to `Cargo.toml`. Tokio's `fs` and `io-util` features,
 
 ```toml
 [dependencies]
-rimelabs-sdk = "0.1.0-alpha.9"
+rimelabs-sdk = "0.1.0-alpha.22"
 bytes = "1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "fs", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 ```
 
-Prism requires `0.1.0-alpha.9` or later. Append-fragment STT requires
-`0.1.0-alpha.8` or later. The dependencies above cover both.
+Prism requires `0.1.0-alpha.9` or later. Its greeting, silence prompts, `say`,
+barge-in opener, and empty reply settings require `0.1.0-alpha.22`.
+Append-fragment STT requires `0.1.0-alpha.8` or later. The dependencies above
+cover all of these.
 
 Add `tokio-util` when you use the conversation runner. Its cancellation token
 controls the run and the audio adapters.
@@ -189,7 +191,7 @@ use rimelabs_sdk::{TranscriptionOptions, TranscriptionOutputContract};
 let options = TranscriptionOptions::new("en")
     .output_contract(TranscriptionOutputContract::AppendFragments);
 // Pass options to client.stt().stream(source, options).
-// Append TranscriptionUpdate::Delta { text } exactly.
+// Append TranscriptionUpdate::Delta { text, .. } exactly.
 ```
 
 When upgrading, exhaustive matches on `TranscriptionUpdate` must include the
@@ -259,10 +261,10 @@ Import `PcmFormat`, `TranscriptionMode`, and `TranscriptionOptions` from `rimela
 
 | Constructor or builder | Purpose and values | Required | Default |
 | --- | --- | --- | --- |
-| `TranscriptionOptions::new(language)` | Spoken BCP-47 language tag, such as `"en"` or `"es"`; passed to the service. | Yes | None; no automatic detection. |
-| `.mode(mode)` | `TranscriptionMode::Written` normalizes written text; `Verbatim` prefers spoken wording. | No | `Written` |
+| `TranscriptionOptions::new(language)` | Spoken BCP-47 language tag from the 13-language [STT catalog](https://docs.rime.ai/docs/stt/recognition#language) (such as `"en"` or `"es"`); passed unchanged to the service. | Yes | None; no SDK automatic detection. |
+| `.mode(mode)` | `TranscriptionMode::Written` normalizes written text; `Verbatim` prefers spoken wording (not supported for Indonesian `"id"`). | No | `Written` |
 | `.context_terms(terms)` | `Vec<String>` recognition hints, such as `vec!["Rime".into()]`; hints do not force a match. | No | Empty vector. |
-| `.input_format(format)` | `PcmFormat { sample_rate: 16000, channels: 1 }`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. | No | `PcmFormat::default()`: 16 kHz mono PCM16. |
+| `.input_format(format)` | `PcmFormat::new(16000, 1)`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. | No | `PcmFormat::default()`: 16 kHz mono PCM16. |
 | `.timeout(budget)` | `Some(Duration)` overall budget, including source/consumer pauses; `None` disables it. Zero is invalid. | No | `None`; independent of the client timeout. |
 
 ### Example: transcribe a recording
@@ -297,11 +299,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = async {
         while let Some(update) = transcript.next().await {
             match update? {
-                TranscriptionUpdate::Delta { text } => println!("delta: {text}"),
-                TranscriptionUpdate::Partial { text } => println!("partial: {text}"),
-                TranscriptionUpdate::Final { text, language } => {
+                TranscriptionUpdate::Delta { text, .. } => println!("delta: {text}"),
+                TranscriptionUpdate::Partial { text, .. } => println!("partial: {text}"),
+                TranscriptionUpdate::Final { text, language, .. } => {
                     println!("final ({language}): {text}")
                 }
+                _ => {}
             }
         }
         Ok::<(), Error>(())
@@ -329,6 +332,24 @@ Dropping the transcript or calling `transcript.cancel()` requests cancellation;
 `transcript.close().await` also waits for cleanup. Closing the client cancels all
 its operations. Connection, acceptance, and completion limits still apply when
 the overall timeout is disabled.
+
+## Compatibility
+
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Types marked `#[non_exhaustive]` can gain fields or variants. Build them with
+  their constructors or builders, end struct patterns with `..`, and give a
+  `match` on an enum a wildcard arm.
+- Structs, enums and builders can gain methods.
+
+Traits you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, gain only methods with a default implementation.
+
+Adding a field or variant to a public type without `#[non_exhaustive]` is a
+breaking change, and the changelog lists it with migration steps.
 
 ## Help and licenses
 
@@ -368,14 +389,61 @@ only body bytes received with the headers. Incomplete, chunked, or invalid error
 bodies use a default message. Bodies of 1024 bytes or more also use the default
 message. The SDK does not retry the connection automatically.
 
-Prism is available from `0.1.0-alpha.9`. Request IDs, reply labels, session updates,
-`RealtimeFault::retryable()`, `ErrorKind::Realtime`, `ErrorKind::Billing`, and
-`Error::server_kind()` are pending the next release. Use this checkout for those APIs.
+Prism is available from `0.1.0-alpha.9`.
 
 When you upgrade from alpha.9, `info()` returns an owned `SessionInfo` snapshot.
-Store it before borrowing its fields. Add `request_id`, `response_metadata`, and
-`settings_revision` to existing `SessionInfo` literals. Use `..` in
-`ResponseStarted` and `ResponseEnded` patterns to ignore fields you do not need.
+Store it before borrowing its fields.
+
+Every public struct with public fields, and every public enum, is
+`#[non_exhaustive]`, so later fields and variants do not break your code. This
+includes `RealtimeEvent`'s variants with named fields and the structs the SDK
+returns (`SessionEvent`, `SessionInfo`, `RealtimeFault`, `RealtimeIdleTimeout`,
+`ReviewRequest`, `ResponseUsage`, and `ResponseTruncation`). `InputReady`
+and `Fault(..)` are unchanged; `Fault` wraps the non-exhaustive `RealtimeFault`. Match them with `..`, for example
+`RealtimeEvent::SpeechStopped { end_reason, .. }`. To build values in tests, use
+the constructors and set optional fields afterwards:
+
+```rust
+use rimelabs_sdk::{RealtimeEvent, SessionEvent, SessionInfo};
+
+let mut event = SessionEvent::new(
+    "session",
+    "event",
+    RealtimeEvent::speech_stopped("item", 1200)
+        .with_end_reason("semantic")
+        .with_end_of_turn_min_silence_ms(300),
+);
+event.server_time_ms = Some(1_763_380_000_000);
+let mut info = SessionInfo::new("session");
+info.voice = "aurora".into();
+```
+
+`RealtimeEvent` has constructors for the speech, transcript, and playback report
+events, and each listed struct has a `new` constructor. Events that hold response, output, or tool references come only from a
+session. Migration: replace struct literals of these types with the
+constructors, and add `..` to patterns that list every field.
+
+Types you build for requests have constructors too, and optional settings have
+`with_` setters:
+
+| Type | Build it with |
+| --- | --- |
+| `AudioChunk` | `AudioChunk::new(data, PcmFormat::default())` |
+| `PcmFormat` | `PcmFormat::new(24_000, 1)` or `PcmFormat::default()` |
+| `PronunciationEntry` | `PronunciationEntry::new(spelling, pronunciation)` |
+| `ToolDefinition` | `ToolDefinition::new(name, description, schema)`, then `.with_prism_filler(..)` |
+| `TurnDetection`, `TurnDetectionUpdate` | `::default()`, then `.with_interrupt_min_words(2)` and similar |
+| `RealtimeTimeouts` | `RealtimeTimeouts::default().with_ready(duration)` and similar |
+| `HistoryItem` | `HistoryItem::message(role, text)`, `function_call(..)`, `function_result(..)`, then `.with_id(id)` |
+| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)` or `PlaybackReport::finished(response, played, tail)` |
+
+Results you may want in tests have constructors as well: `TranscriptionUpdate::partial`,
+`delta` and `final_result`, `Transcription::new`, `WordTimestamp::new`,
+`TimestampStatus::new`, `TimestampResult::new` and `ReviewSettings::new`. Enums
+such as `PrismFiller`, `Truncation`, `ReviewDecision`, `HistoryRole` and
+`TranscriptionMode` are built as before, but a `match` on them needs a wildcard
+arm. Patterns on `TranscriptionUpdate`, `HistoryItem` and `PlaybackReport`
+variants need `..`.
 Service faults now have
 `ErrorKind::Realtime`; reserve `ErrorKind::Stream` handling for connection and
 protocol failures. Check a fault's `scope` to see whether the session ended.
@@ -422,6 +490,57 @@ nonblank and have at most 500 Unicode scalar values. Omit these settings to use
 server defaults. `session.info()` returns the effective settings that Prism
 published.
 
+### Client-ended turns
+
+With `client_ends_turns(true)`, Prism detects no turns. Your application starts
+and ends each user turn, for example with a push-to-talk button, and asks for
+each reply itself.
+
+```rust,no_run
+use rimelabs_sdk::{Client, realtime::RealtimeConnectOptions};
+
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+let client = Client::builder().build()?;
+let options = RealtimeConnectOptions::default().client_ends_turns(true);
+let session = client.realtime().connect(options).await?;
+session.start_turn().await?; // The button goes down.
+// Send the caller's audio with session.send_audio, as usual.
+session.end_turn().await?; // The button goes up.
+let reply = session.reply_to_turns().await?;
+# let _ = reply;
+# Ok(())
+# }
+```
+
+- `start_turn` starts the turn. Audio sent before it is not part of the turn.
+  Prism announces the turn with `SpeechStarted` and cuts off any reply, so stop
+  playback and report what the caller heard, as for any interruption.
+  `ConversationRunner` does this for you.
+- `end_turn` ends the turn at the audio sent so far and returns once Prism
+  commits it. Prism does not reply on its own. A turn longer than 55 s keeps
+  its last 55 s.
+- `reply_to_turns` asks for the reply. It answers every turn ended since the
+  last reply. It first waits until the last reply has ended and finished
+  playing, for at most the `ready` timeout, then returns `ErrorKind::Timeout`.
+  Each call asks for a reply, so two calls get two replies.
+  `reply_to_turns_with_options` adds labels for this reply.
+- Without `start_turn`, the turn is the audio since the last `end_turn` or
+  `clear_audio`. Prism does not announce it, send transcript deltas for it, or
+  stop a reply. Stop a reply yourself with `cancel` and `report_playback`.
+
+If Prism refuses the turn, `end_turn` returns an error whose
+`realtime_fault()` names the code. A press under 100 ms is refused with
+`input_audio_buffer_commit_empty`: nothing is committed, so don't ask for a
+reply. `start_turn` gets no acknowledgment.
+
+The setting is fixed for the session. With it, `connect` returns
+`ErrorKind::Input` for `turn_detection` or `interrupt_on_speech(false)`, and
+`update` returns it for any `turn_detection` or `interrupt_on_speech`.
+`session.info().client_ends_turns` is `true` once Prism confirms it, and
+`interrupt_on_speech` is `false`, because speech alone interrupts nothing.
+`end_turn` also works without this setting: it ends the turn under way and
+returns once sent, and Prism replies as usual.
+
 ### Update session settings
 
 ```rust,no_run
@@ -441,8 +560,9 @@ async fn switch_to_billing(
 }
 ```
 
-`RealtimeUpdateOptions` has `instructions`, `tools`, `voice`, and
-`interrupt_on_speech` builders. Call only the builders for settings to change.
+`RealtimeUpdateOptions` has `instructions`, `tools`, `voice`,
+`interrupt_on_speech`, `silence_prompts`, and `silence_prompts_off` builders.
+Call only the builders for settings to change.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -505,7 +625,7 @@ their request shape, and replies to speech use session labels.
 | `send_text` | Wait for admission, add a typed turn, and return its response reference. |
 | `send_text_with_options` | Send a typed turn with labels for this reply. |
 | `add_message` | Add user or assistant history without a reply. |
-| `request_reply` | Request a proactive reply, with optional instructions or a recorded tool call. |
+| `request_reply` | Request a proactive reply, with optional instructions, words to say, or a recorded tool call. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `submit_tool_result` | Record an application result. The same result can be submitted again; a changed result fails. |
 | `continue_reply` | Wait for the latest tool response and all its results, then request continuation. |
 | `continue_reply_with_options` | Continue a tool round with labels for this reply. |
@@ -513,6 +633,9 @@ their request shape, and replies to speech use session labels.
 | `cancel` | Cancel a retained response. |
 | `set_response_metadata` | Replace the labels for later replies once Prism confirms. |
 | `send_audio` / `clear_audio` | Convert input PCM or clear the input buffer. |
+| `start_turn` / `end_turn` | Start or end the user's turn; see [Client-ended turns](#client-ended-turns). |
+| `reply_to_turns` | Ask for the reply to the turns you ended, with `client_ends_turns`. |
+| `reply_to_turns_with_options` | Ask for that reply with labels for this reply. |
 | `report_playback` | Report measured device playback completion or interruption. |
 | `events` | Take the single owned `Stream<Item = Result<SessionEvent, Error>>`. |
 | `close` | Stop the session and wait for cleanup. |
@@ -628,6 +751,92 @@ For `context_length_exceeded`, the server message contains token counts.
 Unchanged attempts will fail until the conversation is shorter. Start a new
 session with shorter context. Use the history deletion method to remove items before retrying.
 
+### Context terms and custom lexicon
+
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
+
+```rust,no_run
+use rimelabs_sdk::{
+    Client, Error, PronunciationEntry, RealtimeConnectOptions, RealtimeUpdateOptions,
+};
+
+async fn connect_with_names(client: &Client) -> Result<(), Error> {
+    let session = client
+        .realtime()
+        .connect(
+            RealtimeConnectOptions::default()
+                .context_terms(vec!["Skyvale".into(), "Doctor Chen".into()])
+                .custom_lexicon(vec![PronunciationEntry::new(
+                    "kubectl",
+                    r#"" k u b . k @ n . % t r\ oU l"#,
+                )]),
+        )
+        .await?;
+    let info = session
+        .update(RealtimeUpdateOptions::default().context_terms(vec!["Velkora".into()]))
+        .await?;
+    println!("{:?}", info.context_terms);
+    Ok(())
+}
+```
+
+`context_terms` are words and phrases speech-to-text favors in the caller's
+turns, under the rules of STT's `context_terms`: joined with `", "`, they take at
+most 1024 bytes. `custom_lexicon` says how replies pronounce a word or phrase,
+as Coda's custom lexicon takes it: at most 500 entries with X-SAMPA
+pronunciations. Prism checks these rules. A refusal returns an error whose
+`realtime_fault()` code is `invalid_client_event` for a limit, or
+`invalid_session` for an ill-formed pronunciation or one the deployment cannot
+say, and the update changes nothing.
+
+A supplied list replaces the whole list; an empty one clears it.
+`SessionInfo::context_terms` and `SessionInfo::custom_lexicon` are the lists
+Prism confirmed, or `None` on a server that does not publish them.
+
+### Barge-in opener and empty reply
+
+Needs a Prism release that takes these fields. Older releases refuse them with
+`invalid_client_event`, so the SDK sends each only when you set it.
+
+Prism adds two lines of its own to a spoken reply. After the caller cuts a reply
+off, the next one opens with a short line such as "Hmm.". When the model writes
+nothing and calls no tool, the reply says a line such as "Sorry, could you say
+that again?". `barge_in_opener` and `empty_reply` choose each line:
+
+- `AddedLineSetting::Auto`: Prism's line, in the session's language. The default.
+- `AddedLineSetting::Text(line)`: this line, said as given. Nonblank, at most
+  500 Unicode scalar values.
+- `AddedLineSetting::None`: no line. A reply with nothing to say then completes
+  with empty text and no audio; after a barge-in it says only the opener.
+
+```rust,no_run
+use rimelabs_sdk::{
+    AddedLineSetting, Client, Error, RealtimeConnectOptions, RealtimeUpdateOptions,
+};
+
+async fn connect_with_lines(client: &Client) -> Result<(), Error> {
+    let session = client
+        .realtime()
+        .connect(
+            RealtimeConnectOptions::default()
+                .barge_in_opener(AddedLineSetting::Text("Sorry, go ahead.".into()))
+                .empty_reply(AddedLineSetting::None),
+        )
+        .await?;
+    let info = session
+        .update(RealtimeUpdateOptions::default().empty_reply(AddedLineSetting::Auto))
+        .await?;
+    println!("{:?} {:?}", info.barge_in_opener, info.empty_reply);
+    Ok(())
+}
+```
+
+Any update can change either line; a reply keeps the settings in force when it
+starts. `SessionInfo::barge_in_opener` and `SessionInfo::empty_reply` are the
+lines Prism confirmed, `Auto` from a server that does not publish them, and
+`Unknown` for a type this SDK release does not know, which cannot be sent.
+
 ### Conversation runner and examples
 
 `ConversationRunner::new(session, source, playback)` accepts application-owned
@@ -663,6 +872,7 @@ operations need that lock. The runner serializes `open`, `interrupt`, and `stop`
 
 ```sh
 cargo run --example realtime_typed
+cargo run --example realtime_greeting
 cargo run --example realtime_recorded -- utterance.pcm
 cargo run --example realtime_tools
 cargo run --example realtime_live -- 127.0.0.1:8766
@@ -682,12 +892,12 @@ protocol belongs to the example, not the SDK.
 
 ## Conversation history operations
 
-Available in the next SDK release. The Prism server must support history operations.
-Read history to obtain the items the next reply would see, in server order.
-Create messages with user, assistant, or system roles, past function calls, and
-function results. Creating an item does not start a reply or execute a tool.
-Prism enforces message text limits. Optional client item IDs have
-1 to 32 characters. Tool arguments and results preserve the supplied strings.
+The Prism server must support history operations. Read history to obtain the
+items the next reply would see, in server order. Create messages with user,
+assistant, or system roles, past function calls, and function results. Creating
+an item does not start a reply or execute a tool. Prism enforces message text
+limits. Optional client item IDs have 1 to 32 characters. Tool arguments and
+results preserve the supplied strings.
 
 Omit the insertion anchor to append, use `root` to insert first, or give an item
 ID to insert after its whole turn. Results go after their calls and cannot take
@@ -702,16 +912,16 @@ Requests work without typed-turn readiness. A canceled submitted request can sti
 take effect; the SDK tracks its acknowledgment and does not replay it.
 
 ```text
-let item = session.create_item(HistoryItem::Message { id: None, role: HistoryRole::System, text: "Transferred to billing.".into() }, Some("root")).await?;
+let item = session.create_item(HistoryItem::message(HistoryRole::System, "Transferred to billing."), Some("root")).await?;
 let items = session.get_history().await?;
 session.delete_item(item.item_id()).await?;
 ```
 
 ## History truncation
 
-Available in the next SDK release. Set `truncation` at connection setup or during
-an existing session. Omit it to preserve compatibility with older Prism servers.
-The server must support truncation before you send this setting.
+Set `truncation` at connection setup or during an existing session. Omit it to
+preserve compatibility with older Prism servers. The server must support
+truncation before you send this setting.
 
 `auto` drops the oldest turns and retains 0.8 of the available history capacity.
 `disabled` keeps all history and reports `context_length_exceeded` when it no
@@ -728,10 +938,10 @@ Migration: existing `SessionInfo` struct literals must add `truncation: None`.
 
 ## Retained text after interruption
 
-Available in the next SDK release. `RealtimeEvent::ItemTruncated` appears in the
-session event stream and the conversation runner's `on_event` callback. Playback
-reporting does not wait for event consumption. It carries `item_id`,
-`content_index`, `audio_end_ms`, and `kept_text`.
+`RealtimeEvent::ItemTruncated` appears in the session event stream and the
+conversation runner's `on_event` callback. Playback reporting does not wait for
+event consumption. It carries `item_id`, `content_index`, `audio_end_ms`, and
+`kept_text`.
 
 `kept_text` contains the text retained in server history. `Some("")` means no words
 remain. `None` means unavailable, including older servers and replies still being
@@ -757,14 +967,97 @@ usage event means no count is available. An idle session ends with
 `Error::realtime_idle_timeout()` returns the server's idle limit in seconds.
 `ResponseUsageRecorded` is an SDK event with an empty `event_id`.
 
+## Greeting and silence prompts
+
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
+
+`.greeting(...)` on `RealtimeConnectOptions` has the assistant speak first.
+Without it, Prism waits for the caller. The greeting is fixed at connection.
+`SpokenLine::Text` is said as written, after Prism normalizes it, so "$5" is
+read as "five dollars". `SpokenLine::Instruction` tells the model what to say.
+Use `.interruptible(false)` for a line the caller must hear, such as a recording
+notice. Prism answers what the caller says during it once it ends, and the
+conversation runner keeps playing it.
+
+`.silence_prompts(...)` has the assistant say the next prompt each time the
+caller stays silent for `after_ms`, from 5000 through 60000 milliseconds. Give one
+to five prompts. The caller speaking, or a reply that is not a prompt or a tool
+continuation, starts them over. With `SilencePromptsThen::End`, Prism ends the
+call after the last prompt, so make it a goodbye. The session then fails with `ErrorKind::Timeout`, and
+`Error::realtime_idle_timeout()` has `reason` `"silence_prompts"`.
+`RealtimeUpdateOptions::silence_prompts(...)` with different prompts replaces them
+and starts them over, the same prompts change nothing, and `.silence_prompts_off()`
+turns them off. Prism owns the limits: it refuses an `after_ms`, a number of
+prompts, or a `then` outside them with `invalid_client_event`, and blank or
+overlong text with `invalid_session`. With `client_ends_turns(true)`, Prism
+refuses silence prompts and `.interruptible(false)` on the greeting with
+`invalid_session`.
+
+`ResponseStarted` has `cause` `"greeting"` or `"silence_prompt"` for these
+replies. `session.info()` reports `greeting` and `silence_prompts` as Prism
+confirmed them, with `SilencePromptsThen::Unknown` for a `then` that this SDK
+release does not recognize. Build `Greeting` and `SilencePrompts` with their
+constructors.
+
+```rust,no_run
+use rimelabs_sdk::{
+    Greeting, RealtimeConnectOptions, SilencePrompts, SilencePromptsThen, SpokenLine,
+};
+
+let options = RealtimeConnectOptions::default()
+    .greeting(Greeting::new(SpokenLine::Text("This call is recorded.".into())).interruptible(false))
+    .silence_prompts(
+        SilencePrompts::new(
+            15000,
+            vec![
+                SpokenLine::Instruction("Ask if the caller is still there.".into()),
+                SpokenLine::Text("I'll end the call now. Goodbye.".into()),
+            ],
+        )
+        .then(SilencePromptsThen::End),
+    );
+```
+
+## Say a line in a reply
+
+Needs a Prism release that takes `response.say` and `response.interruptible`.
+Older releases refuse them, so the SDK sends each only when you set it.
+
+`ReplyOptions::say(...)` has Prism speak your words without new caller input,
+such as a notice before a transfer. `.interruptible(false)` keeps the caller
+from cutting the reply off.
+
+```rust,no_run
+use rimelabs_sdk::{RealtimeSession, ReplyOptions};
+
+async fn announce_transfer(session: &RealtimeSession) -> Result<(), rimelabs_sdk::Error> {
+    let options = ReplyOptions::default()
+        .say("I'm transferring you to billing now.")
+        .interruptible(false);
+    session.request_reply(options).await?;
+    Ok(())
+}
+```
+
+Prism says the words as written, without the model, after normalizing them as
+a reply. Set `say` or `instruction`, not both, and don't pair `say` with
+`tool_call`, because the model writes a tool's report. These return
+`ErrorKind::Input`, and the SDK sends nothing. `interruptible` works with
+`instruction` too, or with neither. Set to false, the reply plays to its end,
+Prism answers what the caller said once it has played, and the conversation
+runner keeps playing it when the caller speaks. With `client_ends_turns(true)`,
+Prism refuses it with `invalid_instruction`, because starting a turn cuts any
+reply off.
+
 ## History excluded from a reply
 
-Available in the next SDK release. `RealtimeEvent::ResponseEnded` includes
-`truncation: Option<ResponseTruncation>`, with `items_left_out` and optional
-`first_kept_item_id`. It exposes `response.prism_truncation` through session events
-and conversation callbacks. The count refers to items excluded from this reply's
-prompt, not turns or items deleted from history. Already hidden items do not count.
-The first ID is None when no item from before this turn was retained.
+`RealtimeEvent::ResponseEnded` includes `truncation:
+Option<ResponseTruncation>`, with `items_left_out` and optional
+`first_kept_item_id`. It exposes `response.prism_truncation` through session
+events and conversation callbacks. The count refers to items excluded from this
+reply's prompt, not turns or items deleted from history. Already hidden items do
+not count. The first ID is None when no item from before this turn was retained.
 
 A None summary means the server reports no exclusions or the information is
 unavailable, including older servers or a reply that ended before usage was counted.
@@ -781,24 +1074,55 @@ summary. Add `truncation` or `..` to patterns that list every variant field.
 
 ## Additional Prism settings and speech review
 
-These interfaces are unreleased. Speed, server version, and removal of the
-4,000-character text cap work with image `20261104`. The review hook, interrupt
-phrases, minimum silence, cumulative transcripts, and event timestamps need a
-supporting Prism image. New settings are omitted unless supplied. A refusal is
-returned without removing the requested setting or reconnecting automatically.
+Speed, server version, and removal of the 4,000-character text cap work with
+image `20261104`. The review hook, interrupt phrases, minimum silence,
+cumulative transcripts, and event timestamps need a supporting Prism image. New
+settings are omitted unless supplied. A refusal is returned without removing the
+requested setting or reconnecting automatically.
 
 Use `.speed(1.1)` on `RealtimeConnectOptions` or `RealtimeUpdateOptions` to set
 the speech speed multiplier for subsequent replies. Prism accepts 0.85 through
 1.3. `session.info().speed` reports the confirmed value when supplied by the
 server. `session.info().version` is an opaque release or commit string.
 
+Use `.reasoning_effort(ReasoningEffort::Low)` on `RealtimeConnectOptions` or
+`RealtimeUpdateOptions` to set the model's thinking budget before each reply:
+`ReasoningEffort::None`, `Low`, `Medium`, or `Max`. A new session starts at
+`ReasoningEffort::None`, and an update without the option keeps the current
+value. A change applies from the next reply, and a reply under way keeps its
+effort. A model without thinking support accepts every valid effort and ignores
+it. In `session.info().reasoning_effort`, `Some(ReasoningEffort::None)` confirms
+that thinking is off, `Some(ReasoningEffort::Unknown)` is a value this SDK does not
+know, and `Option::None` means the last `session.updated` omitted the field, even
+if Prism reported an effort earlier. Prism `20261210` is the first release that
+accepts the effort. Don't set the option when connecting to an older Prism
+server: sending any effort, `None` included, makes that server reject the update
+with `invalid_client_event`.
+
 `TurnDetection` adds `interrupt_min_words`, `interrupt_phrases`,
 `acknowledgment_phrases`, and `end_of_turn_min_silence_ms`. All are optional.
-`RealtimeUpdateOptions::turn_detection(TurnDetectionUpdate { ... })` changes
-the three interrupt settings. Empty phrase lists clear them. Minimum silence
+`RealtimeUpdateOptions::turn_detection(TurnDetectionUpdate::default().with_interrupt_min_words(2))`
+changes the three interrupt settings. Empty phrase lists clear them. Minimum silence
 is fixed at connection and must be less than the maximum silence. The server
 applies phrase matching and rejects invalid combinations. Active replies retain
 their earlier settings.
+
+Leave `end_of_turn_min_silence_ms` as `None` with eagerness `auto` to let Prism
+adjust the minimum silence during the call, from 0 through 900 ms. It waits
+longer after the caller keeps talking just after Prism ends their turn, and
+shorter after several turns without that. Setting a value, including 0, fixes it
+for the call. `session.info().end_of_turn_min_silence_ms` is `None` unless you
+set it; each `SpeechStopped` event's `end_of_turn_min_silence_ms` reports the
+value in force.
+
+`ResponseEnded`'s `reason` is Prism's value as sent. `max_output_tokens` and
+`audio_cut` mean a completed reply is shorter than the model's text: the output
+limit cut the text, or speech stopped before the text ended and the text,
+transcript, and history keep only the words spoken. `review_stopped` and
+`review_timeout` end a reviewed reply as `cancelled`. Prism adds new values over
+time. Response end reasons and error codes arrive as sent, so handle values you
+do not recognize. A status or speech end reason the SDK does not know arrives as
+`unknown`.
 
 `SessionEvent.server_time_ms` is the server send time in Unix milliseconds,
 when available. It is `None` for synthetic SDK events and old server messages.
@@ -841,10 +1165,8 @@ A timeout's `RealtimeFault` has scope `"review"`, `review_id`, and `response_id`
 It does not itself mean the response failed: `Speak` and `Say` can still
 complete it. Read `RealtimeEvent::ResponseEnded` for the outcome.
 
-This is a breaking Rust interface change. Add `..TurnDetection::default()` to
-input literals. Add `transcript: None` to constructed `TranscriptDelta` values,
-or `..` to patterns that do not use the new field. Add `server_time_ms: None` to
-constructed `SessionEvent` values. Constructed `SessionInfo` values must supply
-the new optional fields as well. Add `review_id: None` to constructed
-`RealtimeFault` values. Existing consumers that only read these values
-can keep their current behavior.
+Add `..TurnDetection::default()` to input literals. Build `SessionEvent`,
+`SessionInfo`, `RealtimeFault`, and transcript events with their constructors,
+as described under the upgrade notes above; struct literals of these types do
+not compile because they are non-exhaustive. Consumers that only read these
+values need `..` in patterns that do not list every field.

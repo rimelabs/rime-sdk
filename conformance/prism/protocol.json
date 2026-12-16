@@ -464,6 +464,156 @@
     "invalid": true
   },
   {
+    "name": "speech minimum silence",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "prism_end_reason": "semantic",
+      "end_of_turn_min_silence_ms": 300
+    },
+    "expected_kind": "speech.stopped",
+    "expected_min_silence_ms": 300
+  },
+  {
+    "name": "zero speech minimum silence",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "prism_end_reason": "semantic",
+      "end_of_turn_min_silence_ms": 0
+    },
+    "expected_kind": "speech.stopped",
+    "expected_min_silence_ms": 0
+  },
+  {
+    "name": "absent speech minimum silence",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "prism_end_reason": "semantic"
+    },
+    "expected_kind": "speech.stopped",
+    "expected_min_silence_ms": null
+  },
+  {
+    "name": "speech minimum silence above range",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "end_of_turn_min_silence_ms": 5001
+    },
+    "invalid": true
+  },
+  {
+    "name": "negative speech minimum silence",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "end_of_turn_min_silence_ms": -1
+    },
+    "invalid": true
+  },
+  {
+    "name": "fractional speech minimum silence",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "end_of_turn_min_silence_ms": 300.5
+    },
+    "invalid": true
+  },
+  {
+    "name": "null speech minimum silence",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "end_of_turn_min_silence_ms": null
+    },
+    "invalid": true
+  },
+  {
+    "name": "nonnumeric speech minimum silence",
+    "event": {
+      "type": "input_audio_buffer.speech_stopped",
+      "item_id": "speech",
+      "audio_end_ms": 50,
+      "end_of_turn_min_silence_ms": "300"
+    },
+    "invalid": true
+  },
+  {
+    "name": "response cut at its most output tokens",
+    "event": {
+      "type": "response.done",
+      "response": {
+        "id": "reply-1",
+        "status": "completed",
+        "status_details": {"type": "completed", "reason": "max_output_tokens"}
+      }
+    },
+    "expected_kind": "response.ended",
+    "expected_reason": "max_output_tokens"
+  },
+  {
+    "name": "response speech cut before its text ended",
+    "event": {
+      "type": "response.done",
+      "response": {
+        "id": "reply-1",
+        "status": "completed",
+        "status_details": {"type": "completed", "reason": "audio_cut"}
+      }
+    },
+    "expected_kind": "response.ended",
+    "expected_reason": "audio_cut"
+  },
+  {
+    "name": "response stopped by review",
+    "event": {
+      "type": "response.done",
+      "response": {
+        "id": "reply-1",
+        "status": "cancelled",
+        "status_details": {"type": "cancelled", "reason": "review_stopped"}
+      }
+    },
+    "expected_kind": "response.ended",
+    "expected_reason": "review_stopped"
+  },
+  {
+    "name": "response stopped by review timeout",
+    "event": {
+      "type": "response.done",
+      "response": {
+        "id": "reply-1",
+        "status": "cancelled",
+        "status_details": {"type": "cancelled", "reason": "review_timeout"}
+      }
+    },
+    "expected_kind": "response.ended",
+    "expected_reason": "review_timeout"
+  },
+  {
+    "name": "future response end reason",
+    "event": {
+      "type": "response.done",
+      "response": {
+        "id": "reply-1",
+        "status": "completed",
+        "status_details": {"type": "completed", "reason": "future_reason"}
+      }
+    },
+    "expected_kind": "response.ended",
+    "expected_reason": "future_reason"
+  },
+  {
     "name": "metadata array",
     "event": {
       "type": "response.created",
@@ -901,17 +1051,6 @@
       "response_id": "reply-1",
       "item_id": "message-1",
       "output_index": 0
-    },
-    "invalid": true
-  },
-  {
-    "name": "session timing: null turn detection",
-    "event": {
-      "type": "session.updated",
-      "session": {
-        "id": "session-1",
-        "turn_detection": null
-      }
     },
     "invalid": true
   },
@@ -2273,5 +2412,757 @@
       }
     },
     "invalid": true
+  },
+  {
+    "name": "client commit speech end reason",
+    "event": { "type": "input_audio_buffer.speech_stopped", "item_id": "speech", "audio_end_ms": 50, "prism_end_reason": "client_commit" },
+    "expected_kind": "speech.stopped"
+  },
+  {
+    "name": "client-ended turns on session update",
+    "event": { "type": "session.updated", "session": { "id": "session-1", "turn_detection": null, "prism_effective_interrupt_response": false } },
+    "expected_kind": "session.updated"
+  },
+  {
+    "name": "session added lines on creation",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "text",
+          "text": "Sorry, go ahead."
+        },
+        "empty_reply": {
+          "type": "none"
+        }
+      }
+    },
+    "expected_kind": "session.created",
+    "expected_barge_in_opener": {
+      "type": "text",
+      "text": "Sorry, go ahead."
+    },
+    "expected_empty_reply": {
+      "type": "none"
+    }
+  },
+  {
+    "name": "session added lines on update",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "none"
+        },
+        "empty_reply": {
+          "type": "text",
+          "text": "Sorry, I missed that."
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "none"
+    },
+    "expected_empty_reply": {
+      "type": "text",
+      "text": "Sorry, I missed that."
+    }
+  },
+  {
+    "name": "session added lines omitted by older servers read as auto",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "auto"
+    },
+    "expected_empty_reply": {
+      "type": "auto"
+    }
+  },
+  {
+    "name": "session added line with a future type",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "instructions",
+          "instructions": "Apologize briefly."
+        },
+        "empty_reply": {
+          "type": "auto"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "unknown"
+    },
+    "expected_empty_reply": {
+      "type": "auto"
+    }
+  },
+  {
+    "name": "session added line keeps known fields beside future ones",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "text",
+          "text": "Sorry, go ahead.",
+          "future_server_field": true
+        },
+        "empty_reply": {
+          "type": "none",
+          "future_server_field": true
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_barge_in_opener": {
+      "type": "text",
+      "text": "Sorry, go ahead."
+    },
+    "expected_empty_reply": {
+      "type": "none"
+    }
+  },
+  {
+    "name": "null session added line",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "string session added line",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "empty_reply": "none"
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session added line without a type",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "empty_reply": {
+          "text": "Sorry?"
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session added line with a nonstring type",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": 1
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session text added line without text",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "barge_in_opener": {
+          "type": "text"
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session text added line with nonstring text",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "empty_reply": {
+          "type": "text",
+          "text": 1
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session context terms and custom lexicon on creation",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "context_terms": [
+          "Skyvale",
+          "Doctor Chen"
+        ],
+        "custom_lexicon": [
+          {
+            "spelling": "kubectl",
+            "pronunciation": "\" k u b . k @ n . % t r\\ oU l"
+          }
+        ]
+      }
+    },
+    "expected_kind": "session.created",
+    "expected_context_terms": [
+      "Skyvale",
+      "Doctor Chen"
+    ],
+    "expected_custom_lexicon": [
+      {
+        "spelling": "kubectl",
+        "pronunciation": "\" k u b . k @ n . % t r\\ oU l"
+      }
+    ]
+  },
+  {
+    "name": "session context terms and custom lexicon on update",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "context_terms": [
+          "Skyvale"
+        ],
+        "custom_lexicon": [
+          {
+            "spelling": "kubectl",
+            "pronunciation": "\" k u b . k @ n . % t r\\ oU l"
+          }
+        ]
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_context_terms": [
+      "Skyvale"
+    ],
+    "expected_custom_lexicon": [
+      {
+        "spelling": "kubectl",
+        "pronunciation": "\" k u b . k @ n . % t r\\ oU l"
+      }
+    ]
+  },
+  {
+    "name": "session context terms and custom lexicon cleared",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "context_terms": [],
+        "custom_lexicon": []
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_context_terms": [],
+    "expected_custom_lexicon": []
+  },
+  {
+    "name": "session context terms and custom lexicon omitted by older servers",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_context_terms": null,
+    "expected_custom_lexicon": null
+  },
+  {
+    "name": "session lexicon entry keeps known fields from future server objects",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "custom_lexicon": [
+          {
+            "spelling": "kubectl",
+            "pronunciation": "\" k u b . k @ n . % t r\\ oU l",
+            "future_server_field": true
+          }
+        ]
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_custom_lexicon": [
+      {
+        "spelling": "kubectl",
+        "pronunciation": "\" k u b . k @ n . % t r\\ oU l"
+      }
+    ]
+  },
+  {
+    "name": "null session context terms",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "context_terms": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "string session context terms",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "context_terms": "Skyvale"
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "nonstring session context term",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "context_terms": [
+          "Skyvale",
+          1
+        ]
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "null session custom lexicon",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "custom_lexicon": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "nonobject session lexicon entry",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "custom_lexicon": [
+          "kubectl"
+        ]
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session lexicon entry without a pronunciation",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "custom_lexicon": [
+          {
+            "spelling": "kubectl"
+          }
+        ]
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session lexicon entry with a nonstring spelling",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "custom_lexicon": [
+          {
+            "spelling": 1,
+            "pronunciation": "k"
+          }
+        ]
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session reasoning: an effort this SDK does not know",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": {
+          "effort": "turbo"
+        }
+      }
+    },
+    "expected_kind": "session.updated"
+  },
+  {
+    "name": "session reasoning: null",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session reasoning: nonobject",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": [
+          "low"
+        ]
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session reasoning: missing effort",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": {}
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session reasoning: nonstring effort",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "reasoning": {
+          "effort": 1
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session idle timeout after silence prompts",
+    "event": {
+      "type": "session.idle_timeout",
+      "reason": "silence_prompts",
+      "idle_timeout_s": 15
+    },
+    "expected_kind": "session.idle_timeout",
+    "expected_idle_timeout_s": 15,
+    "expected_idle_reason": "silence_prompts"
+  },
+  {
+    "name": "greeting response cause",
+    "event": {
+      "type": "response.created",
+      "response": {
+        "id": "reply-1",
+        "metadata": {
+          "prism_cause": "greeting"
+        }
+      }
+    },
+    "expected_kind": "response.started",
+    "expected_cause": "greeting"
+  },
+  {
+    "name": "silence prompt response cause",
+    "event": {
+      "type": "response.created",
+      "response": {
+        "id": "reply-2",
+        "metadata": {
+          "prism_cause": "silence_prompt",
+          "prism_instruction_item_id": "item-4"
+        }
+      }
+    },
+    "expected_kind": "response.started",
+    "expected_cause": "silence_prompt",
+    "expected_instruction_item_id": "item-4"
+  },
+  {
+    "name": "future response cause",
+    "event": {
+      "type": "response.created",
+      "response": {
+        "id": "reply-3",
+        "metadata": {
+          "prism_cause": "future_cause"
+        }
+      }
+    },
+    "expected_kind": "response.started",
+    "expected_cause": "unknown"
+  },
+  {
+    "name": "session greeting and silence prompts",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "text": "This call is recorded.",
+          "interruptible": false
+        },
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "instruction": "Ask if the caller is still there."
+            },
+            {
+              "text": "Goodbye."
+            }
+          ],
+          "then": "end"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_greeting": {
+      "text": "This call is recorded.",
+      "interruptible": false
+    },
+    "expected_silence_prompts": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "instruction": "Ask if the caller is still there."
+        },
+        {
+          "text": "Goodbye."
+        }
+      ],
+      "then": "end"
+    }
+  },
+  {
+    "name": "session greeting without interruptible leaves it unset",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "instruction": "Greet the caller."
+        }
+      }
+    },
+    "expected_kind": "session.created",
+    "expected_greeting": {
+      "instruction": "Greet the caller."
+    },
+    "expected_silence_prompts": null
+  },
+  {
+    "name": "session greeting rejects neither text nor instruction",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "interruptible": false
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session greeting rejects a null interruptible",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "text": "Hi.",
+          "interruptible": null
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session without greeting or silence prompts",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_greeting": null,
+    "expected_silence_prompts": null
+  },
+  {
+    "name": "session greeting rejects text with an instruction",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "greeting": {
+          "text": "Hi.",
+          "instruction": "Greet."
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session silence prompts reject a nonobject prompt",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            "Hello?"
+          ],
+          "then": "wait"
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session silence prompts without then leave it unset",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "text": "Hello?"
+            }
+          ]
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ]
+    }
+  },
+  {
+    "name": "session silence prompts report an unknown then",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "text": "Hello?"
+            }
+          ],
+          "then": "later"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": {
+      "after_ms": 15000,
+      "prompts": [
+        {
+          "text": "Hello?"
+        }
+      ],
+      "then": "unknown"
+    }
+  },
+  {
+    "name": "session silence prompts reject a then that is not a string",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 15000,
+          "prompts": [
+            {
+              "text": "Hello?"
+            }
+          ],
+          "then": 1
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session silence prompts keep limits that Prism owns",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": {
+          "after_ms": 90000,
+          "prompts": [
+            {"text": "1"}, {"text": "2"}, {"text": "3"},
+            {"text": "4"}, {"text": "5"}, {"text": "6"}
+          ],
+          "then": "wait"
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": {
+      "after_ms": 90000,
+      "prompts": [
+        {"text": "1"}, {"text": "2"}, {"text": "3"},
+        {"text": "4"}, {"text": "5"}, {"text": "6"}
+      ],
+      "then": "wait"
+    }
+  },
+  {
+    "name": "session silence prompts null means none",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "silence_prompts": null
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_silence_prompts": null
   }
 ]

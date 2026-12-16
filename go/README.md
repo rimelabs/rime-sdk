@@ -283,8 +283,8 @@ Pass these fields in `rime.TranscriptionOptions`.
 
 | Option | Purpose and values | Required | Default |
 | --- | --- | --- | --- |
-| `Language` | Spoken BCP-47 language tag, such as `"en"` or `"es"`; passed to the service. | Yes | None; no automatic detection. |
-| `Mode` | `rime.TranscriptionWritten` normalizes written text; `rime.TranscriptionVerbatim` prefers spoken wording. | No | `TranscriptionWritten` when empty. |
+| `Language` | Spoken BCP-47 language tag from the 13-language [STT catalog](https://docs.rime.ai/docs/stt/recognition#language) (such as `"en"` or `"es"`); passed unchanged to the service. | Yes | None; no SDK automatic detection. |
+| `Mode` | `rime.TranscriptionWritten` normalizes written text; `rime.TranscriptionVerbatim` prefers spoken wording (not supported for Indonesian `"id"`). | No | `TranscriptionWritten` when empty. |
 | `ContextTerms` | `[]string` recognition hints, such as `[]string{"Rime"}`; hints do not force a match. | No | Empty slice. |
 | `InputFormat` | `rime.PCMFormat{SampleRate: 16000, Channels: 1}`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. | No | 16 kHz mono PCM16; zero fields select these defaults. |
 | `Timeout` | `*time.Duration` overall budget, including source/consumer pauses; `nil` or a pointer to zero disables it. Negative values are invalid. | No | `nil`; independent of the client timeout. |
@@ -377,6 +377,25 @@ all its operations. Sources must honor their context; the SDK cannot stop a
 blocked source function. Connection, acceptance, and completion limits still
 apply when the overall timeout is disabled.
 
+## Compatibility
+
+Releases list every breaking change under **⚠ BREAKING CHANGES** in the
+changelog, with migration steps: a removed or renamed name, a changed
+signature or return type, a changed error, or different behavior. The
+additions below are not breaking changes. Write code that accepts them:
+
+- Exported structs can gain fields. Use keyed struct literals, such as
+  `rime.Config{APIKey: key}`; positional literals stop compiling when a field
+  is added. `go vet` reports unkeyed literals of imported structs.
+- `RealtimeEvent`, `PlaybackReport`, `TranscriptionUpdate`, `ReviewDecision` and
+  `ReviewTimeout` can gain types. Give a type switch on them a `default` case.
+- String values, such as `SpeechStopped.EndReason`, can gain values.
+
+Interfaces you implement, `ConversationSource`, `ConversationOutput` and
+`ConversationPlayback`, never gain methods. A new capability arrives as a
+separate interface that the SDK detects on your value. Functions do not gain
+parameters; new options are struct fields.
+
 ## Help and licenses
 
 See the [examples](https://github.com/rimelabs/rime-sdk/tree/main/go/examples)
@@ -416,9 +435,7 @@ Handshake errors include the HTTP status, the server request ID when supplied,
 and a short server explanation when available. Missing or invalid error bodies
 use a default message. The SDK does not retry the connection automatically.
 
-Prism is available from `v0.1.0-alpha.11`. Request IDs, reply labels, session updates,
-`RealtimeFault.Retryable()`, and `ErrRealtime` are pending the next release.
-Use this checkout for those APIs.
+Prism is available from `v0.1.0-alpha.11`.
 
 When you upgrade from alpha.11, check `errors.Is(err, rime.ErrRealtime)` for
 service faults. Connection and protocol failures still use `ErrStream`.
@@ -459,6 +476,51 @@ limit of 1000 to 10000 milliseconds. `PrismFiller` selects `none`, `text`, or
 valid, nonblank UTF-8 with at most 500 Unicode scalar values. Omit these settings
 to use server defaults. `session.Info()` returns a copy of the effective published
 settings.
+
+### Client-ended turns
+
+With `ClientEndsTurns: true`, Prism detects no turns. Your application starts
+and ends each user turn, for example with a push-to-talk button, and asks for
+each reply itself.
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{ClientEndsTurns: true})
+if err != nil { return err }
+defer session.Close()
+if err := session.StartTurn(ctx); err != nil { return err } // The button goes down.
+// Send the caller's audio with session.SendAudio, as usual.
+if err := session.EndTurn(ctx); err != nil { return err } // The button goes up.
+if _, err := session.ReplyToTurns(ctx); err != nil { return err } // Ask for the reply.
+```
+
+- `StartTurn` starts the turn. Audio sent before it is not part of the turn.
+  Prism announces the turn with `SpeechStarted` and cuts off any reply, so stop
+  playback and report what the caller heard, as for any interruption.
+  `ConversationRunner` does this for you.
+- `EndTurn` ends the turn at the audio sent so far and returns once Prism
+  commits it. Prism does not reply on its own. A turn longer than 55 s keeps
+  its last 55 s.
+- `ReplyToTurns` asks for the reply. It answers every turn ended since the last
+  reply. It first waits until the last reply has ended and finished playing, for
+  at most the `Ready` timeout, then returns an error matching `ErrTimeout`. Each
+  call asks for a reply, so two calls get two replies. `ReplyToTurnsWithOptions`
+  adds labels for this reply.
+- Without `StartTurn`, the turn is the audio since the last `EndTurn` or
+  `ClearAudio`. Prism does not announce it, send transcript deltas for it, or
+  stop a reply. Stop a reply yourself with `Cancel` and `ReportPlayback`.
+
+If Prism refuses the turn, `EndTurn` returns an error carrying a
+`*RealtimeFault`. A press under 100 ms is refused with
+`input_audio_buffer_commit_empty`: nothing is committed, so don't ask for a
+reply. `StartTurn` gets no acknowledgment.
+
+The setting is fixed for the session. With it, `Connect` returns an error
+matching `ErrInput` for `TurnDetection` or a false `InterruptOnSpeech`, and
+`Update` returns one for any `TurnDetection` or `InterruptOnSpeech`.
+`session.Info().ClientEndsTurns` is true once Prism confirms it, and
+`InterruptOnSpeech` is false, because speech alone interrupts nothing.
+`EndTurn` also works without this setting: it ends the turn under way and
+returns once sent, and Prism replies as usual.
 
 ### Update session settings
 
@@ -541,7 +603,7 @@ their request shape, and replies to speech use session labels.
 | `SendText` | Wait for admission, add a typed turn, and return its response reference. |
 | `SendTextWithOptions` | Send a typed turn with labels for this reply. |
 | `AddMessage` | Add user or assistant history without a reply. |
-| `RequestReply` | Request a proactive reply, with optional instructions or a recorded tool call. |
+| `RequestReply` | Request a proactive reply, with optional instructions, words to say, or a recorded tool call. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `RequestReplyWithOptions` | Request a proactive reply with labels for this reply. |
 | `SubmitToolResult` | Record an application result. The same result can be submitted again; a changed result fails. |
 | `ContinueReply` | Wait for the latest tool response and all its results, then request continuation. |
@@ -550,6 +612,9 @@ their request shape, and replies to speech use session labels.
 | `Cancel` | Cancel a retained response. |
 | `SetResponseMetadata` | Replace the labels for later replies once Prism confirms. |
 | `SendAudio` / `ClearAudio` | Convert input PCM or clear the input buffer. |
+| `StartTurn` / `EndTurn` | Start or end the user's turn; see [Client-ended turns](#client-ended-turns). |
+| `ReplyToTurns` | Ask for the reply to the turns you ended, with `ClientEndsTurns`. |
+| `ReplyToTurnsWithOptions` | Ask for that reply with labels for this reply. |
 | `ReportPlayback` | Report measured device playback completion or interruption. |
 | `Recv` | Read one typed event; normal closure returns `io.EOF`. |
 | `Close` | Stop the session and wait for cleanup. |
@@ -666,6 +731,83 @@ responses, 128 tools or outputs per response, and 256 queued events. Incoming me
 `ErrResourceLimit`. Known malformed events fail the session. Unknown events and
 fields are ignored; unknown enum values become `unknown`.
 
+### Context terms and custom lexicon
+
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when it is not `nil`.
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
+    ContextTerms: []string{"Skyvale", "Doctor Chen"},
+    CustomLexicon: []rime.PronunciationEntry{
+        {Spelling: "kubectl", Pronunciation: `" k u b . k @ n . % t r\ oU l`},
+    },
+})
+if err != nil {
+    return err
+}
+info, err := session.Update(ctx, rime.RealtimeUpdateOptions{ContextTerms: []string{"Velkora"}})
+if err != nil {
+    return err
+}
+fmt.Println(info.ContextTerms) // [Velkora]
+```
+
+`ContextTerms` are words and phrases speech-to-text favors in the caller's
+turns, under the rules of STT's `ContextTerms`: joined with `", "`, they take at
+most 1024 bytes. `CustomLexicon` says how replies pronounce a word or phrase, as
+Coda's custom lexicon takes it: at most 500 entries with X-SAMPA pronunciations.
+Prism checks these rules. A refusal returns a `*RealtimeFault` with code
+`invalid_client_event` for a limit, or `invalid_session` for an ill-formed
+pronunciation or one the deployment cannot say, and the update changes nothing.
+
+A supplied slice replaces the whole list; a non-nil empty slice clears it.
+`SessionInfo.ContextTerms` and `SessionInfo.CustomLexicon` are the lists Prism
+confirmed, empty but not `nil` when cleared, and `nil` on a server that does not
+publish them.
+
+### Barge-in opener and empty reply
+
+Prism adds two lines of its own to a spoken reply: an opener after the caller
+cut the previous reply off, such as "Hmm.", and a fallback when the model wrote
+nothing and called no tool, such as "Sorry, could you say that again?".
+`BargeInOpener` and `EmptyReply` choose each one with an `AddedLineSetting`:
+
+| `Type` | Line |
+| --- | --- |
+| `"auto"` | Prism's line, in the session's language. The default. |
+| `"text"` | `Text`, said as given: nonblank, at most 500 Unicode scalar values. |
+| `"none"` | No line. An empty reply completes with empty text and no audio. |
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
+    BargeInOpener: &rime.AddedLineSetting{Type: "text", Text: "Sorry, go ahead."},
+    EmptyReply:    &rime.AddedLineSetting{Type: "none"},
+})
+if err != nil {
+    return err
+}
+info, err := session.Update(ctx, rime.RealtimeUpdateOptions{
+    EmptyReply: &rime.AddedLineSetting{Type: "text", Text: "Sorry, I missed that."},
+})
+if err != nil {
+    return err
+}
+fmt.Println(info.EmptyReply.Text) // Sorry, I missed that.
+```
+
+A reply keeps the settings in force when it starts. After a barge-in with
+`EmptyReply` `"none"`, an empty reply says only the opener, which is spoken
+before the reply is known to be empty.
+
+Needs a Prism release that takes these fields. Older releases refuse them with
+`invalid_client_event`, so the SDK sends each only when it is not `nil`. Prism
+also refuses a bad setting with `invalid_client_event`, and the update changes
+nothing; the SDK checks the same rules first and returns `ErrInput`.
+`SessionInfo.BargeInOpener` and `SessionInfo.EmptyReply` are the settings Prism
+confirmed, `"auto"` on a server that does not publish them, and `"unknown"` for
+a type this SDK release does not recognize.
+
 ### Conversation runner and examples
 
 `ConversationRunner` accepts application-owned `ConversationSource` and
@@ -697,6 +839,7 @@ serializes `Open`, `Interrupt`, and `Stop`, while source reads run independently
 
 ```sh
 go run ./examples/realtime/typed
+go run ./examples/realtime/greeting
 go run ./examples/realtime/recorded utterance.pcm
 go run ./examples/realtime/tools
 go run ./examples/realtime/live 127.0.0.1:8766
@@ -719,12 +862,12 @@ protocol belongs to the example, not the SDK.
 
 ## Conversation history operations
 
-Available in the next SDK release. The Prism server must support history operations.
-Read history to obtain the items the next reply would see, in server order.
-Create messages with user, assistant, or system roles, past function calls, and
-function results. Creating an item does not start a reply or execute a tool.
-Prism enforces message text limits. Optional client item IDs have
-1 to 32 characters. Tool arguments and results preserve the supplied strings.
+The Prism server must support history operations. Read history to obtain the
+items the next reply would see, in server order. Create messages with user,
+assistant, or system roles, past function calls, and function results. Creating
+an item does not start a reply or execute a tool. Prism enforces message text
+limits. Optional client item IDs have 1 to 32 characters. Tool arguments and
+results preserve the supplied strings.
 
 Pass an empty string as the insertion anchor to append, use `root` to insert
 first, or give an item ID to insert after its whole turn. Results go after their
@@ -746,9 +889,9 @@ err = session.DeleteItem(ctx, item.ItemID())
 
 ## History truncation
 
-Available in the next SDK release. Set `truncation` at connection setup or during
-an existing session. Omit it to preserve compatibility with older Prism servers.
-The server must support truncation before you send this setting.
+Set `truncation` at connection setup or during an existing session. Omit it to
+preserve compatibility with older Prism servers. The server must support
+truncation before you send this setting.
 
 `auto` drops the oldest turns and retains 0.8 of the available history capacity.
 `disabled` keeps all history and reports `context_length_exceeded` when it no
@@ -763,10 +906,10 @@ session.Update(ctx, rime.RealtimeUpdateOptions{Truncation: &rime.Truncation{Mode
 
 ## Retained text after interruption
 
-Available in the next SDK release. `ItemTruncated` appears in `SessionEvent.Payload`
-through `Recv` and the conversation runner's `OnEvent` callback. Playback reporting
-does not wait for event consumption. It carries `ItemID`, `ContentIndex`,
-`AudioEndMS`, and `KeptText`.
+`ItemTruncated` appears in `SessionEvent.Payload` through `Recv` and the
+conversation runner's `OnEvent` callback. Playback reporting does not wait for
+event consumption. It carries `ItemID`, `ContentIndex`, `AudioEndMS`, and
+`KeptText`.
 
 `KeptText` points to the text retained in server history. An empty string means
 no words remain. A nil pointer means unavailable, including older servers and
@@ -788,16 +931,87 @@ if cut, ok := event.Payload.(rime.ItemTruncated); ok && cut.KeptText != nil {
 `ResponseEnded.Usage` holds input, output, and total token counts and the
 context window when Prism counted the reply. It is nil when no count is
 available. An idle session ends with `ErrTimeout`; use `errors.As` with
-`*RealtimeIdleTimeout` to read `IdleTimeoutS`.
+`*RealtimeIdleTimeout` to read `IdleTimeoutS` and `Reason`. `Reason` is
+`idle_timeout`, or `silence_prompts` after the last
+[silence prompt](#greeting-and-silence-prompts) with `SilencePromptsEnd`; then
+`IdleTimeoutS` is the silence before each prompt.
+
+## Greeting and silence prompts
+
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
+
+```go
+notice := false
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
+    Greeting: &rime.Greeting{Text: "This call is recorded. How can I help?", Interruptible: &notice},
+    SilencePrompts: &rime.SilencePrompts{AfterMS: 15000, Prompts: []rime.SpokenLine{
+        {Instruction: "Ask if the caller is still there."},
+        {Text: "I'll end the call now. Goodbye."},
+    }, Then: rime.SilencePromptsEnd},
+})
+```
+
+A line sets exactly one of `Text`, spoken as written after normalization, and
+`Instruction`, which the model follows to write it. The first `InputReady`
+comes after the greeting has played; its reply's `Cause` is `greeting`. Leave
+`Interruptible` nil to let the caller cut in. Set it to false for words the
+caller must hear: Prism answers what they say during the greeting after it ends,
+and the conversation runner keeps playing it. Only the connection sets the
+greeting.
+
+Silence prompts wait `AfterMS`, 5000 through 60000, then say the next of 1
+through 5 prompts; each reply's `Cause` is `silence_prompt`. The caller's speech,
+or a reply that is not a prompt or a tool continuation, starts them over.
+`SilencePromptsEnd` closes the call after the last prompt, so it should say
+goodbye; the default waits for the idle timeout.
+`RealtimeUpdateOptions.SilencePrompts` with different prompts replaces them and
+starts over, the same prompts change nothing, and `rime.SilencePromptsOff{}`
+turns them off. The SDK returns `ErrInput` for a line with both or neither
+field, and sends nothing. Prism owns the limits: it
+refuses an `AfterMS`, a number of prompts, or a `Then` outside them with
+`invalid_client_event`, and blank or overlong text with `invalid_session`.
+With `ClientEndsTurns`, Prism refuses silence prompts and a greeting that is not
+interruptible with `invalid_session`.
+`SessionInfo.Greeting` and `SessionInfo.SilencePrompts` hold what Prism
+confirmed, or nil when the session has none. A `Then` that this SDK release
+does not recognize is `"unknown"`.
+
+## Say a line in a reply
+
+Needs a Prism release that takes `response.say` and `response.interruptible`.
+Older releases refuse them, so the SDK sends each only when you set it.
+
+`ReplyOptions.Say` has Prism speak your words without new caller input, such as
+a notice before a transfer. `Interruptible` set to false keeps the caller from
+cutting the reply off.
+
+```go
+hold := false
+_, err = session.RequestReply(ctx, rime.ReplyOptions{
+    Say:           "I'm transferring you to billing now.",
+    Interruptible: &hold,
+})
+```
+
+Prism says `Say` as written, without the model, after normalizing it as a
+reply. Set `Say` or `Instruction`, not both, and don't pair `Say` with
+`ToolCall`, because the model writes a tool's report. The SDK returns
+`ErrInput` for these and sends nothing. `Interruptible` works with
+`Instruction` too, or with neither. Set to false, the reply plays to its end,
+Prism answers what the caller said once it has played, and the conversation
+runner keeps playing it when the caller speaks. With `ClientEndsTurns`, Prism
+refuses it with `invalid_instruction`, because starting a turn cuts any reply
+off.
 
 ## History excluded from a reply
 
-Available in the next SDK release. `ResponseEnded.Truncation` is an optional
-`*ResponseTruncation` with `ItemsLeftOut` and optional `*string` `FirstKeptItemID`.
-It exposes `response.prism_truncation` through `Recv` and `OnEvent`.
-The count refers to items excluded from this reply's prompt, not turns or items
-deleted from history. Already hidden items do not count. A nil first ID means
-no item from before this turn was retained.
+`ResponseEnded.Truncation` is an optional `*ResponseTruncation` with
+`ItemsLeftOut` and optional `*string` `FirstKeptItemID`. It exposes
+`response.prism_truncation` through `Recv` and `OnEvent`. The count refers to
+items excluded from this reply's prompt, not turns or items deleted from
+history. Already hidden items do not count. A nil first ID means no item from
+before this turn was retained.
 
 A nil summary means the server reports no exclusions or the information is
 unavailable, including older servers or a reply that ended before usage was counted.
@@ -814,10 +1028,9 @@ must include both `Truncation` and `Usage`, with nil for each when unavailable.
 
 ## Prism settings, event metadata, and review
 
-These interfaces are available in the next SDK release. New turn settings and
-review require a supporting Prism image. The default connection omits them and
-continues to work with older images. A requested feature is never silently removed
-when the server rejects it.
+New turn settings and review require a supporting Prism image. The default
+connection omits them and continues to work with older images. A requested
+feature is never silently removed when the server rejects it.
 
 ```go
 speed, words, silence := 1.1, 2, 800
@@ -837,11 +1050,41 @@ defer session.Close()
 ```
 
 `Speed` accepts a multiplier from 0.85 through 1.3. Set it in `RealtimeUpdateOptions`
-to change later replies. Mutable interrupt settings use
+to change later replies. `ReasoningEffort` sets the model's thinking budget before
+each reply: `ReasoningEffortNone`, `ReasoningEffortLow`, `ReasoningEffortMedium`, or
+`ReasoningEffortMax`. A new session starts at none, and a nil field in an update
+keeps the current value. A change applies from the next reply. A model without
+thinking support accepts every valid effort and ignores it.
+When Prism reports an effort this SDK does not know, `SessionInfo.ReasoningEffort`
+points to `ReasoningEffortUnknown`. Each `session.updated` replaces the value: one
+without the field sets the pointer to nil, even if Prism reported an effort earlier.
+Prism `20261210` is the first release that accepts the effort.
+Leave the field nil when connecting to an older Prism server: sending any effort,
+none included, makes that server reject the update with `invalid_client_event`.
+Mutable interrupt settings use
 `RealtimeUpdateOptions.TurnDetection`, a `*TurnDetectionUpdate`. A nil list leaves
 its setting unchanged; a non-nil empty list clears it. Minimum silence is fixed at
 connection. The server checks its relation to the maximum silence. Public settings
 change only after acknowledgment. An active reply keeps the rules it began with.
+
+Leave `EndOfTurnMinSilenceMS` nil with eagerness `auto` to let Prism adjust the
+minimum silence during the call, from 0 through 900 ms. It waits longer after the
+caller keeps talking just after Prism ends their turn, and shorter after several
+turns without that. Setting a value, including 0, fixes it for the call.
+`SessionInfo.EndOfTurnMinSilenceMS` is nil unless you set it; each
+`SpeechStopped.EndOfTurnMinSilenceMS` reports the value in force.
+
+Migration: `SpeechStopped` has a new field, so use keyed `SpeechStopped`
+struct literals. Existing unkeyed literals no longer compile.
+
+`ResponseEnded.Reason` is Prism's value as sent. `max_output_tokens` and
+`audio_cut` mean a completed reply is shorter than the model's text: the output
+limit cut the text, or speech stopped before the text ended and the text,
+transcript, and history keep only the words spoken. `review_stopped` and
+`review_timeout` end a reviewed reply as `cancelled`. Prism adds new values over
+time. Response end reasons and error codes arrive as sent, so handle values you
+do not recognize. A status or speech end reason the SDK does not know arrives as
+`unknown`.
 
 `SessionInfo` reports optional `Speed`, `Version`, `Review`, and applied turn
 settings. `Version` is an opaque release or commit string. It retains the last
