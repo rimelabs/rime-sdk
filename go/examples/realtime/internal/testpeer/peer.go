@@ -21,12 +21,13 @@ type Peer struct {
 	conn     chan *websocket.Conn
 	socket   *websocket.Conn
 	requests chan Object
+	updates  chan Object
 }
 
 func New(t *testing.T) *Peer {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	p := &Peer{t: t, ctx: ctx, conn: make(chan *websocket.Conn, 1), requests: make(chan Object, 128)}
+	p := &Peer{t: t, ctx: ctx, conn: make(chan *websocket.Conn, 1), requests: make(chan Object, 128), updates: make(chan Object, 16)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -52,6 +53,10 @@ func New(t *testing.T) *Peer {
 			if request["type"] == "session.update" {
 				send(Object{"type": "session.updated", "prism_request_event_id": request["event_id"], "session": Object{"id": "test-session"}})
 				send(Object{"type": "prism.typed_input.ready"})
+				select {
+				case p.updates <- request:
+				default:
+				}
 			} else {
 				select {
 				case p.requests <- request:
@@ -95,6 +100,19 @@ func (p *Peer) Next(kind string) Object {
 		return request
 	case <-p.ctx.Done():
 		p.t.Fatalf("example did not send %s", kind)
+		return nil
+	}
+}
+
+// Update returns the next session.update after the peer has answered it, so
+// events sent afterward reach the example after its settings took effect.
+func (p *Peer) Update() Object {
+	p.t.Helper()
+	select {
+	case request := <-p.updates:
+		return request
+	case <-p.ctx.Done():
+		p.t.Fatal("example did not send session.update")
 		return nil
 	}
 }

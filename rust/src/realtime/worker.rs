@@ -99,9 +99,7 @@ impl Worker {
                                 self.pending.push(command);
                             }
                         } else if event.kind == "session.idle_timeout" {
-                            let idle = RealtimeIdleTimeout {
-                                idle_timeout_s: event.idle_timeout_s.expect("validated idle timeout"),
-                            };
+                            let idle = event.idle_timeout.expect("validated idle timeout");
                             return Err(Error::new(ErrorKind::Timeout, idle.to_string()).caused_by(idle));
                         } else {
                             self.dispatch(event)?;

@@ -121,7 +121,7 @@ func TestRealtimeInterruptionPolicyHistoryAndDispatchCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	captured := (<-s.events).Payload.(ResponseStarted)
-	if captured.interruptOnSpeech == nil || *captured.interruptOnSpeech {
+	if captured.onSpeech != rtOnSpeechPlayOn {
 		t.Fatal("did not capture original false policy")
 	}
 	for i := uint64(0); i < 128; i++ {
@@ -131,7 +131,7 @@ func TestRealtimeInterruptionPolicyHistoryAndDispatchCapture(t *testing.T) {
 	if len(s.interruptionPolicies) != 128 {
 		t.Fatal(len(s.interruptionPolicies))
 	}
-	if *captured.interruptOnSpeech {
+	if captured.onSpeech != rtOnSpeechPlayOn {
 		t.Fatal("queued event changed after policy eviction")
 	}
 	if _, err := s.interruptionPolicy(&original); !errors.Is(err, ErrResourceLimit) {
@@ -162,14 +162,14 @@ func TestRealtimeResponseCapturesAcknowledgedPolicyBeforeWriterCompletion(t *tes
 		t.Fatal(err)
 	}
 	captured := (<-s.events).Payload.(ResponseStarted)
-	if captured.interruptOnSpeech == nil || *captured.interruptOnSpeech {
+	if captured.onSpeech != rtOnSpeechPlayOn {
 		t.Fatalf("new response captured stale policy: %+v", captured)
 	}
 }
 
 func TestRealtimeSpeechPolicySelectsLatestUnfinishedPlayback(t *testing.T) {
-	old := &rtPlayReply{interruptOnSpeech: false, ended: true, outputs: []*rtPlayOutput{{measured: false}}}
-	newest := &rtPlayReply{interruptOnSpeech: true, ended: true, outputs: []*rtPlayOutput{{measured: false}}}
+	old := &rtPlayReply{onSpeech: rtOnSpeechPlayOn, ended: true, outputs: []*rtPlayOutput{{measured: false}}}
+	newest := &rtPlayReply{onSpeech: rtOnSpeechCut, ended: true, outputs: []*rtPlayOutput{{measured: false}}}
 	replies := []*rtPlayReply{old, newest}
 	if !rtSpeechInterrupts(replies) {
 		t.Fatal("latest unmeasured playback did not control interruption")
@@ -238,5 +238,27 @@ func TestRealtimeLatestReplyPolicyControlsPlaybackBatch(t *testing.T) {
 				t.Fatal("runner did not stop")
 			}
 		})
+	}
+}
+
+// A reply requested with interruptible false is protected whatever its
+// settings revision says, so an unknown revision does not fail the session.
+func TestRealtimeProtectedReplyNeedsNoSettingsRevision(t *testing.T) {
+	s := &RealtimeSession{events: make(chan SessionEvent, 4)}
+	one := uint64(1)
+	s.setInfo(SessionInfo{InterruptOnSpeech: true, SettingsRevision: &one})
+	s.setInfo(SessionInfo{InterruptOnSpeech: false})
+	two := uint64(2)
+	if _, err := s.interruptionPolicy(&two); !errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("revision 2 should be unknown: %v", err)
+	}
+	command := &rtCommand{kind: "reply", expected: "response.started", id: "evt_1", submitted: true, uninterruptible: true, body: rtObject{"response": rtObject{"say": "One moment.", "interruptible": false}}}
+	w := rtWorker{s: s, initialized: true, sessionID: "session-1", pending: []*rtCommand{command}, responses: map[string]*rtResponse{}}
+	response := &rtWire{kind: "response.started", requestID: "evt_1", payload: ResponseStarted{Response: ResponseRef{"session-1", "protected"}, SettingsRevision: &two}}
+	if err := w.dispatch(response); err != nil {
+		t.Fatalf("a protected reply failed the session: %v", err)
+	}
+	if captured := (<-s.events).Payload.(ResponseStarted); captured.onSpeech != rtOnSpeechProtected {
+		t.Fatalf("captured %v, want protected", captured.onSpeech)
 	}
 }

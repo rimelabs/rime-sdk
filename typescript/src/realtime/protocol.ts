@@ -16,9 +16,18 @@ export interface TurnSettings {
   interrupt_phrases?: string[];
   acknowledgment_phrases?: string[];
 }
+/** A spoken line on the wire: exactly one of the two fields. */
+export type WireSpokenLine = { text: string } | { instruction: string };
+export interface WireSilencePrompts {
+  after_ms: number;
+  prompts: WireSpokenLine[];
+  then?: string;
+}
 export interface SessionSettings {
   speed?: number;
   reasoning?: { effort: t.ReasoningEffort };
+  greeting?: WireSpokenLine & { interruptible?: boolean };
+  silence_prompts?: WireSilencePrompts;
   prism_review?: {
     timeout_ms: number;
     on_timeout: "stop" | "speak" | "say";
@@ -67,6 +76,8 @@ export function requestMetadata(
 export interface SessionPatch {
   speed?: number;
   reasoning?: SessionSettings["reasoning"];
+  /** Null turns the silence prompts off. */
+  silence_prompts?: WireSilencePrompts | null;
   truncation?: SessionSettings["truncation"];
   voice?: string;
   instructions?: string;
@@ -91,6 +102,8 @@ export interface SessionView {
   emptyReply: t.AddedLineSettingInfo;
   contextTerms: readonly string[] | null;
   customLexicon: readonly PronunciationEntry[] | null;
+  greeting: t.Greeting | null;
+  silencePrompts: t.SilencePrompts | null;
   voice: string;
   interruptOnSpeech: boolean | null;
   toolResultTimeoutS: number | null;
@@ -130,6 +143,7 @@ export interface AudioCleared {
 export interface SessionIdleTimeout {
   kind: "session.idle_timeout";
   idleTimeoutS: number;
+  reason: "idle_timeout" | "silence_prompts";
 }
 export interface ResponseEnded extends t.ResponseEnded {
   drainToken: string | null;
@@ -441,6 +455,50 @@ function customLexicon(value: unknown): readonly PronunciationEntry[] {
     }),
   );
 }
+function receivedLine(value: unknown, field: string): t.SpokenLine {
+  const line = object(value, field);
+  if ((line.text === undefined) === (line.instruction === undefined))
+    invalid(field);
+  return Object.freeze(
+    line.text === undefined
+      ? { instruction: string(line.instruction, `${field}.instruction`) }
+      : { text: string(line.text, `${field}.text`) },
+  );
+}
+function receivedGreeting(value: unknown): t.Greeting {
+  const greeting = object(value, "session.greeting");
+  // Prism fills in interruptible. The SDK holds no default, so an absent one
+  // stays absent; null is refused.
+  const { interruptible } = greeting;
+  if (interruptible !== undefined && typeof interruptible !== "boolean")
+    invalid("session.greeting.interruptible");
+  return Object.freeze({
+    ...receivedLine(greeting, "session.greeting"),
+    ...(interruptible === undefined ? {} : { interruptible }),
+  });
+}
+function receivedSilencePrompts(value: unknown): t.SilencePrompts {
+  const view = object(value, "session.silence_prompts");
+  const prompts = view.prompts;
+  if (!Array.isArray(prompts)) invalid("session.silence_prompts.prompts");
+  // Prism fills in then. The SDK holds no default, so an absent one stays
+  // absent.
+  const then =
+    view.then === undefined
+      ? undefined
+      : string(view.then, "session.silence_prompts.then");
+  return Object.freeze({
+    afterMs: integer(view.after_ms, "session.silence_prompts.after_ms"),
+    prompts: Object.freeze(
+      (prompts as unknown[]).map((line) =>
+        receivedLine(line, "session.silence_prompts.prompts"),
+      ),
+    ),
+    ...(then === undefined
+      ? {}
+      : { then: then === "wait" || then === "end" ? then : "unknown" }),
+  });
+}
 function session(value: unknown): SessionView {
   const view = object(value, "session");
   // turn_detection null: the client ends every turn, and there is no detection to report.
@@ -555,6 +613,13 @@ function session(value: unknown): SessionView {
       view.custom_lexicon === undefined
         ? null
         : customLexicon(view.custom_lexicon),
+    greeting:
+      view.greeting === undefined ? null : receivedGreeting(view.greeting),
+    // An off update leaves the prompts absent; null means the same.
+    silencePrompts:
+      view.silence_prompts === undefined || view.silence_prompts === null
+        ? null
+        : receivedSilencePrompts(view.silence_prompts),
     voice: view.voice === undefined ? "" : string(view.voice, "session.voice"),
     interruptOnSpeech: interrupt ?? null,
     turnDetection: Object.freeze({
@@ -712,10 +777,12 @@ function decodeValue(
       payload = { kind: "item.deleted", itemId: id(event.item_id, "item_id") };
       break;
     case "session.idle_timeout": {
-      if (event.reason !== "idle_timeout") return invalid("reason");
+      const reason = event.reason;
+      if (reason !== "idle_timeout" && reason !== "silence_prompts")
+        return invalid("reason");
       const timeout = duration(event.idle_timeout_s, "idle_timeout_s");
       if (timeout === null || timeout < 1) return invalid("idle_timeout_s");
-      payload = { kind: "session.idle_timeout", idleTimeoutS: timeout };
+      payload = { kind: "session.idle_timeout", idleTimeoutS: timeout, reason };
       break;
     }
     case "input_audio_buffer.cleared":
@@ -852,8 +919,10 @@ function decodeValue(
               ? "text"
               : cause === "tool_continuation"
                 ? "tools"
-                : cause === "proactive"
-                  ? "proactive"
+                : cause === "proactive" ||
+                    cause === "greeting" ||
+                    cause === "silence_prompt"
+                  ? cause
                   : "unknown",
         parent: parent === null ? null : ref(parent),
         inputItemId,

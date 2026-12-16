@@ -135,17 +135,27 @@ pub struct RealtimeSession {
     commands: mpsc::Sender<Command>,
     events: Arc<Mutex<Option<RealtimeEvents>>>,
     info: Arc<Mutex<Option<SessionInfo>>>,
-    response_policies: Arc<Mutex<HashMap<ResponseRef, bool>>>,
+    response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
     budgets: RealtimeTimeouts,
     done: CancellationToken,
     wake: Arc<Notify>,
     terminal: Arc<Mutex<Option<Error>>>,
 }
+/// What the caller's speech does to a reply's local playback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OnSpeech {
+    Cut,
+    /// The session's setting keeps replies playing through speech.
+    PlayOn,
+    /// A greeting or reply that is not interruptible, which Prism plays to its
+    /// end.
+    Protected,
+}
 /// The session's single owned event stream. Normal closure ends the stream.
 /// A terminal failure takes precedence over queued events, then ends the stream.
 pub struct RealtimeEvents {
     receiver: mpsc::Receiver<SessionEvent>,
-    response_policies: Arc<Mutex<HashMap<ResponseRef, bool>>>,
+    response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
     previous_response: Option<ResponseRef>,
     terminal: Arc<Mutex<Option<Error>>>,
     ended: bool,
@@ -327,9 +337,12 @@ struct Worker {
     timeouts: RealtimeTimeouts,
     interrupt: bool,
     interrupt_policies: InterruptPolicies,
+    /// Whether the caller's speech may stop the greeting. Fixed at connection.
+    /// Only false keeps it playing: unset, Prism lets the caller cut it off.
+    greeting_interruptible: bool,
     initialized: Option<oneshot::Sender<Result<SessionInfo, Error>>>,
     info: Arc<Mutex<Option<SessionInfo>>>,
-    response_policies: Arc<Mutex<HashMap<ResponseRef, bool>>>,
+    response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
 }
 pub(super) async fn connect(
     inner: Arc<Inner>,
@@ -375,6 +388,10 @@ pub(super) async fn connect(
             timeouts: options.timeouts,
             interrupt: options.interrupt && !options.client_ends_turns,
             interrupt_policies: InterruptPolicies::default(),
+            greeting_interruptible: options
+                .greeting
+                .as_ref()
+                .is_none_or(|g| g.interruptible != Some(false)),
             initialized: Some(tx),
             info: worker_info,
             response_policies: worker_response_policies,
@@ -448,10 +465,7 @@ impl RealtimeSession {
             .expect("initialized session")
             .clone()
     }
-    pub(super) fn response_interrupt_on_speech(
-        &self,
-        response: &ResponseRef,
-    ) -> Result<bool, Error> {
+    pub(super) fn response_on_speech(&self, response: &ResponseRef) -> Result<OnSpeech, Error> {
         self.response_policies
             .lock()
             .expect("response policy mutex")
@@ -629,9 +643,28 @@ impl RealtimeSession {
     pub async fn request_reply(&self, options: ReplyOptions) -> Result<ResponseRef, Error> {
         let metadata = request_metadata(&options.metadata, &[("prism_cause", "proactive")])?;
         let mut body = json!({"response":{"metadata":metadata}});
+        if let Some(s) = &options.say {
+            if options.instruction.is_some() {
+                return Err(Error::new(
+                    ErrorKind::Input,
+                    "set either say or instruction, not both",
+                ));
+            }
+            if options.tool_call.is_some() {
+                return Err(Error::new(
+                    ErrorKind::Input,
+                    "say cannot report a tool call: the model writes the report",
+                ));
+            }
+            text(s, usize::MAX)?;
+            body["response"]["say"] = json!(s)
+        }
         if let Some(s) = options.instruction {
             text(&s, usize::MAX)?;
             body["response"]["prism_instruction"] = json!(s)
+        }
+        if let Some(interruptible) = options.interruptible {
+            body["response"]["interruptible"] = json!(interruptible)
         }
         if let Some(c) = &options.tool_call {
             body["response"]["prism_call_id"] = json!(c.call_id)

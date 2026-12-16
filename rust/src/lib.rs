@@ -24,12 +24,13 @@ pub use error::{Error, ErrorKind};
 pub use lexicon::PronunciationEntry;
 pub use realtime::{
     AddedLineSetting, AudioChunk, ConversationOutput, ConversationPlayback, ConversationRunner,
-    ConversationSource, HistoryItem, HistoryRole, ItemRef, OutputRef, PlaybackReport, PrismFiller,
-    Realtime, RealtimeConnectOptions, RealtimeEvent, RealtimeEvents, RealtimeFault,
+    ConversationSource, Greeting, HistoryItem, HistoryRole, ItemRef, OutputRef, PlaybackReport,
+    PrismFiller, Realtime, RealtimeConnectOptions, RealtimeEvent, RealtimeEvents, RealtimeFault,
     RealtimeIdleTimeout, RealtimeSession, RealtimeTimeouts, RealtimeUpdateOptions, ReasoningEffort,
     ReplyOptions, ReplyRequestOptions, ResponseRef, ResponseTruncation, ResponseUsage, Review,
     ReviewDecision, ReviewRequest, ReviewSettings, ReviewTimeout, SessionEvent, SessionInfo,
-    ToolCallRef, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
+    SilencePrompts, SilencePromptsThen, SpokenLine, ToolCallRef, ToolDefinition, Truncation,
+    TurnDetection, TurnDetectionUpdate,
 };
 pub use stream::AudioStream;
 pub use stt::{

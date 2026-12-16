@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-struct Source(Arc<AtomicBool>);
+pub(super) struct Source(pub(super) Arc<AtomicBool>);
 impl ConversationSource for Source {
     async fn read(&mut self, stop: CancellationToken) -> Result<Option<AudioChunk>, Error> {
         stop.cancelled().await;
@@ -25,14 +25,14 @@ impl ConversationSource for Source {
         Err(Error::new(ErrorKind::Cancelled, "capture stopped"))
     }
 }
-struct Output {
+pub(super) struct Output {
     reference: OutputRef,
-    done: CancellationToken,
+    pub(super) done: CancellationToken,
     value: AtomicU64,
-    writes: AtomicUsize,
+    pub(super) writes: AtomicUsize,
 }
 impl Output {
-    fn finish(&self, value: f64) {
+    pub(super) fn finish(&self, value: f64) {
         self.value.store(value.to_bits(), Ordering::SeqCst);
         self.done.cancel()
     }
@@ -49,10 +49,22 @@ impl ConversationOutput for Output {
         tokio::select! {_=stop.cancelled()=>Err(Error::new(ErrorKind::Cancelled,"receipt stopped")),_=self.done.cancelled()=>Ok(f64::from_bits(self.value.load(Ordering::SeqCst)))}
     }
 }
-struct Playback {
+pub(super) struct Playback {
     opened: mpsc::Sender<Arc<Output>>,
     outputs: Arc<Mutex<HashMap<OutputRef, Arc<Output>>>>,
     stopped: Arc<AtomicBool>,
+}
+impl Playback {
+    /// A device that reports each opened output on the returned channel.
+    pub(super) fn new() -> (Self, mpsc::Receiver<Arc<Output>>) {
+        let (opened, outputs) = mpsc::channel(4);
+        let playback = Self {
+            opened,
+            outputs: Arc::new(Mutex::new(HashMap::new())),
+            stopped: Arc::new(AtomicBool::new(false)),
+        };
+        (playback, outputs)
+    }
 }
 impl ConversationPlayback for Playback {
     type Output = Output;
@@ -78,7 +90,7 @@ impl ConversationPlayback for Playback {
         Ok(())
     }
 }
-async fn emit(p: &Peer, response: &str, item: &str) {
+pub(super) async fn emit(p: &Peer, response: &str, item: &str) {
     p.send(json!({"type":"response.output_item.added","response_id":response,"output_index":0,"item":{"type":"message","id":item}})).await;
     p.send(json!({"type":"response.audio.delta","response_id":response,"item_id":item,"output_index":0,"content_index":0,"delta":"AAA="})).await;
 }
