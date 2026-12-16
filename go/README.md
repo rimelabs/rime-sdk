@@ -435,9 +435,7 @@ Handshake errors include the HTTP status, the server request ID when supplied,
 and a short server explanation when available. Missing or invalid error bodies
 use a default message. The SDK does not retry the connection automatically.
 
-Prism is available from `v0.1.0-alpha.11`. Request IDs, reply labels, session updates,
-`RealtimeFault.Retryable()`, and `ErrRealtime` are pending the next release.
-Use this checkout for those APIs.
+Prism is available from `v0.1.0-alpha.11`.
 
 When you upgrade from alpha.11, check `errors.Is(err, rime.ErrRealtime)` for
 service faults. Connection and protocol failures still use `ErrStream`.
@@ -735,9 +733,8 @@ fields are ignored; unknown enum values become `unknown`.
 
 ### Context terms and custom lexicon
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when it is not
-`nil`.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when it is not `nil`.
 
 ```go
 session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
@@ -803,11 +800,10 @@ A reply keeps the settings in force when it starts. After a barge-in with
 `EmptyReply` `"none"`, an empty reply says only the opener, which is spoken
 before the reply is known to be empty.
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them with `invalid_client_event`, so the SDK sends
-each only when it is not `nil`. Prism also refuses a bad setting with
-`invalid_client_event`, and the update changes nothing; the SDK checks the same
-rules first and returns `ErrInput`.
+Needs a Prism release that takes these fields. Older releases refuse them with
+`invalid_client_event`, so the SDK sends each only when it is not `nil`. Prism
+also refuses a bad setting with `invalid_client_event`, and the update changes
+nothing; the SDK checks the same rules first and returns `ErrInput`.
 `SessionInfo.BargeInOpener` and `SessionInfo.EmptyReply` are the settings Prism
 confirmed, `"auto"` on a server that does not publish them, and `"unknown"` for
 a type this SDK release does not recognize.
@@ -866,12 +862,12 @@ protocol belongs to the example, not the SDK.
 
 ## Conversation history operations
 
-Available in the next SDK release. The Prism server must support history operations.
-Read history to obtain the items the next reply would see, in server order.
-Create messages with user, assistant, or system roles, past function calls, and
-function results. Creating an item does not start a reply or execute a tool.
-Prism enforces message text limits. Optional client item IDs have
-1 to 32 characters. Tool arguments and results preserve the supplied strings.
+The Prism server must support history operations. Read history to obtain the
+items the next reply would see, in server order. Create messages with user,
+assistant, or system roles, past function calls, and function results. Creating
+an item does not start a reply or execute a tool. Prism enforces message text
+limits. Optional client item IDs have 1 to 32 characters. Tool arguments and
+results preserve the supplied strings.
 
 Pass an empty string as the insertion anchor to append, use `root` to insert
 first, or give an item ID to insert after its whole turn. Results go after their
@@ -893,9 +889,9 @@ err = session.DeleteItem(ctx, item.ItemID())
 
 ## History truncation
 
-Available in the next SDK release. Set `truncation` at connection setup or during
-an existing session. Omit it to preserve compatibility with older Prism servers.
-The server must support truncation before you send this setting.
+Set `truncation` at connection setup or during an existing session. Omit it to
+preserve compatibility with older Prism servers. The server must support
+truncation before you send this setting.
 
 `auto` drops the oldest turns and retains 0.8 of the available history capacity.
 `disabled` keeps all history and reports `context_length_exceeded` when it no
@@ -910,10 +906,10 @@ session.Update(ctx, rime.RealtimeUpdateOptions{Truncation: &rime.Truncation{Mode
 
 ## Retained text after interruption
 
-Available in the next SDK release. `ItemTruncated` appears in `SessionEvent.Payload`
-through `Recv` and the conversation runner's `OnEvent` callback. Playback reporting
-does not wait for event consumption. It carries `ItemID`, `ContentIndex`,
-`AudioEndMS`, and `KeptText`.
+`ItemTruncated` appears in `SessionEvent.Payload` through `Recv` and the
+conversation runner's `OnEvent` callback. Playback reporting does not wait for
+event consumption. It carries `ItemID`, `ContentIndex`, `AudioEndMS`, and
+`KeptText`.
 
 `KeptText` points to the text retained in server history. An empty string means
 no words remain. A nil pointer means unavailable, including older servers and
@@ -942,8 +938,8 @@ available. An idle session ends with `ErrTimeout`; use `errors.As` with
 
 ## Greeting and silence prompts
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 ```go
 notice := false
@@ -983,9 +979,8 @@ does not recognize is `"unknown"`.
 
 ## Say a line in a reply
 
-Available in the next SDK release, with a Prism release that takes
-`response.say` and `response.interruptible`. Older releases refuse them, so the
-SDK sends each only when you set it.
+Needs a Prism release that takes `response.say` and `response.interruptible`.
+Older releases refuse them, so the SDK sends each only when you set it.
 
 `ReplyOptions.Say` has Prism speak your words without new caller input, such as
 a notice before a transfer. `Interruptible` set to false keeps the caller from
@@ -1011,12 +1006,12 @@ off.
 
 ## History excluded from a reply
 
-Available in the next SDK release. `ResponseEnded.Truncation` is an optional
-`*ResponseTruncation` with `ItemsLeftOut` and optional `*string` `FirstKeptItemID`.
-It exposes `response.prism_truncation` through `Recv` and `OnEvent`.
-The count refers to items excluded from this reply's prompt, not turns or items
-deleted from history. Already hidden items do not count. A nil first ID means
-no item from before this turn was retained.
+`ResponseEnded.Truncation` is an optional `*ResponseTruncation` with
+`ItemsLeftOut` and optional `*string` `FirstKeptItemID`. It exposes
+`response.prism_truncation` through `Recv` and `OnEvent`. The count refers to
+items excluded from this reply's prompt, not turns or items deleted from
+history. Already hidden items do not count. A nil first ID means no item from
+before this turn was retained.
 
 A nil summary means the server reports no exclusions or the information is
 unavailable, including older servers or a reply that ended before usage was counted.
@@ -1033,10 +1028,9 @@ must include both `Truncation` and `Usage`, with nil for each when unavailable.
 
 ## Prism settings, event metadata, and review
 
-These interfaces are available in the next SDK release. New turn settings and
-review require a supporting Prism image. The default connection omits them and
-continues to work with older images. A requested feature is never silently removed
-when the server rejects it.
+New turn settings and review require a supporting Prism image. The default
+connection omits them and continues to work with older images. A requested
+feature is never silently removed when the server rejects it.
 
 ```go
 speed, words, silence := 1.1, 2, 800
