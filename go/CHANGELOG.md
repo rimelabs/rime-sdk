@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.0-alpha.24](https://github.com/rimelabs/rime-sdk/compare/go/v0.1.0-alpha.23...go/v0.1.0-alpha.24) (2026-12-16)
+
+
+### Features
+
+* add Prism barge-in opener and empty reply settings across SDKs ([#156](https://github.com/rimelabs/rime-sdk/issues/156)) ([d9af31d](https://github.com/rimelabs/rime-sdk/commit/d9af31d611cfa4b8f749e3fc32c939f27e75560f))
+* add Prism greeting, silence prompts and say across SDKs ([#155](https://github.com/rimelabs/rime-sdk/issues/155)) ([895a31f](https://github.com/rimelabs/rime-sdk/commit/895a31f09cf3ff3252b7fdd64f69a632f41fd902))
+* **realtime:** let a Prism session set its reasoning effort ([#143](https://github.com/rimelabs/rime-sdk/issues/143)) ([8804fb8](https://github.com/rimelabs/rime-sdk/commit/8804fb88ea1851d82f571055dc7821ef7cd8c34f))
+
+
+### Bug Fixes
+
+* **go:** report the TTS deadline when the service enforces it first ([#160](https://github.com/rimelabs/rime-sdk/issues/160)) ([434aa44](https://github.com/rimelabs/rime-sdk/commit/434aa442eaa1d60f2249507c039626cce594ff77))
+
 ## [0.1.0-alpha.23](https://github.com/rimelabs/rime-sdk/compare/go/v0.1.0-alpha.22...go/v0.1.0-alpha.23) (2026-12-03)
 
 
