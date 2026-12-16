@@ -822,11 +822,13 @@ class DelegationEnded:
     """How a delegation ended. ``answer`` is the advice, only when ``completed``.
 
     ``failed``: the expert had no advice, or none came within the timeout; Prism then
-    refuses later advice with ``conflict``. ``unknown``: a status this SDK does not know.
+    refuses later advice with ``conflict``. ``cancelled``: you deleted the call while it
+    waited; stop asking your expert, as Prism refuses later advice with ``conflict``.
+    ``unknown``: a status this SDK does not know.
     """
 
     delegation: DelegationRef
-    status: Literal["completed", "failed", "unknown"]
+    status: Literal["completed", "failed", "cancelled", "unknown"]
     answer: str | None = None
     kind: Literal["delegation.ended"] = field(default="delegation.ended", init=False)
 

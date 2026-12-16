@@ -1103,7 +1103,11 @@ function decodeValue(
           delegationId: id(event.delegation_id, "delegation_id"),
         }),
         status:
-          status === "completed" || status === "failed" ? status : "unknown",
+          status === "completed" ||
+          status === "failed" ||
+          status === "cancelled"
+            ? status
+            : "unknown",
         answer: optionalString(event.answer, "answer"),
       };
       break;

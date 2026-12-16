@@ -556,8 +556,9 @@ for await (const { payload } of session.events) {
    as text, `{"answer": "..."}`, or `{"status": "failed"}` when the expert has
    none. The same answer again sends nothing; a different one rejects with
    `RimeInputError`.
-4. `delegation.ended` says how it ended: `completed` with the `answer`, or
-   `failed`. A status this SDK does not know reads as `unknown`.
+4. `delegation.ended` says how it ended: `completed` with the `answer`,
+   `failed`, or `cancelled` when you deleted the call while it waited. A
+   status this SDK does not know reads as `unknown`.
 
 Prism waits `timeoutMs` for each answer, 120,000 ms by default, from 1,000 to
 300,000. After it the delegation ends `failed`, no reply reports it, and Prism

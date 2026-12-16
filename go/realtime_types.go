@@ -569,10 +569,12 @@ type DelegationStarted struct {
 	Expert string
 }
 
-// DelegationEnded says how a delegation ended. Status is completed, failed, or
-// unknown for a status this SDK does not know. A delegation fails when the
-// expert had no advice or none came within the timeout; Prism then refuses
-// later advice with conflict.
+// DelegationEnded says how a delegation ended. Status is completed, failed,
+// cancelled, or unknown for a status this SDK does not know. A delegation fails
+// when the expert had no advice or none came within the timeout; Prism then
+// refuses later advice with conflict. It is cancelled when you deleted the call
+// while it waited: stop asking your expert, as Prism refuses later advice with
+// conflict.
 type DelegationEnded struct {
 	Delegation DelegationRef
 	Status     string

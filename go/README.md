@@ -787,8 +787,9 @@ for {
    advice as text, `{"answer": "..."}`, or `{"status": "failed"}` when the
    expert has none. It returns once Prism takes the answer. The same answer
    again sends nothing; a different one returns `ErrInput`.
-4. `DelegationEnded` says how it ended: `completed` with the `Answer`, or
-   `failed`. A status this SDK does not know reads as `unknown`.
+4. `DelegationEnded` says how it ended: `completed` with the `Answer`,
+   `failed`, or `cancelled` when you deleted the call while it waited. A
+   status this SDK does not know reads as `unknown`.
 
 Prism waits `TimeoutMS` for each answer, 120,000 ms by default, from 1,000 to
 300,000. After it the delegation ends `failed`, no reply reports it, and Prism

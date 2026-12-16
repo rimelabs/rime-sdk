@@ -1868,6 +1868,18 @@
     "valid": false
   },
   {
+    "name": "cancelled delegation",
+    "schema": "delegationDoneEvent",
+    "value": {"type": "session.delegation.done", "event_id": "evt-4", "delegation_id": "call_6aad71312c2946fab1210919", "status": "cancelled"},
+    "valid": true
+  },
+  {
+    "name": "cancelled delegation has no answer",
+    "schema": "delegationDoneEvent",
+    "value": {"type": "session.delegation.done", "event_id": "evt-5", "delegation_id": "call_6aad71312c2946fab1210919", "status": "cancelled", "answer": "Ask."},
+    "valid": false
+  },
+  {
     "name": "failed delegation has no answer",
     "schema": "delegationDoneEvent",
     "value": {"type": "session.delegation.done", "event_id": "evt-3", "delegation_id": "call_6aad71312c2946fab1210919", "status": "failed", "answer": "Ask."},

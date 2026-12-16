@@ -440,6 +440,21 @@ async fn unknown_or_foreign_delegations_are_refused_before_sending() {
 }
 
 #[tokio::test]
+async fn a_delegation_whose_call_was_deleted_ends_cancelled() {
+    let p = Peer::with_first_update(current_prism).await;
+    let (c, _s, mut events) = delegating_session(&p).await;
+    delegate(&p, "call-1").await;
+    let (delegation, ..) = started(&mut events).await;
+    p.send(json!({"type": "session.delegation.done", "delegation_id": "call-1", "status": "cancelled"}))
+        .await;
+    assert_eq!(
+        ended(&mut events).await,
+        (delegation, "cancelled".into(), None)
+    );
+    c.close().await;
+}
+
+#[tokio::test]
 async fn unknown_statuses_and_delegation_events_do_not_fail_the_session() {
     let mut p = Peer::with_first_update(current_prism).await;
     let (c, s, mut events) = delegating_session(&p).await;

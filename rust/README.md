@@ -809,7 +809,8 @@ async fn delegate(client: &Client) -> Result<(), Error> {
    none. The same answer again sends nothing; a different one returns
    `ErrorKind::Input`.
 4. `RealtimeEvent::DelegationEnded` says how it ended: `completed` with the
-   `answer`, or `failed`. A status this SDK does not know reads as `unknown`.
+   `answer`, `failed`, or `cancelled` when you deleted the call while it
+   waited. A status this SDK does not know reads as `unknown`.
 
 Prism waits `timeout_ms` for each answer, 120,000 ms by default, from 1,000 to
 300,000. After it the delegation ends `failed`, no reply reports it, and Prism

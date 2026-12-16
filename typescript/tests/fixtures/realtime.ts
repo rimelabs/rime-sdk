@@ -204,7 +204,8 @@ async function useSession(session: RealtimeSession) {
     }
     if (payload.kind === "delegation.ended") {
       const ended: DelegationEvent = payload;
-      const status: "completed" | "failed" | "unknown" = payload.status;
+      const status: "completed" | "failed" | "cancelled" | "unknown" =
+        payload.status;
       const answer: string | null = payload.answer;
       void [ended, status, answer];
     }

@@ -397,6 +397,17 @@ func TestRealtimeDelegationUnknownOrForeignReferencesAreRefusedBeforeSending(t *
 	prism.nothingSent(t)
 }
 
+func TestRealtimeDelegationWhoseCallWasDeletedEndsCancelled(t *testing.T) {
+	prism := newRtDelegatingPrism(t, true)
+	_, s := prism.setupWith(t, RealtimeConnectOptions{Delegation: &ClientDelegation{}})
+	prism.delegate("call-1", nil)
+	started := rtNextPayload[DelegationStarted](t, s)
+	prism.send(rtObject{"type": "session.delegation.done", "delegation_id": "call-1", "status": "cancelled"})
+	if ended := rtNextPayload[DelegationEnded](t, s); ended != (DelegationEnded{Delegation: started.Delegation, Status: "cancelled"}) {
+		t.Fatalf("unexpected end: %#v", ended)
+	}
+}
+
 func TestRealtimeDelegationUnknownStatusesAndEventsDoNotFailTheSession(t *testing.T) {
 	prism := newRtDelegatingPrism(t, true)
 	_, s := prism.setupWith(t, RealtimeConnectOptions{Delegation: &ClientDelegation{}})

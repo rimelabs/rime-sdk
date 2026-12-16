@@ -751,7 +751,7 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 		w.kind = "delegation.ended"
 		w.payload = DelegationEnded{
 			Delegation: delegationRef(o["delegation_id"]),
-			Status:     rtEnum(decoder.string(o["status"]), "completed", "failed"),
+			Status:     rtEnum(decoder.string(o["status"]), "completed", "failed", "cancelled"),
 			Answer:     decoder.optional(o["answer"]),
 		}
 	case "error":

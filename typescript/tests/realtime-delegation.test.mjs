@@ -378,6 +378,25 @@ test("unknown or foreign delegations are refused before sending", async (t) => {
   assert.equal(peer.queue.length, 0);
 });
 
+test("a delegation whose call was deleted ends cancelled", async (t) => {
+  const peer = new DelegatingPeer();
+  const session = await opened(t, peer, { delegation: {} });
+  const events = session.events;
+  peer.delegate("call-1");
+  const started = await nextPayload(events, "delegation.started");
+  peer.emit("session.delegation.done", {
+    delegation_id: "call-1",
+    status: "cancelled",
+  });
+  const ended = await nextPayload(events, "delegation.ended");
+  assert.deepEqual(ended, {
+    kind: "delegation.ended",
+    delegation: started.delegation,
+    status: "cancelled",
+    answer: null,
+  });
+});
+
 test("unknown statuses and delegation events do not fail the session", async (t) => {
   const peer = new DelegatingPeer();
   const session = await opened(t, peer, { delegation: {} });

@@ -284,6 +284,18 @@ async def test_unknown_or_foreign_delegations_are_refused_before_sending(monkeyp
         assert peer.sent.empty()
 
 
+async def test_a_delegation_whose_call_was_deleted_ends_cancelled(monkeypatch):
+    peer = _DelegatingPeer()
+    async with opened(monkeypatch, peer, delegation=r.ClientDelegation()) as session:
+        events = session.events
+        peer.delegate("call-1")
+        started = await next_payload(events, "delegation.started")
+        peer.emit("session.delegation.done", delegation_id="call-1", status="cancelled")
+        ended = await next_payload(events, "delegation.ended")
+        assert ended == r.DelegationEnded(delegation=started.delegation, status="cancelled")
+        await events.aclose()
+
+
 async def test_unknown_statuses_and_delegation_events_do_not_fail_the_session(monkeypatch):
     peer = _DelegatingPeer()
     async with opened(monkeypatch, peer, delegation=r.ClientDelegation()) as session:

@@ -736,7 +736,7 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
             w.kind = "delegation.ended".into();
             w.payload = Some(DelegationEnded {
                 delegation: delegation(&v["delegation_id"])?,
-                status: enumeration(string(&v["status"])?, &["completed", "failed"]),
+                status: enumeration(string(&v["status"])?, &["completed", "failed", "cancelled"]),
                 answer: optional(&v["answer"])?,
             })
         }

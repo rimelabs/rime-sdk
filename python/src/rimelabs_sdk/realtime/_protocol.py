@@ -949,8 +949,8 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
                 delegation_id=_id(event.get("delegation_id"), "delegation_id"),
             ),
             status=cast(
-                Literal["completed", "failed", "unknown"],
-                status if status in ("completed", "failed") else "unknown",
+                Literal["completed", "failed", "cancelled", "unknown"],
+                status if status in ("completed", "failed", "cancelled") else "unknown",
             ),
             answer=_optional_string(event.get("answer"), "answer"),
         )

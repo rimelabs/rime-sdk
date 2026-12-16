@@ -629,11 +629,13 @@ export interface DelegationStarted {
 }
 /** How a delegation ended. `failed`: the expert had no advice, or none came
  * within the timeout; Prism then refuses later advice with `conflict`.
+ * `cancelled`: you deleted the call while it waited; stop asking your expert,
+ * as Prism refuses later advice with `conflict`.
  * `unknown`: a status this SDK does not know. */
 export interface DelegationEnded {
   readonly kind: "delegation.ended";
   readonly delegation: DelegationRef;
-  readonly status: "completed" | "failed" | "unknown";
+  readonly status: "completed" | "failed" | "cancelled" | "unknown";
   /** The advice Prism took; null unless `completed`. */
   readonly answer: string | null;
 }

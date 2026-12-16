@@ -1405,9 +1405,11 @@ pub enum RealtimeEvent {
     DelegationEnded {
         /// Delegation that ended.
         delegation: DelegationRef,
-        /// Completed, failed, or unknown. `failed`: the expert had no advice,
-        /// or none came within the timeout; Prism then refuses later advice
-        /// with `conflict`.
+        /// Completed, failed, cancelled, or unknown. `failed`: the expert had
+        /// no advice, or none came within the timeout; Prism then refuses
+        /// later advice with `conflict`. `cancelled`: you deleted the call
+        /// while it waited; stop asking your expert, as Prism refuses later
+        /// advice with `conflict`.
         status: String,
         /// The advice, only when `completed`.
         answer: Option<String>,
