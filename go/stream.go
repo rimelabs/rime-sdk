@@ -131,7 +131,7 @@ func (s *AudioStream) complete() { s.finishOnce.Do(func() { close(s.done); s.op.
 func (s *AudioStream) fail(err error) {
 	// Transport cancellation can arrive before watch observes the context.
 	// Preserve the original cancellation or deadline cause in either order.
-	if cause := context.Cause(s.op.ctx); cause != nil {
+	if cause := s.op.cause(); cause != nil {
 		err = cause
 	}
 	mapped := operationError(err, s.RequestID())

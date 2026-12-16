@@ -104,6 +104,19 @@ func (o *operation) close() {
 	})
 }
 
+// cause reports why the operation ended, or nil while it is still running.
+// gRPC sends the deadline to the service, which can end the RPC with it before
+// the context's timer runs. A passed deadline is the cause from that moment on.
+func (o *operation) cause() error {
+	if cause := context.Cause(o.ctx); cause != nil {
+		return cause
+	}
+	if deadline, ok := o.ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 var hostnameLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 
 // NewClient validates configuration. Network work starts with the first operation.
