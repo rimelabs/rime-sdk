@@ -6,8 +6,9 @@
 //! assignment to public fields, patterns with `..`, and wildcard match arms.
 
 use rimelabs_sdk::realtime::{
-    AudioChunk, HistoryItem, HistoryRole, PrismFiller, RealtimeTimeouts, ReviewDecision,
-    ReviewSettings, ReviewTimeout, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
+    AddedLineSetting, AudioChunk, HistoryItem, HistoryRole, PrismFiller, RealtimeConnectOptions,
+    RealtimeTimeouts, RealtimeUpdateOptions, ReviewDecision, ReviewSettings, ReviewTimeout,
+    ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
 };
 use rimelabs_sdk::stt::{
     Transcription, TranscriptionMode, TranscriptionOutputContract, TranscriptionUpdate,
@@ -58,6 +59,24 @@ fn request_types_build_with_constructors_and_setters() {
     );
     let settings = ReviewSettings::new(1000, ReviewTimeout::Say("one moment".into()));
     assert_eq!(settings.timeout_ms, 1000);
+
+    let opener = AddedLineSetting::Text("Sorry, go ahead.".into());
+    let _ = RealtimeConnectOptions::default()
+        .barge_in_opener(opener.clone())
+        .empty_reply(AddedLineSetting::None);
+    let _ = RealtimeUpdateOptions::default()
+        .barge_in_opener(AddedLineSetting::Auto)
+        .empty_reply(opener);
+    assert_eq!(AddedLineSetting::default(), AddedLineSetting::Auto);
+}
+
+fn describe_added_line(setting: &AddedLineSetting) -> String {
+    match setting {
+        AddedLineSetting::Auto => "auto".into(),
+        AddedLineSetting::Text(text) => format!("text {text}"),
+        AddedLineSetting::None => "none".into(),
+        _ => "other".into(),
+    }
 }
 
 fn describe_history(item: &HistoryItem) -> String {
@@ -84,6 +103,11 @@ fn results_build_for_tests_and_match_with_rest_patterns() {
         describe_history(&HistoryItem::message(HistoryRole::User, "hi")),
         "User: hi"
     );
+    assert_eq!(
+        describe_added_line(&AddedLineSetting::Text("Hmm.".into())),
+        "text Hmm."
+    );
+    assert_eq!(describe_added_line(&AddedLineSetting::Unknown), "other");
     assert_eq!(
         describe_update(&TranscriptionUpdate::partial("he")),
         "partial he"

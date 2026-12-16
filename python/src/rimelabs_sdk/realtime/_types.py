@@ -142,8 +142,7 @@ class ReviewSettings:
         if not isinstance(self.on_timeout, (Stop, Speak, Say)):
             raise RimeInputError("Review timeout action must be Stop, Speak, or Say")
         if isinstance(self.on_timeout, Say):
-            # A timeout line has the same text contract as a fixed filler.
-            PrismFiller(type="text", text=self.on_timeout.text)
+            check_line_text(self.on_timeout.text, "Review timeout line")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -270,19 +269,44 @@ class PrismFiller:
         if self.type != "auto" and self.instructions is not None:
             raise RimeInputError("Prism filler instructions are only allowed for type auto")
         for value in (self.text, self.instructions):
-            if value is not None and (
-                not isinstance(value, str)
-                or not value.strip(_FILLER_WHITESPACE)
-                or len(value) > 500
-            ):
-                raise RimeInputError(
-                    "Prism filler text must be nonblank and at most 500 characters"
-                )
             if value is not None:
-                try:
-                    value.encode("utf-8")
-                except UnicodeEncodeError:
-                    raise RimeInputError("Prism filler text must be valid UTF-8") from None
+                check_line_text(value, "Prism filler text")
+
+
+def check_line_text(value: object, name: str) -> None:
+    """Prism's rule for a line it takes from the client: nonblank, at most 500 Unicode
+    scalar values, and valid UTF-8."""
+    if not isinstance(value, str) or not value.strip(_FILLER_WHITESPACE) or len(value) > 500:
+        raise RimeInputError(f"{name} must be nonblank and at most 500 characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise RimeInputError(f"{name} must be valid UTF-8") from None
+
+
+@dataclass(frozen=True, kw_only=True)
+class AddedLineSetting:
+    """What Prism says for a line it adds to a spoken reply on its own.
+
+    ``auto`` is Prism's line, in the session's language, and the default. ``text`` says
+    ``text`` as given; Prism refuses it blank or over 500 Unicode scalar values, and the
+    SDK checks both before sending. ``none`` adds no line.
+    """
+
+    type: Literal["auto", "text", "none"]
+    text: str | None = None
+
+    def __post_init__(self):
+        if self.type not in ("auto", "text", "none"):
+            raise RimeInputError("An added line's type must be auto, text, or none")
+        if (self.type == "text") != isinstance(self.text, str):
+            raise RimeInputError("An added line takes text with type text, and only then")
+
+
+# An added line as session info reports it: the setting Prism confirmed, or "unknown" for a
+# type this SDK release does not recognize. Kept apart from AddedLineSetting, as
+# reasoning_effort is from ReasoningEffort, so the type checker refuses sending it back.
+AddedLineSettingInfo: TypeAlias = AddedLineSetting | Literal["unknown"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -458,6 +482,11 @@ class SessionInfo:
     # session has none or the server does not publish them.
     greeting: Greeting | None = None
     silence_prompts: SilencePrompts | None = None
+    # What a spoken reply opens with after the caller cut the previous one off, and what it
+    # says when the model wrote nothing and called no tool, as Prism last confirmed them.
+    # Prism's default, auto, when the server does not publish them.
+    barge_in_opener: AddedLineSettingInfo = AddedLineSetting(type="auto")
+    empty_reply: AddedLineSettingInfo = AddedLineSetting(type="auto")
 
 
 @dataclass(frozen=True, kw_only=True)

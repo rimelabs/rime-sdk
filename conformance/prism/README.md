@@ -20,25 +20,28 @@ newer server changes. The fixture differs from that file on purpose in these way
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,
   `prism_settings_revision`, `prism_response_metadata`, `context_terms`,
-  `custom_lexicon`, and `reasoning`, the turn detection interrupt settings, the
-  response's `prism_settings_revision`, and `end_of_turn_min_silence_ms` on
-  `input_audio_buffer.speech_stopped`.
-- **SDK rules.** Filler and review replacement text use the nonblank-text rule
-  described below. The error codes `invalid_request` and
+  `custom_lexicon`, `reasoning`, `barge_in_opener`, and `empty_reply`, the turn
+  detection interrupt settings, the response's `prism_settings_revision`, and
+  `end_of_turn_min_silence_ms` on `input_audio_buffer.speech_stopped`.
+- **SDK rules.** Line text (fillers, review replacements and added lines) uses
+  the nonblank-text rule described below. The error codes `invalid_request` and
   `session_already_initialized` remain for older servers.
 - **Not yet reconciled.** The engine contract has since dropped `minLength` on
   some item and call IDs, merged the function call output item shape, and limits
   `requestMetadata` values to strings of at most 512 code points under keys of at
   most 64. Review these before the next pin.
+- **Ahead of the pin.** `barge_in_opener`, `empty_reply`, and the `lineText`
+  name (formerly `fillerText`) follow `rimelabs/rime#5067`, merged as
+  `ec20b47ef0d7453af91746afea573401b8d1d14c`.
 
 - `speech_to_speech.asyncapi.yaml` contains message shapes and validation rules.
   It is a test fixture. Descriptive annotations and server connection settings
   are omitted.
-  The filler, review replacement, context term, and lexicon spelling schemas
-  share a nonblank-text rule that spells out Unicode `White_Space` to match
-  the engine's Rust validation in both Python and JavaScript. Their `\S`
-  patterns use different whitespace sets. The SDKs apply the rule to filler and
-  review text only; Prism refuses blank context terms and spellings. SDK tests
+  The line text, context term, and lexicon spelling schemas share a
+  nonblank-text rule that spells out Unicode `White_Space` to match the
+  engine's Rust validation in both Python and JavaScript. Their `\S` patterns
+  use different whitespace sets. The SDKs apply the rule to line text only;
+  Prism refuses blank context terms and spellings. SDK tests
   also reject invalid UTF-8 before connection setup, as required by the engine's
   JSON parser.
 - `schema.json` checks whether values match the current protocol schema,
@@ -206,3 +209,19 @@ leaves out unset. Prism owns the limits: `after_ms`
 length checks on a line. The SDKs send what the caller sets and return Prism's
 refusal as sent. Decoders keep values outside today's limits and report an
 unknown `then` as `unknown`.
+
+## Barge-in opener and empty reply
+
+`session.update` and the session view carry `barge_in_opener`, what a spoken
+reply opens with after the caller cut the previous one off, and `empty_reply`,
+what a spoken reply says when the model wrote nothing and called no tool
+(`rimelabs/rime#5067`). Each is `{"type": "auto"}`, Prism's line and the
+default; `{"type": "text", "text": "..."}`; or `{"type": "none"}`. Prism
+refuses `null`, another type, blank or overlong text, and a field beside `type`
+with `invalid_client_event`.
+
+The SDKs send each only when the caller sets it, because older Prism releases
+refuse fields they do not declare. Prism echoes both on every session view;
+decoders read an absent one as `auto`, as Prism does, and a type they do not
+recognize as `unknown`. They reject `null` and a `text` setting without text,
+and ignore other fields beside `type`.

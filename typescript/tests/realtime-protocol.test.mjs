@@ -237,6 +237,18 @@ for (const item of cases) {
           decode(raw, "session-1").payload.session.customLexicon,
           item.expected_custom_lexicon,
         );
+      // The cases spell an added line as on the wire, which is also its
+      // decoded shape.
+      if ("expected_barge_in_opener" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.bargeInOpener,
+          item.expected_barge_in_opener,
+        );
+      if ("expected_empty_reply" in item)
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.emptyReply,
+          item.expected_empty_reply,
+        );
       if ("expected_reason" in item) {
         const ended = decode(raw, "session-1").payload;
         assert.equal(ended.kind, "response.ended");

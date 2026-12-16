@@ -119,6 +119,16 @@ def review_settings(value: t.ReviewSettings) -> t.JsonObject:
     return result
 
 
+def added_line_setting(value: t.AddedLineSetting, name: str) -> JsonObject:
+    """Encode a barge-in opener or empty reply with PrismFiller's checks."""
+    if not isinstance(value, t.AddedLineSetting):
+        raise RimeInputError(f"{name} must be an AddedLineSetting value")
+    if value.text is None:
+        return {"type": value.type}
+    t.check_line_text(value.text, f"{name} text")
+    return {"type": value.type, "text": value.text}
+
+
 def _filler_settings(filler: PrismFiller) -> JsonObject:
     if not isinstance(filler, PrismFiller):
         raise RimeInputError("prism_filler must be a PrismFiller value")

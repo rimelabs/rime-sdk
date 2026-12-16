@@ -39,6 +39,8 @@ class SessionSettings(TypedDict):
     tools: list[_Tool]
     context_terms: NotRequired[list[str]]
     custom_lexicon: NotRequired[list[_LexiconEntry]]
+    barge_in_opener: NotRequired[t.JsonObject]
+    empty_reply: NotRequired[t.JsonObject]
     voice: NotRequired[str]
     instructions: NotRequired[str]
     prism_response_metadata: NotRequired[t.Labels]
@@ -74,6 +76,8 @@ class SessionPatch(TypedDict, total=False):
     tools: list[_Tool]
     context_terms: list[str]
     custom_lexicon: list[_LexiconEntry]
+    barge_in_opener: t.JsonObject
+    empty_reply: t.JsonObject
     turn_detection: dict[str, t.JsonValue]
     speed: float
     reasoning: dict[str, t.JsonValue]
@@ -102,6 +106,8 @@ class SessionView:
     tool_continuation_timeout_s: float | None
     turn_detection: t.TurnDetectionInfo
     client_ends_turns: bool = False
+    barge_in_opener: t.AddedLineSettingInfo
+    empty_reply: t.AddedLineSettingInfo
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -448,6 +454,22 @@ def _review(value: object) -> t.ReviewSettings:
         _invalid("prism_review")
 
 
+def _added_line(view: dict[str, object], name: str) -> t.AddedLineSettingInfo:
+    """Read an added line as Prism sent it. Absent means Prism's default, auto. A type
+    this SDK does not know reads as unknown; fields beside the type are ignored."""
+    if name not in view:
+        return t.AddedLineSetting(type="auto")
+    setting = _object(view[name], f"session.{name}")
+    kind = _string(setting.get("type"), f"session.{name}.type")
+    if kind == "text":
+        return t.AddedLineSetting(
+            type="text", text=_string(setting.get("text"), f"session.{name}.text")
+        )
+    if kind in ("auto", "none"):
+        return t.AddedLineSetting(type=cast(Literal["auto", "none"], kind))
+    return "unknown"
+
+
 def _session(value: object) -> SessionView:
     view = _object(value, "session")
     # turn_detection null: the client ends every turn, and there is no detection to report.
@@ -540,6 +562,8 @@ def _session(value: object) -> SessionView:
         tool_continuation_timeout_s=_duration(
             waits.get("continuation_timeout_s"), "continuation_timeout_s"
         ),
+        barge_in_opener=_added_line(view, "barge_in_opener"),
+        empty_reply=_added_line(view, "empty_reply"),
     )
 
 
