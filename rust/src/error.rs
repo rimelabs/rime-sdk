@@ -1,4 +1,5 @@
-use std::{borrow::Cow, error::Error as StdError, fmt, sync::Arc};
+use std::{borrow::Cow, error::Error as StdError, fmt, sync::Arc, time::Duration};
+use tonic::{metadata::MetadataMap, Code, Status};
 
 /// Stable categories for application error handling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,6 +9,8 @@ pub enum ErrorKind {
     Authentication,
     /// Credentials lack permission.
     Permission,
+    /// The account has insufficient prepaid credits.
+    Billing,
     /// Invalid configuration or source input.
     Input,
     /// A server or local resource limit was exceeded.
@@ -20,6 +23,8 @@ pub enum ErrorKind {
     Cancelled,
     /// Invalid or mismatched audio format.
     AudioFormat,
+    /// A structured Prism service fault. Inspect Error::realtime_fault for details.
+    Realtime,
     /// A protocol or stream failure.
     Stream,
 }
@@ -30,7 +35,11 @@ pub struct Error {
     kind: ErrorKind,
     message: Cow<'static, str>,
     request_id: Option<String>,
+    server_kind: Option<String>,
     source: Option<Arc<dyn StdError + Send + Sync>>,
+    status_code: Option<u16>,
+    close_code: Option<u16>,
+    retry_after: Option<Duration>,
 }
 
 #[derive(Debug)]
@@ -66,12 +75,54 @@ impl Error {
             kind,
             message: message.into(),
             request_id: None,
+            server_kind: None,
             source: None,
+            status_code: None,
+            close_code: None,
+            retry_after: None,
         }
     }
 
     pub(crate) fn caused_by(mut self, source: impl StdError + Send + Sync + 'static) -> Self {
         self.source = Some(Arc::new(source));
+        self
+    }
+
+    /// Refused realtime HTTP upgrade status, such as 503. None means unavailable.
+    pub fn status_code(&self) -> Option<u16> {
+        self.status_code
+    }
+
+    /// Structured service error kind, such as insufficient_credits, when supplied.
+    pub fn server_kind(&self) -> Option<&str> {
+        self.server_kind.as_deref()
+    }
+
+    pub(crate) fn with_server_kind(mut self, kind: Option<&str>) -> Self {
+        self.server_kind = kind.filter(|kind| !kind.is_empty()).map(str::to_owned);
+        self
+    }
+
+    /// Received WebSocket close code, such as 1013. None means unavailable.
+    pub fn close_code(&self) -> Option<u16> {
+        self.close_code
+    }
+
+    /// Server-requested delay, including zero. None means absent or invalid.
+    /// This does not initiate retries or make replay of accepted requests safe.
+    pub fn retry_after(&self) -> Option<Duration> {
+        self.retry_after
+    }
+
+    pub(crate) fn with_connection_diagnostics(
+        mut self,
+        status: Option<u16>,
+        close: Option<u16>,
+        retry_after: Option<Duration>,
+    ) -> Self {
+        self.status_code = status;
+        self.close_code = close;
+        self.retry_after = retry_after;
         self
     }
 
@@ -84,6 +135,11 @@ impl Error {
 
     /// Structured Prism fault details, when supplied by the service.
     pub fn realtime_fault(&self) -> Option<&crate::realtime::RealtimeFault> {
+        self.source.as_ref()?.downcast_ref()
+    }
+
+    /// Prism's idle limit when the session ended for inactivity.
+    pub fn realtime_idle_timeout(&self) -> Option<&crate::realtime::RealtimeIdleTimeout> {
         self.source.as_ref()?.downcast_ref()
     }
 
@@ -121,31 +177,48 @@ impl StdError for Error {
     }
 }
 
-impl From<tonic::Status> for Error {
-    fn from(status: tonic::Status) -> Self {
-        use tonic::Code;
-        let kind = match status.code() {
-            Code::Unauthenticated => ErrorKind::Authentication,
-            Code::PermissionDenied => ErrorKind::Permission,
-            Code::InvalidArgument => ErrorKind::Input,
-            Code::ResourceExhausted => ErrorKind::ResourceLimit,
-            Code::Unavailable => ErrorKind::Unavailable,
-            Code::DeadlineExceeded => ErrorKind::Timeout,
-            Code::Cancelled => ErrorKind::Cancelled,
-            _ => ErrorKind::Stream,
-        };
-        let message = if status.message().trim().is_empty() {
-            Cow::Borrowed("speech service request failed")
-        } else {
-            Cow::Owned(status.message().to_owned())
-        };
-        Self::new(kind, message)
-            .with_request_id(request_id(status.metadata()))
-            .caused_by(status)
+impl From<Status> for Error {
+    fn from(status: Status) -> Self {
+        rpc_error(status, None)
     }
 }
 
-pub(crate) fn request_id(metadata: &tonic::metadata::MetadataMap) -> Option<&str> {
+/// Maps a failed RPC using response headers received before stream completion.
+pub(crate) fn rpc_error(status: Status, initial_metadata: Option<&MetadataMap>) -> Error {
+    let server_kind = initial_metadata
+        .into_iter()
+        .chain(std::iter::once(status.metadata()))
+        .filter_map(|metadata| {
+            metadata
+                .get("x-rime-error-kind")
+                .and_then(|value| value.to_str().ok())
+        })
+        .find(|kind| !kind.is_empty());
+    let kind = match status.code() {
+        Code::Unauthenticated => ErrorKind::Authentication,
+        Code::PermissionDenied if server_kind == Some("insufficient_credits") => ErrorKind::Billing,
+        Code::PermissionDenied => ErrorKind::Permission,
+        Code::InvalidArgument => ErrorKind::Input,
+        Code::ResourceExhausted => ErrorKind::ResourceLimit,
+        Code::Unavailable => ErrorKind::Unavailable,
+        Code::DeadlineExceeded => ErrorKind::Timeout,
+        Code::Cancelled => ErrorKind::Cancelled,
+        _ => ErrorKind::Stream,
+    };
+    let message = if status.message().trim().is_empty() {
+        Cow::Borrowed("speech service request failed")
+    } else {
+        Cow::Owned(status.message().to_owned())
+    };
+    Error::new(kind, message)
+        .with_server_kind(server_kind)
+        .with_request_id(
+            request_id(status.metadata()).or_else(|| initial_metadata.and_then(request_id)),
+        )
+        .caused_by(status)
+}
+
+pub(crate) fn request_id(metadata: &MetadataMap) -> Option<&str> {
     metadata
         .get("x-request-id")
         .and_then(|value| value.to_str().ok())

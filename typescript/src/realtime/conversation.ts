@@ -6,11 +6,16 @@ import {
   RimeTimeoutError,
 } from "../errors.js";
 import { Deferred } from "./async.js";
-import type { RealtimeSession } from "./session.js";
-import { isSessionCloseError } from "./session.js";
+import type { RealtimeSession, ResponseHold } from "./session.js";
+import {
+  isSessionCloseError,
+  responseOnSpeechRule,
+  type OnSpeech,
+} from "./session.js";
 import { RimeRealtimeError } from "./types.js";
 import type {
   AudioChunk,
+  NormalizedRealtimeFault,
   OutputRef,
   ResponseRef,
   SessionEvent,
@@ -50,7 +55,7 @@ export interface ConversationOptions {
   readonly playback: ConversationPlayback;
   /** Called inline for every event. Must be synchronous and nonblocking.
    * Scheduled application work remains the caller's responsibility. */
-  readonly onEvent?: (event: SessionEvent) => void;
+  readonly onEvent?: (event: SessionEvent<NormalizedRealtimeFault>) => void;
   readonly signal?: AbortSignal;
 }
 interface Output {
@@ -58,10 +63,13 @@ interface Output {
   stream: ConversationOutput;
   receipt: Promise<number>;
   sealed: boolean;
+  measured: boolean;
   report?: Promise<void>;
 }
 interface Reply {
+  hold: ResponseHold;
   ref: ResponseRef;
+  onSpeech: OnSpeech;
   outputs: Map<string, Output>;
   interrupted: boolean;
   ended: boolean;
@@ -197,6 +205,7 @@ export async function runConversation(
         }
         finishing.signal.throwIfAborted();
         replies.delete(reply.ref.responseId);
+        reply.hold.release();
       } finally {
         running.removeEventListener("abort", cancel);
       }
@@ -204,7 +213,7 @@ export async function runConversation(
   }
   function wasInterrupted(responseId: string): boolean {
     let current: string | undefined = responseId;
-    // The session retains at most 128 response references.
+    // Interruption ancestry has its own bounded history.
     for (let count = 0; current !== undefined && count < 128; count++) {
       if (interrupted.has(current)) return true;
       current = parents.get(current);
@@ -240,7 +249,15 @@ export async function runConversation(
         stream,
         receipt: start(() => measure(stream)),
         sealed: false,
+        measured: false,
       };
+      const measuredOutput = output;
+      void output.receipt.then(
+        () => {
+          measuredOutput.measured = true;
+        },
+        () => {},
+      );
       reply.outputs.set(key, output);
       if (reply.interrupted) {
         playback.interrupt([ref]);
@@ -277,7 +294,9 @@ export async function runConversation(
           const blocked = wasInterrupted(id);
           if (blocked) interrupted.add(id);
           replies.set(id, {
+            hold: session.holdResponse(payload.response),
             ref: payload.response,
+            onSpeech: responseOnSpeechRule(session, payload.response),
             outputs: new Map(),
             interrupted: blocked,
             ended: false,
@@ -297,9 +316,27 @@ export async function runConversation(
           }
           break;
         }
-        case "speech.started":
-          if (session.info.interruptOnSpeech) interrupt([...replies.values()]);
+        case "speech.started": {
+          // The newest eligible reply controls the playback batch.
+          // A pending finished report is no longer physical playback.
+          const eligible = [...replies.values()].filter(
+            (reply) =>
+              !reply.interrupted &&
+              (!reply.ended ||
+                [...reply.outputs.values()].some((output) => !output.measured)),
+          );
+          // With client-ended turns, speech starts only at startTurn, which
+          // always cuts. Prism plays a protected reply to its end, so it
+          // plays on here.
+          if (
+            eligible.at(-1)?.onSpeech === "cut" ||
+            (eligible.length > 0 && session.info.clientEndsTurns)
+          )
+            interrupt(
+              eligible.filter((reply) => reply.onSpeech !== "protected"),
+            );
           break;
+        }
         case "response.abandoned": {
           if (parents.has(payload.response.responseId))
             interrupted.add(payload.response.responseId);
@@ -367,6 +404,7 @@ export async function runConversation(
       cleanupError ??= error;
     }
     await Promise.allSettled(tasks);
+    for (const reply of replies.values()) reply.hold.release();
     signal?.removeEventListener("abort", abort);
     if (!original) {
       if (failed) throw failureReason;

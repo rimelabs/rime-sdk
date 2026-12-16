@@ -1,16 +1,98 @@
 import {
   Rime,
+  RimeRealtimeError,
+  type RealtimeFault,
+  type TranscriptFailed,
+  type FaultEvent,
+  type InputEvent,
+  type ConversationOptions,
   type RealtimeConnectOptions,
   type RealtimeSession,
   type ResponseRef,
   type ToolDefinition,
   type PrismFiller,
+  type AddedLineSetting,
+  type AddedLineSettingInfo,
   type AudioChunk,
   type PlaybackReport,
   type SessionEvent,
+  type ItemTruncated,
+  type ResponseTruncation,
+  type ResponseEnded,
   type TurnDetection,
   type TurnDetectionInfo,
 } from "../../dist/index.js";
+
+const previousFault: RealtimeFault = {
+  code: "unavailable",
+  message: "Service unavailable",
+  scope: "response",
+  requestId: "request-1",
+  responseId: "response-1",
+  itemId: null,
+  callIds: [],
+  correlationId: null,
+  parameter: null,
+};
+const constructedError = new RimeRealtimeError(previousFault);
+const retryable: boolean = constructedError.fault.retryable;
+void retryable;
+// @ts-expect-error Retry classification is read-only.
+constructedError.fault.retryable = false;
+new RimeRealtimeError({ ...previousFault, retryable: false });
+
+const previousTranscript: TranscriptFailed = {
+  kind: "transcript.failed",
+  itemId: "item-1",
+  error: previousFault,
+};
+const previousError: FaultEvent = { kind: "error", error: previousFault };
+const previousInput: InputEvent = previousTranscript;
+const previousEvents: SessionEvent[] = [previousTranscript, previousError].map(
+  (payload) => ({
+    sessionId: "session-1",
+    eventId: "event-1",
+    requestId: null,
+    payload,
+  }),
+);
+void [previousInput, previousEvents];
+
+const onEvent: NonNullable<ConversationOptions["onEvent"]> = (event) => {
+  const payload = event.payload;
+  if (payload.kind === "response.ended" && payload.truncation) {
+    const summary: ResponseTruncation = payload.truncation;
+    const first: string | null = summary.firstKeptItemId;
+    void first;
+    // @ts-expect-error Response truncation is read-only.
+    summary.itemsLeftOut = 1;
+  }
+  if (payload.kind === "item.truncated") {
+    const cut: ItemTruncated = payload;
+    const text: string | null = cut.keptText;
+    void text;
+    // @ts-expect-error Retained text is read-only.
+    cut.keptText = "changed";
+  }
+  if (payload.kind === "error" || payload.kind === "transcript.failed") {
+    const retryable: boolean = payload.error.retryable;
+    void retryable;
+  }
+};
+// Existing callbacks can continue to accept the general event type.
+const previousCallback: typeof onEvent = (event: SessionEvent) => {
+  void event;
+};
+void [onEvent, previousCallback];
+
+// Existing caller-created response events can omit the optional summary.
+const previousEnded: ResponseEnded = {
+  kind: "response.ended",
+  response: { sessionId: "session-1", responseId: "reply-1" },
+  status: "completed",
+  reason: null,
+};
+void previousEnded;
 
 const tool: ToolDefinition = { name: "lookup", parameters: { type: "object" } };
 const fillers: PrismFiller[] = [
@@ -35,7 +117,27 @@ const configuredTools: ToolDefinition[] = fillers.map((prismFiller) => ({
   prismFiller,
 }));
 void configuredTools;
+const addedLines: AddedLineSetting[] = [
+  { type: "auto" },
+  { type: "text", text: "Sorry, go ahead." },
+  { type: "none" },
+  // @ts-expect-error A text line requires text.
+  { type: "text" },
+  // @ts-expect-error Only a text line takes text.
+  { type: "none", text: "Hmm." },
+  // @ts-expect-error Added lines take no instructions.
+  { type: "auto", instructions: "Apologize." },
+  // @ts-expect-error Added line types form a closed set.
+  { type: "future" },
+];
+void addedLines;
+const confirmedLines: AddedLineSettingInfo[] = [
+  ...addedLines,
+  { type: "unknown" },
+];
+void confirmedLines;
 const options: RealtimeConnectOptions = {
+  bargeInOpener: { type: "text", text: "Sorry, go ahead." },
   tools: [tool],
   timeouts: { readyS: 10 },
   turnDetection: { eagerness: "low", endOfTurnTimeoutMs: 2000 },
@@ -43,6 +145,17 @@ const options: RealtimeConnectOptions = {
 async function useSession(session: RealtimeSession) {
   const timing: TurnDetectionInfo = session.info.turnDetection;
   void timing;
+  const opener = (await session.update({ emptyReply: { type: "none" } }))
+    .bargeInOpener;
+  if (opener?.type === "text") {
+    const line: string = opener.text;
+    void line;
+  }
+  // A confirmed line goes back once it is known to be one the SDK can send.
+  if (opener?.type !== "unknown")
+    await session.update({ bargeInOpener: opener });
+  // @ts-expect-error Session info's unknown type cannot be sent.
+  await session.update({ bargeInOpener: { type: "unknown" } });
   const ref: ResponseRef = await session.sendText("Hello");
   const input: AudioChunk = { data: new Uint8Array(2) };
   await session.sendAudio(input);
@@ -54,7 +167,14 @@ async function useSession(session: RealtimeSession) {
   await session.reportPlayback(report);
   for await (const event of session.events) {
     const envelope: SessionEvent = event;
-    const payload = envelope.payload;
+    void envelope;
+    const payload = event.payload;
+    if (payload.kind === "error" || payload.kind === "transcript.failed") {
+      const retryable: boolean = payload.error.retryable;
+      void retryable;
+      // @ts-expect-error Retry classification is read-only.
+      payload.error.retryable = true;
+    }
     if (payload.kind === "audio.delta") {
       const rate: 8000 | 16000 | 24000 | 48000 =
         payload.audio.format.sampleRate;
@@ -93,7 +213,26 @@ const invalidTiming: TurnDetection = {
 void invalidTiming;
 
 // Internal request descriptors must retain their specific result types.
-import { requests, type Acknowledgment } from "../../dist/realtime/protocol.js";
+import {
+  requests,
+  type Acknowledgment,
+  type SessionPatch,
+  type SessionSettings,
+} from "../../dist/realtime/protocol.js";
+const truncationSettings: SessionSettings["truncation"][] = [
+  "auto",
+  "disabled",
+  { type: "retention_ratio", retention_ratio: 0.9 },
+  // @ts-expect-error Unsupported truncation strings cannot be sent.
+  "future",
+  // @ts-expect-error Ratio objects must use the known wire discriminator.
+  { type: "future", retention_ratio: 0.9 },
+];
+const invalidTruncationPatch: SessionPatch = {
+  // @ts-expect-error Partial updates use the same closed wire type.
+  truncation: "future",
+};
+void [truncationSettings, invalidTruncationPatch];
 function checkAcknowledgmentTypes(ack: Acknowledgment) {
   const created: ResponseRef = requests.create.result(ack).response;
   const item: string = requests.item.result(ack).itemId;
@@ -101,8 +240,40 @@ function checkAcknowledgmentTypes(ack: Acknowledgment) {
   const voice: string = requests.update.result(ack).session.voice;
   // @ts-expect-error A response acknowledgment cannot return a session view.
   requests.create.result(ack).session;
-  // @ts-expect-error A tool result acknowledgment need not contain an item ID.
-  requests.toolResult.result(ack).itemId;
+  const maybeItemId: string | null = requests.toolResult.result(ack).itemId;
+  // @ts-expect-error Older tool result acknowledgments can omit an item ID.
+  const requiredItemId: string = requests.toolResult.result(ack).itemId;
+  void [maybeItemId, requiredItemId];
   void [created, item, call, voice];
 }
 void checkAcknowledgmentTypes;
+
+// Additive fields preserve caller-created older views and events.
+const prismOptions: RealtimeConnectOptions = {
+  speed: 1.1,
+  turnDetection: {
+    interruptMinWords: 2,
+    interruptPhrases: [],
+    acknowledgmentPhrases: ["yes"],
+    endOfTurnMinSilenceMs: 800,
+  },
+  review: {
+    onTimeout: { action: "say", text: "One moment." },
+    callback: async (request, signal) => {
+      signal.throwIfAborted();
+      const responseId: string = request.responseId;
+      void responseId;
+      return request.index === 0
+        ? { action: "allow" }
+        : { action: "replace", text: "Approved text" };
+    },
+  },
+};
+void prismOptions;
+const badReview: RealtimeConnectOptions = {
+  review: {
+    // @ts-expect-error A replacement requires text.
+    callback: async () => ({ action: "replace" }),
+  },
+};
+void badReview;

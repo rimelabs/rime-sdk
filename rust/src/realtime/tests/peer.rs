@@ -4,7 +4,13 @@ use crate::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle};
 use tokio_tungstenite::{
     accept_hdr_async,
@@ -18,6 +24,15 @@ pub(super) struct Peer {
     pub endpoint: String,
     send: mpsc::Sender<Value>,
     recv: mpsc::Receiver<Value>,
+    /// Each session.update's settings.
+    updates: mpsc::Receiver<Value>,
+    /// The upgrade's x-request-id.
+    request_id: Arc<Mutex<Option<String>>>,
+    /// Refuse session updates with invalid_session.
+    refuse: Arc<AtomicBool>,
+    /// Pass requests after the first update that violate the schema to the
+    /// test, which answers them as Prism would, instead of failing it.
+    pass_invalid: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 impl Drop for Peer {
@@ -32,31 +47,101 @@ impl Peer {
     }
     #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
     pub async fn with_paused_reads(pause: bool) -> Self {
+        Self::configured(pause, None, None, None).await
+    }
+    pub async fn with_initial_interruption(interrupt: bool) -> Self {
+        Self::configured(false, Some(interrupt), None, None).await
+    }
+    pub async fn with_version_on_creation(version: &str) -> Self {
+        Self::configured(false, None, Some(version.into()), None).await
+    }
+    /// Echoes turn_detection null on the first update, as Prism does.
+    pub async fn with_client_ended_turns() -> Self {
+        Self::with_initial_session(
+            json!({"turn_detection": null, "prism_effective_interrupt_response": false}),
+        )
+        .await
+    }
+    /// A peer whose first session.updated also publishes `fields`.
+    pub async fn with_initial_session(fields: Value) -> Self {
+        Self::configured(false, None, None, Some(fields)).await
+    }
+    #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
+    async fn configured(
+        pause: bool,
+        interrupt: Option<bool>,
+        version: Option<String>,
+        fields: Option<Value>,
+    ) -> Self {
         super::schema::prepare();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
         let (send, mut incoming) = mpsc::channel::<Value>(512);
         let (out, recv) = mpsc::channel(512);
+        let (update, updates) = mpsc::channel(16);
+        let request_id = Arc::new(Mutex::new(None));
+        let header = request_id.clone();
+        let refuse = Arc::new(AtomicBool::new(false));
+        let refusing = refuse.clone();
+        let pass_invalid = Arc::new(AtomicBool::new(false));
+        let passing_invalid = pass_invalid.clone();
         let task = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let mut ws = accept_hdr_async(socket, |r: &Request, response: Response| {
                 assert_eq!(r.headers()["authorization"], "Bearer test");
+                *header.lock().unwrap() = r
+                    .headers()
+                    .get("x-request-id")
+                    .map(|v| v.to_str().unwrap().to_owned());
                 Ok(response)
             })
             .await
             .unwrap();
-            ws.send(Message::Text(
-                json!({"type":"session.created","session":{"id":"session-1"}})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
+            let mut created = json!({"type":"session.created","session":{"id":"session-1"}});
+            if let Some(version) = version {
+                created["session"]["version"] = json!(version);
+            }
+            ws.send(Message::Text(created.to_string().into()))
+                .await
+                .unwrap();
+            let used = header
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "server-made".into());
             let mut initialized = false;
+            let mut initial_session = json!({"id":"session-1","voice":"test","request_id":used});
+            if let Some(interrupt) = interrupt {
+                initial_session["prism_effective_interrupt_response"] = json!(interrupt);
+                initial_session["prism_settings_revision"] = json!(1);
+            }
+            if let Some(Value::Object(fields)) = fields {
+                for (key, value) in fields {
+                    initial_session[key.as_str()] = value;
+                }
+            }
             loop {
                 tokio::select! {
                  v=incoming.recv()=>match v{Some(v)=>if ws.send(Message::Text(v.to_string().into())).await.is_err(){break},None=>break},
-                 message=ws.next(), if !(pause && initialized)=>{let Some(Ok(Message::Text(message)))=message else{break};let v:Value=serde_json::from_str(&message).unwrap();super::schema::validate_request(&v);if v["type"]=="session.update"{initialized=true;if ws.send(Message::Text(json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":{"id":"session-1","voice":"test"}}).to_string().into())).await.is_err(){break}}else if out.send(v).await.is_err(){break}}
+                 message=ws.next(), if !(pause && initialized)=>{
+                    let Some(Ok(Message::Text(message)))=message else{break};
+                    let v:Value=serde_json::from_str(&message).unwrap();
+                    // The first update always meets the schema: only the request
+                    // under test may break it.
+                    if !(initialized && passing_invalid.load(Ordering::Relaxed)) {
+                        super::schema::validate_request(&v);
+                    }
+                    if v["type"]=="session.update" && (!initialized || v["session"].get("prism_response_metadata").is_some()) {
+                        initialized=true;
+                        let mut session=initial_session.clone();
+                        if let Some(labels)=v["session"].get("prism_response_metadata"){session["prism_response_metadata"]=labels.clone()}
+                        // Prism echoes the added lines the first update sets.
+                        for name in ["barge_in_opener","empty_reply"]{if let Some(line)=v["session"].get(name){session[name]=line.clone()}}
+                        let _=update.try_send(v["session"].clone());
+                        let reply=if refusing.load(Ordering::Relaxed){json!({"type":"error","error":{"code":"invalid_session","scope":"event","owner":{"event_id":v["event_id"]}}})}else{json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":session})};
+                        if ws.send(Message::Text(reply.to_string().into())).await.is_err(){break}
+                    }else if out.send(v).await.is_err(){break}
+                 }
                 }
             }
         });
@@ -64,10 +149,17 @@ impl Peer {
             endpoint,
             send,
             recv,
+            updates,
+            request_id,
+            refuse,
+            pass_invalid,
             task,
         }
     }
     pub async fn setup(&self) -> (Client, RealtimeSession) {
+        self.setup_with(RealtimeConnectOptions::default()).await
+    }
+    pub async fn setup_with(&self, options: RealtimeConnectOptions) -> (Client, RealtimeSession) {
         let client = Client::builder()
             .api_key("test")
             .timeout(Duration::from_nanos(1))
@@ -75,18 +167,29 @@ impl Peer {
             .unwrap();
         let session = client
             .realtime()
-            .connect(
-                RealtimeConnectOptions::default()
-                    .endpoint(&self.endpoint)
-                    .timeouts(RealtimeTimeouts {
-                        connect: Duration::from_secs(2),
-                        ready: Duration::from_secs(1),
-                        request: Duration::from_secs(1),
-                    }),
-            )
+            .connect(options.endpoint(&self.endpoint).timeouts(RealtimeTimeouts {
+                connect: Duration::from_secs(2),
+                ready: Duration::from_secs(1),
+                request: Duration::from_secs(1),
+            }))
             .await
             .unwrap();
         (client, session)
+    }
+    pub fn refuse_updates(&self) {
+        self.refuse.store(true, Ordering::Relaxed)
+    }
+    pub fn pass_invalid_requests(&self) {
+        self.pass_invalid.store(true, Ordering::Relaxed)
+    }
+    pub fn request_id(&self) -> Option<String> {
+        self.request_id.lock().unwrap().clone()
+    }
+    pub async fn update(&mut self) -> Value {
+        tokio::time::timeout(Duration::from_secs(3), self.updates.recv())
+            .await
+            .expect("no session.update")
+            .unwrap()
     }
     pub async fn send(&self, v: Value) {
         self.send.send(v).await.unwrap()

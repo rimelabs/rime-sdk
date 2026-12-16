@@ -5,12 +5,19 @@ use serde_json::{Map, Value};
 
 pub(super) struct Wire {
     pub kind: String,
+    pub history: Vec<super::HistoryItem>,
+    pub created_id: Option<String>,
     pub interrupt_known: bool,
     pub event_id: String,
+    pub server_time_ms: Option<u64>,
+    pub review: Option<ReviewRequest>,
     pub request_id: Option<String>,
     pub target: String,
     pub index: u64,
     pub token: Option<String>,
+    pub idle_timeout: Option<RealtimeIdleTimeout>,
+    pub instruction_item_id: Option<String>,
+    pub usage: Option<ResponseUsage>,
     pub info: Option<SessionInfo>,
     pub payload: Option<RealtimeEvent>,
 }
@@ -50,6 +57,17 @@ fn integer(v: &Value) -> Result<u64, Error> {
         .map(|n| n as u64)
         .ok_or_else(|| invalid("integer"))
 }
+/// The client's own labels in `metadata`: string values under keys without
+/// Prism's `prism_` prefix.
+fn labels(metadata: &Value) -> Labels {
+    metadata
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| !k.starts_with("prism_"))
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect()
+}
 fn enumeration(s: String, known: &[&str]) -> String {
     if known.contains(&s.as_str()) {
         s
@@ -57,9 +75,216 @@ fn enumeration(s: String, known: &[&str]) -> String {
         "unknown".into()
     }
 }
+/// An optional `end_of_turn_min_silence_ms` within Prism's limits.
+fn min_silence(o: &Map<String, Value>, name: &str) -> Result<Option<u64>, Error> {
+    o.get("end_of_turn_min_silence_ms")
+        .map(|v| {
+            integer(v)
+                .ok()
+                .filter(|value| MIN_SILENCE_LIMITS.contains(value))
+                .ok_or_else(|| invalid(name))
+        })
+        .transpose()
+}
+fn revision(v: &Value) -> Result<Option<u64>, Error> {
+    v.get("prism_settings_revision").map(integer).transpose()
+}
+fn response_truncation(response: &Value) -> Result<Option<ResponseTruncation>, Error> {
+    let Some(value) = response.get("prism_truncation") else {
+        return Ok(None);
+    };
+    object(value)?;
+    let count = integer(&value["items_left_out"])?;
+    if count == 0 {
+        return Err(invalid("prism_truncation.items_left_out"));
+    }
+    Ok(Some(ResponseTruncation {
+        items_left_out: count,
+        first_kept_item_id: value.get("first_kept_item_id").map(string).transpose()?,
+    }))
+}
+fn response_usage(response: &Value) -> Result<Option<ResponseUsage>, Error> {
+    let Some(value) = response.get("usage").filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    object(value)?;
+    Ok(Some(ResponseUsage {
+        input_tokens: integer(&value["input_tokens"])?,
+        output_tokens: integer(&value["output_tokens"])?,
+        total_tokens: integer(&value["total_tokens"])?,
+        context_window: integer(&value["context_window"])?,
+    }))
+}
+fn context_terms(value: &Value) -> Result<Vec<String>, Error> {
+    value
+        .as_array()
+        .ok_or_else(|| invalid("session.context_terms"))?
+        .iter()
+        .map(string)
+        .collect()
+}
+fn custom_lexicon(value: &Value) -> Result<Vec<crate::PronunciationEntry>, Error> {
+    value
+        .as_array()
+        .ok_or_else(|| invalid("session.custom_lexicon"))?
+        .iter()
+        .map(|entry| {
+            object(entry)?;
+            Ok(crate::PronunciationEntry::new(
+                string(&entry["spelling"])?,
+                string(&entry["pronunciation"])?,
+            ))
+        })
+        .collect()
+}
+/// An added line as Prism confirmed it. Absent reads as auto, as Prism does,
+/// and a type this release does not know as unknown. Prism owns the text
+/// rules, so the text is kept as sent.
+fn added_line(view: &Map<String, Value>, name: &str) -> Result<AddedLineSetting, Error> {
+    let Some(value) = view.get(name) else {
+        return Ok(AddedLineSetting::Auto);
+    };
+    let field = format!("session.{name}");
+    let setting = value.as_object().ok_or_else(|| invalid(&field))?;
+    match setting.get("type").and_then(Value::as_str) {
+        Some("auto") => Ok(AddedLineSetting::Auto),
+        Some("text") => setting
+            .get("text")
+            .and_then(Value::as_str)
+            .map(|text| AddedLineSetting::Text(text.to_owned()))
+            .ok_or_else(|| invalid(&format!("{field}.text"))),
+        Some("none") => Ok(AddedLineSetting::None),
+        Some(_) => Ok(AddedLineSetting::Unknown),
+        None => Err(invalid(&format!("{field}.type"))),
+    }
+}
+fn strings(value: &Value) -> Result<Vec<String>, Error> {
+    value
+        .as_array()
+        .filter(|values| values.len() <= MAX_PHRASES)
+        .ok_or_else(|| invalid("phrases"))?
+        .iter()
+        .map(string)
+        .collect()
+}
+fn review_settings(value: &Value) -> Result<ReviewSettings, Error> {
+    object(value)?;
+    let timeout_ms = integer(&value["timeout_ms"])?;
+    if !(100..=5000).contains(&timeout_ms) {
+        return Err(invalid("review.timeout_ms"));
+    }
+    let on_timeout = match value["on_timeout"].as_str() {
+        Some("stop") => ReviewTimeout::Stop,
+        Some("speak") => ReviewTimeout::Speak,
+        Some("say") => ReviewTimeout::Say(string(&value["timeout_line"])?),
+        _ => return Err(invalid("review.on_timeout")),
+    };
+    let settings = ReviewSettings {
+        timeout_ms: timeout_ms as u32,
+        on_timeout,
+    };
+    if !matches!(settings.on_timeout, ReviewTimeout::Say(_)) && value.get("timeout_line").is_some()
+    {
+        return Err(invalid("review.timeout_line"));
+    }
+    super::client::review_settings(&settings).map_err(|_| invalid("review settings"))?;
+    Ok(settings)
+}
+fn spoken_line(value: &Value, name: &str) -> Result<SpokenLine, Error> {
+    let o = object(value)?;
+    match (o.get("text"), o.get("instruction")) {
+        (Some(text), None) => Ok(SpokenLine::Text(string(text)?)),
+        (None, Some(instruction)) => Ok(SpokenLine::Instruction(string(instruction)?)),
+        _ => Err(invalid(name)),
+    }
+}
+fn greeting(value: &Value) -> Result<Greeting, Error> {
+    let line = spoken_line(value, "session.greeting")?;
+    // Prism fills in interruptible. The SDK holds no default, so an absent
+    // one stays None.
+    let interruptible = value
+        .get("interruptible")
+        .map(|v| {
+            v.as_bool()
+                .ok_or_else(|| invalid("session.greeting.interruptible"))
+        })
+        .transpose()?;
+    Ok(Greeting {
+        line,
+        interruptible,
+    })
+}
+fn silence_prompts(value: &Value) -> Result<SilencePrompts, Error> {
+    object(value)?;
+    let after_ms = u32::try_from(integer(&value["after_ms"])?)
+        .map_err(|_| invalid("session.silence_prompts.after_ms"))?;
+    let prompts = value["prompts"]
+        .as_array()
+        .ok_or_else(|| invalid("session.silence_prompts.prompts"))?
+        .iter()
+        .map(|line| spoken_line(line, "session.silence_prompts.prompts"))
+        .collect::<Result<_, _>>()?;
+    // Prism fills in then. The SDK holds no default, so an absent one stays
+    // None.
+    let then = match value.get("then").map(Value::as_str) {
+        None => None,
+        Some(Some("wait")) => Some(SilencePromptsThen::Wait),
+        Some(Some("end")) => Some(SilencePromptsThen::End),
+        Some(Some(_)) => Some(SilencePromptsThen::Unknown),
+        Some(None) => return Err(invalid("session.silence_prompts.then")),
+    };
+    // Prism owns the limits, so values outside today's are kept.
+    Ok(SilencePrompts {
+        after_ms,
+        prompts,
+        then,
+    })
+}
 fn view(v: &Value) -> Result<SessionInfo, Error> {
     let o = object(v)?;
     let mut s = SessionInfo {
+        version: o.get("version").map(string).transpose()?,
+        speed: o
+            .get("speed")
+            .map(|v| {
+                v.as_f64()
+                    .filter(|v| v.is_finite() && SPEED_LIMITS.contains(v))
+                    .ok_or_else(|| invalid("session.speed"))
+            })
+            .transpose()?,
+        reasoning_effort: o
+            .get("reasoning")
+            .map(|value| {
+                object(value)?;
+                value["effort"]
+                    .as_str()
+                    .map(ReasoningEffort::received)
+                    .ok_or_else(|| invalid("session.reasoning.effort"))
+            })
+            .transpose()?,
+        review: o.get("prism_review").map(review_settings).transpose()?,
+        end_of_turn_min_silence_ms: None,
+        interrupt_min_words: None,
+        interrupt_phrases: None,
+        acknowledgment_phrases: None,
+        truncation: o
+            .get("truncation")
+            .map(|value| {
+                let t = match value.as_str() {
+                    Some("auto") => Truncation::Auto,
+                    Some("disabled") => Truncation::Disabled,
+                    _ if value["type"] == "retention_ratio" => Truncation::RetentionRatio(
+                        value["retention_ratio"]
+                            .as_f64()
+                            .ok_or_else(|| invalid("session.truncation"))?,
+                    ),
+                    _ => return Err(invalid("session.truncation")),
+                };
+                super::client::truncation(&t).map_err(|_| invalid("session.truncation"))?;
+                Ok(t)
+            })
+            .transpose()?,
+        settings_revision: revision(v)?,
         model: "prism",
         session_id: id(&v["id"])?,
         voice: String::new(),
@@ -68,15 +293,45 @@ fn view(v: &Value) -> Result<SessionInfo, Error> {
         tool_continuation_timeout_s: None,
         eagerness: None,
         end_of_turn_timeout_ms: None,
+        request_id: optional(&v["request_id"])?,
+        response_metadata: None,
+        client_ends_turns: false,
+        barge_in_opener: added_line(o, "barge_in_opener")?,
+        empty_reply: added_line(o, "empty_reply")?,
+        context_terms: o.get("context_terms").map(context_terms).transpose()?,
+        custom_lexicon: o.get("custom_lexicon").map(custom_lexicon).transpose()?,
+        greeting: o.get("greeting").map(greeting).transpose()?,
+        silence_prompts: o
+            .get("silence_prompts")
+            .filter(|value| !value.is_null())
+            .map(silence_prompts)
+            .transpose()?,
     };
     if let Some(v) = o.get("voice") {
         s.voice = string(v)?
     }
+    if let Some(v) = o.get("prism_response_metadata") {
+        object(v)?;
+        s.response_metadata = Some(labels(v))
+    }
     if let Some(v) = o.get("prism_effective_interrupt_response") {
         s.interrupt_on_speech = v.as_bool().ok_or_else(|| invalid("interrupt"))?
     }
-    if let Some(v) = o.get("turn_detection") {
+    // turn_detection null: the client ends every turn, and there is no detection to report.
+    if o.get("turn_detection").is_some_and(Value::is_null) {
+        s.client_ends_turns = true;
+    } else if let Some(v) = o.get("turn_detection") {
         let d = object(v)?;
+        s.end_of_turn_min_silence_ms =
+            min_silence(d, "session.turn_detection.end_of_turn_min_silence_ms")?;
+        s.interrupt_min_words = d.get("interrupt_min_words").map(integer).transpose()?;
+        if s.interrupt_min_words
+            .is_some_and(|value| !INTERRUPT_WORD_LIMITS.contains(&value))
+        {
+            return Err(invalid("session.turn_detection.interrupt_min_words"));
+        }
+        s.interrupt_phrases = d.get("interrupt_phrases").map(strings).transpose()?;
+        s.acknowledgment_phrases = d.get("acknowledgment_phrases").map(strings).transpose()?;
         if let Some(v) = d.get("eagerness") {
             s.eagerness = Some(enumeration(string(v)?, &["low", "medium", "high", "auto"]))
         }
@@ -116,6 +371,14 @@ fn fault(v: &Value) -> Result<RealtimeFault, Error> {
     let field = |k| -> Result<Option<String>, Error> {
         optional(owner.and_then(|o| o.get(k)).unwrap_or(&Value::Null))
     };
+    let review_id = owner
+        .and_then(|owner| owner.get("review_id"))
+        .filter(|value| !value.is_null())
+        .map(id)
+        .transpose()?;
+    if o.get("scope").and_then(Value::as_str) == Some("review") && review_id.is_none() {
+        return Err(invalid("error.owner.review_id"));
+    }
     let calls = match owner.and_then(|o| o.get("call_ids")) {
         None | Some(Value::Null) => vec![],
         Some(Value::Array(a)) => a.iter().map(id).collect::<Result<_, _>>()?,
@@ -139,11 +402,13 @@ fn fault(v: &Value) -> Result<RealtimeFault, Error> {
                 "utterance",
                 "response",
                 "tool_roundtrip",
+                "review",
                 "session",
             ],
         ),
         request_id: field("event_id")?,
         response_id: field("response_id")?,
+        review_id,
         item_id: field("item_id")?,
         call_ids: calls,
         correlation_id: optional(&v["correlation_id"])?,
@@ -151,7 +416,7 @@ fn fault(v: &Value) -> Result<RealtimeFault, Error> {
     })
 }
 pub(super) fn fault_error(f: RealtimeFault) -> Error {
-    Error::new(ErrorKind::Stream, f.to_string())
+    Error::new(ErrorKind::Realtime, f.to_string())
         .with_request_id(f.request_id.as_deref())
         .caused_by(f)
 }
@@ -162,11 +427,18 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
     let mut w = Wire {
         interrupt_known: false,
         kind: String::new(),
+        history: vec![],
+        created_id: None,
         event_id: String::new(),
+        server_time_ms: None,
+        review: None,
         request_id: None,
         target: String::new(),
         index: 0,
         token: None,
+        idle_timeout: None,
+        instruction_item_id: None,
+        usage: None,
         info: None,
         payload: None,
     };
@@ -188,24 +460,70 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                 .get("prism_effective_interrupt_response")
                 .is_some()
         }
+        "prism.review.requested" => {
+            w.kind = "review.requested".into();
+            w.review = Some(ReviewRequest {
+                review_id: id(&v["review_id"])?,
+                response_id: id(&v["response_id"])?,
+                item_id: id(&v["item_id"])?,
+                index: integer(&v["index"])?,
+                text: string(&v["text"])?,
+            });
+        }
+        "session.idle_timeout" => {
+            let reason = string(&v["reason"])?;
+            if !["idle_timeout", "silence_prompts"].contains(&reason.as_str()) {
+                return Err(invalid("reason"));
+            }
+            let timeout = v["idle_timeout_s"]
+                .as_f64()
+                .ok_or_else(|| invalid("idle_timeout_s"))?;
+            if !timeout.is_finite() || timeout < 1.0 {
+                return Err(invalid("idle_timeout_s"));
+            }
+            w.kind = "session.idle_timeout".into();
+            w.idle_timeout = Some(RealtimeIdleTimeout::new(timeout).with_reason(reason));
+        }
         "conversation.item.created" => {
+            w.created_id = optional(&v["item"]["id"])?;
             let d = object(&v["item"])?;
             if v["item"]["type"] == "function_call_output" {
                 w.kind = "tool.result.created".into();
                 w.target = id(&v["item"]["call_id"])?
             } else {
-                if d.get("type").is_some_and(|v| v != "message") {
+                if d.get("type")
+                    .is_some_and(|v| v != "message" && v != "function_call")
+                {
                     return Err(invalid("item.type"));
                 }
                 w.kind = "item.created".into();
                 w.target = id(&v["item"]["id"])?
             }
         }
+        "prism.conversation" => {
+            w.kind = "history.listed".into();
+            w.history = v["items"]
+                .as_array()
+                .ok_or_else(|| invalid("items"))?
+                .iter()
+                .map(super::history::listed)
+                .collect::<Result<_, _>>()?;
+        }
+        "conversation.item.deleted" => {
+            w.kind = "item.deleted".into();
+            w.target = id(&v["item_id"])?;
+        }
         "input_audio_buffer.cleared" => w.kind = "audio.cleared".into(),
         "conversation.item.truncated" => {
             w.kind = "item.truncated".into();
             w.target = id(&v["item_id"])?;
-            w.index = integer(&v["content_index"])?
+            w.index = integer(&v["content_index"])?;
+            w.payload = Some(ItemTruncated {
+                item_id: w.target.clone(),
+                content_index: w.index,
+                audio_end_ms: integer(&v["audio_end_ms"])?,
+                kept_text: v.get("prism_kept_text").map(string).transpose()?,
+            });
         }
         "prism.typed_input.ready" => {
             w.kind = "input.ready".into();
@@ -241,11 +559,13 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                                     "silence",
                                     "max_duration",
                                     "detector_changed",
+                                    "client_commit",
                                 ],
                             )
                         })
                     })
                     .transpose()?,
+                end_of_turn_min_silence_ms: min_silence(o, "end_of_turn_min_silence_ms")?,
             })
         }
         "input_audio_buffer.committed" => {
@@ -257,6 +577,7 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
         "conversation.item.input_audio_transcription.delta" => {
             w.kind = "transcript.delta".into();
             w.payload = Some(TranscriptDelta {
+                transcript: o.get("transcript").map(string).transpose()?,
                 item_id: id(&v["item_id"])?,
                 delta: string(&v["delta"])?,
             })
@@ -291,6 +612,8 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                     Some("user_text") => "text",
                     Some("tool_continuation") => "tools",
                     Some("proactive") => "proactive",
+                    Some("greeting") => "greeting",
+                    Some("silence_prompt") => "silence_prompt",
                     _ => "unknown",
                 }
                 .into();
@@ -299,11 +622,25 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                 } else {
                     Some(reference(&m["prism_parent_response_id"])?)
                 };
+                let input_item_id = optional(&m["prism_input_item_id"])?;
+                let input_item_ids = match &d["prism_input_item_ids"] {
+                    Value::Null => input_item_id.iter().cloned().collect(),
+                    Value::Array(a) => a.iter().map(id).collect::<Result<_, _>>()?,
+                    _ => return Err(invalid("prism_input_item_ids")),
+                };
+                w.instruction_item_id = if m["prism_instruction_item_id"].is_null() {
+                    None
+                } else {
+                    Some(id(&m["prism_instruction_item_id"])?)
+                };
                 w.payload = Some(ResponseStarted {
+                    settings_revision: revision(d)?,
                     response,
                     cause,
                     parent,
-                    input_item_id: optional(&m["prism_input_item_id"])?,
+                    input_item_id,
+                    metadata: labels(m),
+                    input_item_ids,
                 });
             } else {
                 w.kind = "response.ended".into();
@@ -312,7 +649,10 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                     object(details)?;
                 }
                 w.token = optional(&m["prism_drain_token"])?;
+                w.usage = response_usage(d)?;
                 w.payload = Some(ResponseEnded {
+                    settings_revision: revision(d)?,
+                    truncation: response_truncation(d)?,
                     response,
                     status: enumeration(
                         string(&d["status"])?,
@@ -414,6 +754,7 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
         }
         _ => return Ok(None),
     }
+    w.server_time_ms = o.get("server_time_ms").map(integer).transpose()?;
     w.event_id = o
         .get("event_id")
         .map(string)

@@ -5,7 +5,7 @@ use std::{
         atomic::{AtomicU8, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::sync::mpsc;
 use tokio_tungstenite::{
@@ -13,6 +13,115 @@ use tokio_tungstenite::{
     tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message},
 };
 use tokio_util::sync::CancellationToken;
+
+fn handshake_error(error: tokio_tungstenite::tungstenite::Error) -> Error {
+    let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+        return Error::new(ErrorKind::Unavailable, "realtime handshake failed");
+    };
+    let status = response.status().as_u16();
+    let (kind, reason) = match status {
+        401 => (
+            ErrorKind::Authentication,
+            "realtime endpoint rejected credentials",
+        ),
+        402 => (
+            ErrorKind::Billing,
+            "realtime access requires available credits",
+        ),
+        403 => (ErrorKind::Permission, "realtime access is not permitted"),
+        429 => (
+            ErrorKind::ResourceLimit,
+            "realtime connection or rate limit reached",
+        ),
+        503 => (ErrorKind::Unavailable, "realtime endpoint is unavailable"),
+        _ => (
+            ErrorKind::Unavailable,
+            "realtime endpoint rejected the connection",
+        ),
+    };
+    let mut message = format!("{reason} (HTTP {status})");
+    let mut server_kind = None;
+    // Tungstenite retains only bytes received with the headers. Use a complete,
+    // bounded body; partial or chunked bodies cannot provide a reliable message.
+    if let Some(body) = response.body().as_ref().filter(|body| {
+        body.len() < 1024
+            && !response.headers().contains_key("transfer-encoding")
+            && response
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<usize>().ok())
+                == Some(body.len())
+    }) {
+        if let Ok(text) = std::str::from_utf8(body) {
+            let text = text.trim();
+            let json = if text.starts_with(['{', '[']) {
+                serde_json::from_str::<serde_json::Value>(text).ok()
+            } else {
+                None
+            };
+            server_kind = json
+                .as_ref()
+                .and_then(|value| value.get("error")?.get("kind")?.as_str())
+                .filter(|kind| !kind.is_empty())
+                .map(str::to_owned);
+            let detail = if text.starts_with(['{', '[']) {
+                json.as_ref()
+                    .and_then(|v| v.get("error")?.get("message")?.as_str())
+            } else {
+                Some(text)
+            };
+            if let Some(detail) = detail.filter(|s| {
+                !s.trim_start().starts_with('<')
+                    && s.chars()
+                        .all(|c| c >= ' ' || matches!(c, '\r' | '\n' | '\t'))
+            }) {
+                let detail = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !detail.is_empty() {
+                    message.push_str(&format!(": {detail}"));
+                }
+            }
+        }
+    }
+    let mut values = response.headers().get_all("retry-after").iter();
+    let retry_after = values
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .and_then(retry_after);
+    let retry_after = if values.next().is_none() {
+        retry_after
+    } else {
+        None
+    };
+    Error::new(kind, message)
+        .with_server_kind(server_kind.as_deref().or_else(|| {
+            response
+                .headers()
+                .get("x-rime-error-kind")
+                .and_then(|value| value.to_str().ok())
+        }))
+        .with_connection_diagnostics(Some(status), None, retry_after)
+        .with_request_id(
+            response
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok()),
+        )
+}
+
+fn retry_after(value: &str) -> Option<Duration> {
+    if value.len() > 256 {
+        return None;
+    }
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) {
+        value.parse::<u64>().ok().map(Duration::from_secs)
+    } else {
+        httpdate::parse_http_date(value)
+            .ok()
+            .map(|date| date.duration_since(SystemTime::now()).unwrap_or_default())
+    }
+}
 
 pub(super) struct Write {
     pub id: u64,
@@ -37,6 +146,7 @@ impl Transport {
     pub async fn connect(
         address: &str,
         authorization: &str,
+        request_id: Option<&str>,
         request_timeout: Duration,
         stop: CancellationToken,
     ) -> Result<Self, Error> {
@@ -51,22 +161,18 @@ impl Transport {
             h.set_sensitive(true);
             header
         });
+        if let Some(id) = request_id {
+            let id = id
+                .parse()
+                .map_err(|_| Error::new(ErrorKind::Input, "invalid request ID"))?;
+            request.headers_mut().insert("x-request-id", id);
+        }
         let config = WebSocketConfig::default()
             .max_message_size(Some(1024 * 1024))
             .max_frame_size(Some(1024 * 1024));
         let (socket, _) = connect_async_with_config(request, Some(config), false)
             .await
-            .map_err(|e| {
-                let kind = match e {
-                    tokio_tungstenite::tungstenite::Error::Http(ref r)
-                        if matches!(r.status().as_u16(), 401 | 403) =>
-                    {
-                        ErrorKind::Authentication
-                    }
-                    _ => ErrorKind::Unavailable,
-                };
-                Error::new(kind, "realtime handshake failed")
-            })?;
+            .map_err(handshake_error)?;
         let (mut sink, mut stream) = socket.split();
         let (read_tx, reads) = mpsc::channel(1);
         let (writes, mut write_rx) = mpsc::channel::<Write>(1);
@@ -79,6 +185,17 @@ impl Transport {
                 let result = match next {
                     Some(Ok(Message::Text(s))) => Ok(s.to_string()),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    Some(Ok(Message::Close(frame))) => Err(Error::new(
+                        ErrorKind::Stream,
+                        "realtime connection closed; reconnect is not automatic",
+                    )
+                    .with_connection_diagnostics(
+                        None,
+                        frame
+                            .map(|f| u16::from(f.code))
+                            .filter(|code| !matches!(code, 1005 | 1006)),
+                        None,
+                    )),
                     _ => Err(Error::new(
                         ErrorKind::Stream,
                         "invalid event or lost realtime connection",
@@ -280,6 +397,7 @@ mod shutdown_tests {
         let transport = Transport::connect(
             &address,
             "Bearer test",
+            None,
             Duration::from_secs(2),
             stop.clone(),
         )

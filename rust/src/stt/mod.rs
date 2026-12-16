@@ -20,6 +20,7 @@ pub use stream::TranscriptStream;
 
 /// Transcript formatting intent, not a guarantee of exact tokens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TranscriptionMode {
     /// Normalize speech to written text.
     #[default]
@@ -30,6 +31,7 @@ pub enum TranscriptionMode {
 
 /// Meaning of streaming text updates. Fixed for each utterance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TranscriptionOutputContract {
     /// Replace provisional text with each partial snapshot.
     #[default]
@@ -100,24 +102,45 @@ impl TranscriptionOptions {
 
 /// Transcript updates: replace partials, append deltas, and confirm with the final.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TranscriptionUpdate {
     /// A revisable snapshot.
+    #[non_exhaustive]
     Partial {
         /// Complete current text.
         text: String,
     },
     /// A permanent fragment to append, including server newline separators.
+    #[non_exhaustive]
     Delta {
         /// Exact fragment text.
         text: String,
     },
     /// A confirmed result after successful protocol and gRPC completion.
+    #[non_exhaustive]
     Final {
         /// Complete final text; silence can produce an empty string.
         text: String,
         /// Canonical language confirmed by the service.
         language: String,
     },
+}
+impl TranscriptionUpdate {
+    /// A revisable snapshot, for example to test an update handler.
+    pub fn partial(text: impl Into<String>) -> Self {
+        Self::Partial { text: text.into() }
+    }
+    /// A permanent fragment to append.
+    pub fn delta(text: impl Into<String>) -> Self {
+        Self::Delta { text: text.into() }
+    }
+    /// A confirmed final result.
+    pub fn final_result(text: impl Into<String>, language: impl Into<String>) -> Self {
+        Self::Final {
+            text: text.into(),
+            language: language.into(),
+        }
+    }
 }
 
 /// Speech-to-text operations backed by a shared client.

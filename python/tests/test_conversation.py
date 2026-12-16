@@ -175,13 +175,26 @@ async def until(condition):
 
 
 @asynccontextmanager
-async def run(monkeypatch, *, enabled=True, callback=None):
+async def run(
+    monkeypatch,
+    *,
+    enabled=True,
+    callback=None,
+    revision=None,
+    before_run=None,
+    client_ends_turns=False,
+    greeting=None,
+):
     peer = Peer()
     emit = peer.emit
 
     def configured(kind, **body):
         if kind == "session.updated":
-            body["session"]["prism_effective_interrupt_response"] = enabled
+            body["session"].setdefault("prism_effective_interrupt_response", enabled)
+            if revision is not None:
+                body["session"].setdefault("prism_settings_revision", revision)
+            if client_ends_turns:
+                body["session"]["turn_detection"] = None
         emit(kind, **body)
 
     peer.emit = configured
@@ -192,8 +205,14 @@ async def run(monkeypatch, *, enabled=True, callback=None):
     monkeypatch.setattr(_client, "connect", connect)
     async with (
         Rime(api_key="test") as client,
-        client.realtime.connect(endpoint="ws://localhost/v1/realtime") as current,
+        client.realtime.connect(
+            endpoint="ws://localhost/v1/realtime",
+            client_ends_turns=client_ends_turns,
+            greeting=greeting,
+        ) as current,
     ):
+        if before_run is not None:
+            await before_run(current, peer)
         source, playback = Source(), Playback()
         events = []
 
@@ -325,9 +344,124 @@ async def test_interruption_late_audio_and_old_receipt_cannot_stop_new_output(mo
         assert not second.interrupted and not task.done()
 
 
+async def test_turn_start_cuts_playback_when_the_client_ends_turns(monkeypatch):
+    async with run(monkeypatch, enabled=False, client_ends_turns=True) as (
+        current,
+        peer,
+        _,
+        playback,
+        _,
+        events,
+    ):
+        assert current.info.client_ends_turns and not current.info.interrupt_on_speech
+        begin(peer)
+        await until(lambda: "first" in playback.outputs)
+        output = playback.outputs["first"]
+        # Prism announces the turn that start_turn began, and cuts the reply off.
+        speech(peer)
+        await until(lambda: any(isinstance(e, r.SpeechStarted) for e in events))
+        assert output.interrupted
+        peer.ended("first")
+        output.done.set_result(17)
+        ack_cut(peer, await peer.next("conversation.item.truncate"))
+
+
+@pytest.mark.parametrize("interruptible", [None, True, False])
+async def test_speech_cuts_the_greeting_only_when_it_is_interruptible(monkeypatch, interruptible):
+    greeting = r.Greeting(text="This call is recorded.", interruptible=interruptible)
+    # Unset, Prism lets the caller cut the greeting off, so the runner cuts it too.
+    cut = interruptible is not False
+    # The session view leaves the greeting out; the connect option still decides.
+    async with run(monkeypatch, greeting=greeting) as (current, peer, _, playback, _, events):
+        assert current.info.greeting is None
+        peer.emit(
+            "response.created", response={"id": "greeting", "metadata": {"prism_cause": "greeting"}}
+        )
+        message(peer, "greeting")
+        audio(peer, "greeting")
+        speech(peer)
+        await until(lambda: any(isinstance(e, r.SpeechStarted) for e in events))
+        output = playback.outputs["greeting"]
+        assert output.interrupted is cut
+        audio(peer, "greeting")
+        peer.ended("greeting")
+        await until(lambda: output.ended)
+        assert len(output.writes) == (0 if cut else 2)
+        output.done.set_result(40)
+        report = await peer.next("conversation.item.truncate" if cut else "prism.playback.drained")
+        if cut:
+            ack_cut(peer, report)
+        else:
+            assert report["played_ms"] == 40
+
+
+@pytest.mark.parametrize("interruptible", [True, False])
+async def test_speech_cuts_a_say_only_when_it_is_interruptible(monkeypatch, interruptible):
+    async with run(monkeypatch) as (current, peer, _, playback, _, events):
+        peer.emit("prism.typed_input.ready")
+        pending = asyncio.create_task(
+            current.request_reply(
+                say="I'm transferring you to billing now.", interruptible=interruptible
+            )
+        )
+        peer.accepted(await peer.next("response.create"), "say")
+        await pending
+        message(peer, "say")
+        audio(peer, "say")
+        speech(peer)
+        await until(lambda: any(isinstance(e, r.SpeechStarted) for e in events))
+        output = playback.outputs["say"]
+        assert output.interrupted is interruptible
+        peer.ended("say")
+        await until(lambda: output.ended)
+        output.done.set_result(40)
+        report = await peer.next(
+            "conversation.item.truncate" if interruptible else "prism.playback.drained"
+        )
+        if interruptible:
+            ack_cut(peer, report)
+
+
+async def test_speech_cuts_a_newer_reply_but_not_a_greeting_still_playing(monkeypatch):
+    # Prism has finished the greeting, but its audio still plays here when the
+    # caller speaks over the next reply. Only the next reply is cut.
+    greeting = r.Greeting(text="This call is recorded.", interruptible=False)
+    async with run(monkeypatch, greeting=greeting) as (_, peer, _, playback, _, events):
+        peer.emit(
+            "response.created", response={"id": "greeting", "metadata": {"prism_cause": "greeting"}}
+        )
+        message(peer, "greeting")
+        audio(peer, "greeting")
+        peer.ended("greeting")
+        begin(peer, "next")
+        await until(lambda: "next" in playback.outputs)
+        speech(peer)
+        await until(lambda: any(isinstance(e, r.SpeechStarted) for e in events))
+        assert [[ref.item_id for ref in batch] for batch in playback.batches] == [["next"]]
+        assert not playback.outputs["greeting"].interrupted
+        playback.outputs["greeting"].done.set_result(40)
+        playback.outputs["next"].done.set_result(3)
+        requests = [await asyncio.wait_for(peer.sent.get(), 1) for _ in range(2)]
+        drain = next(request for request in requests if request["type"] == "prism.playback.drained")
+        cut = next(
+            request for request in requests if request["type"] == "conversation.item.truncate"
+        )
+        assert drain["response_id"] == "greeting" and drain["played_ms"] == 40
+        assert cut["item_id"] == "next" and cut["audio_end_ms"] == 3
+        ack_cut(peer, cut)
+
+
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_effective_setting_and_hint(monkeypatch, enabled):
-    async with run(monkeypatch, enabled=enabled) as (current, peer, _, playback, _, events):
+@pytest.mark.parametrize("revision", [None, 1])
+async def test_effective_setting_and_hint(monkeypatch, enabled, revision):
+    async with run(monkeypatch, enabled=enabled, revision=revision) as (
+        current,
+        peer,
+        _,
+        playback,
+        _,
+        events,
+    ):
         assert current.info.interrupt_on_speech is enabled
         begin(peer)
         peer.emit("prism.input_audio_buffer.speech_hint", audio_start_ms=0)
@@ -834,38 +968,69 @@ async def test_unhashable_adapter_and_callback_errors_reach_caller(monkeypatch, 
         assert caught.value is error
 
 
-async def test_interrupted_finish_keeps_reports_while_waiting_for_earlier_playback(monkeypatch):
-    async with run(monkeypatch) as (_, peer, source, playback, task, _):
+async def test_measured_reply_keeps_finished_report_while_earlier_playback_is_cut(monkeypatch):
+    async with run(monkeypatch) as (_, peer, _, playback, _, events):
         begin(peer, "a")
         peer.ended("a")
         begin(peer, "b")
         peer.ended("b")
         await until(lambda: "b" in playback.outputs and playback.outputs["b"].ended)
         playback.outputs["b"].done.set_result(8)
-        for _ in range(10):
-            await asyncio.sleep(0)
+        await until(lambda: playback.outputs["b"].waiting == 0)
         assert peer.sent.empty()
         speech(peer)
-        cut_b = await peer.next("conversation.item.truncate")
-        assert cut_b["item_id"] == "b" and cut_b["audio_end_ms"] == 8
-        begin(peer, "c")
-        peer.ended("c")
-        await until(lambda: "c" in playback.outputs and playback.outputs["c"].ended)
-        playback.outputs["c"].done.set_result(9)
-        for _ in range(10):
-            await asyncio.sleep(0)
+        await until(lambda: any(isinstance(event, r.SpeechStarted) for event in events))
+        assert [[ref.item_id for ref in batch] for batch in playback.batches] == [["a"]]
+        assert not playback.outputs["b"].interrupted
         assert peer.sent.empty()
         playback.outputs["a"].done.set_result(4)
-        drain_c = await peer.next("prism.playback.drained")
-        assert drain_c["response_id"] == "c" and drain_c["played_ms"] == 9
-        # Completion gates physical playback, not the pending truncate ACK.
-        # Truncate requests are serialized by the session.
-        ack_cut(peer, cut_b)
-        cut_a = await peer.next("conversation.item.truncate")
+        requests = [await asyncio.wait_for(peer.sent.get(), 1) for _ in range(2)]
+        cut_a = next(
+            request for request in requests if request["type"] == "conversation.item.truncate"
+        )
+        drain_b = next(
+            request for request in requests if request["type"] == "prism.playback.drained"
+        )
         assert cut_a["item_id"] == "a" and cut_a["audio_end_ms"] == 4
+        assert drain_b["response_id"] == "b" and drain_b["played_ms"] == 8
         ack_cut(peer, cut_a)
-        source.queue.put_nowait(None)
-        await task
+
+
+@pytest.mark.parametrize("newer_reply", [False, True])
+async def test_speech_preserves_pending_finished_report(monkeypatch, newer_reply):
+    async with run(monkeypatch) as (session, peer, _, playback, _, events):
+        reporting, release = asyncio.Event(), asyncio.Event()
+        report_playback = session.report_playback
+
+        async def hold_finished(report):
+            if isinstance(report, r.PlaybackFinished):
+                reporting.set()
+                await release.wait()
+            await report_playback(report)
+
+        monkeypatch.setattr(session, "report_playback", hold_finished)
+        begin(peer, "first")
+        peer.ended("first")
+        await until(lambda: "first" in playback.outputs and playback.outputs["first"].ended)
+        playback.outputs["first"].done.set_result(12)
+        await asyncio.wait_for(reporting.wait(), 1)
+        if newer_reply:
+            begin(peer, "second")
+            await until(lambda: "second" in playback.outputs)
+        speech(peer)
+        await until(lambda: any(isinstance(event, r.SpeechStarted) for event in events))
+        assert not playback.outputs["first"].interrupted
+        assert [[ref.item_id for ref in batch] for batch in playback.batches] == (
+            [["second"]] if newer_reply else []
+        )
+        if newer_reply:
+            playback.outputs["second"].done.set_result(3)
+            cut = await peer.next("conversation.item.truncate")
+            assert cut["item_id"] == "second"
+            ack_cut(peer, cut)
+        release.set()
+        drain = await peer.next("prism.playback.drained")
+        assert drain["response_id"] == "first" and drain["played_ms"] == 12
 
 
 async def test_unrelated_input_error_during_close_is_preserved(monkeypatch):
@@ -913,3 +1078,233 @@ async def test_unexpected_source_cancellation_fails_the_run(monkeypatch):
             await asyncio.wait_for(asyncio.shield(task), 1)
         assert isinstance(caught.value.__cause__, asyncio.CancelledError)
         assert playback.stopped and peer.closed
+
+
+@pytest.mark.parametrize("ended", [False, True])
+@pytest.mark.parametrize(
+    "initial,updated,late,reply_revision",
+    [
+        (True, False, False, 1),
+        (False, True, False, 1),
+        (True, False, True, 1),
+        (False, True, True, 1),
+        (True, False, True, 2),
+        (False, True, True, 2),
+        (False, False, True, 1),
+    ],
+)
+async def test_confirmed_speech_uses_reply_policy(
+    monkeypatch, initial, updated, late, reply_revision, ended
+):
+    async with run(monkeypatch, enabled=initial, revision=1) as (
+        current,
+        peer,
+        _,
+        playback,
+        _,
+        events,
+    ):
+
+        def begin_reply():
+            peer.emit(
+                "response.created",
+                response={"id": "first", "prism_settings_revision": reply_revision},
+            )
+            message(peer)
+            audio(peer)
+
+        if not late:
+            begin_reply()
+            await until(lambda: "first" in playback.outputs)
+        update = asyncio.create_task(current.update(interrupt_on_speech=updated))
+        q = await peer.next("session.update")
+        peer.emit(
+            "session.updated",
+            prism_request_event_id=q["event_id"],
+            session={
+                "id": "session-1",
+                "voice": "test",
+                "prism_effective_interrupt_response": updated,
+                "prism_settings_revision": 2,
+            },
+        )
+        await update
+        if late:
+            begin_reply()
+            await until(lambda: "first" in playback.outputs)
+        if ended:
+            # The server's playback estimate has expired, but the physical receipt is pending.
+            peer.ended("first")
+            await until(lambda: any(isinstance(event, r.ResponseEnded) for event in events))
+        speech(peer)
+        await until(lambda: any(isinstance(event, r.SpeechStarted) for event in events))
+        expected = initial if reply_revision == 1 else updated
+        output = playback.outputs["first"]
+        assert output.interrupted is expected
+        if not ended:
+            peer.ended("first")
+        output.done.set_result(17)
+        report = await peer.next(
+            "conversation.item.truncate" if expected else "prism.playback.drained"
+        )
+        if expected:
+            ack_cut(peer, report)
+
+
+@pytest.mark.parametrize("change", [False, True])
+async def test_interruption_policy_history_is_bounded_by_changes(monkeypatch, change):
+    from test_realtime import session
+    from test_realtime_updates import acknowledge
+
+    from rimelabs_sdk import RimeResourceLimitError
+
+    async with session(monkeypatch) as (current, peer, _):
+        for revision in range(1, 131):
+            enabled = bool(revision % 2) if change else False
+            update = asyncio.create_task(current.update(interrupt_on_speech=enabled))
+            q = await peer.next("session.update")
+            acknowledge(peer, q, revision, interrupt=enabled)
+            await update
+        peer.emit("response.created", response={"id": "old-guess", "prism_settings_revision": 1})
+        events = current.events
+        if change:
+            with pytest.raises(RimeResourceLimitError):
+                await anext(events)
+        else:
+            assert (await anext(events)).payload.settings_revision == 1
+        await events.aclose()
+
+
+async def test_queued_reply_keeps_policy_after_history_eviction(monkeypatch):
+    from test_realtime_updates import acknowledge
+
+    async def queue_before_runner(current, peer):
+        peer.emit("response.created", response={"id": "first", "prism_settings_revision": 1})
+        for revision in range(2, 131):
+            enabled = bool(revision % 2)
+            update = asyncio.create_task(current.update(interrupt_on_speech=enabled))
+            q = await peer.next("session.update")
+            acknowledge(peer, q, revision, interrupt=enabled)
+            await update
+        message(peer)
+        audio(peer)
+
+    async with run(monkeypatch, revision=1, before_run=queue_before_runner) as (
+        current,
+        peer,
+        _,
+        playback,
+        _,
+        events,
+    ):
+        assert not current.info.interrupt_on_speech
+        await until(lambda: "first" in playback.outputs)
+        speech(peer)
+        await until(lambda: any(isinstance(event, r.SpeechStarted) for event in events))
+        assert playback.outputs["first"].interrupted
+        peer.ended("first")
+        playback.outputs["first"].done.set_result(17)
+        ack_cut(peer, await peer.next("conversation.item.truncate"))
+
+
+@pytest.mark.parametrize("latest_known", [1, 5])
+@pytest.mark.parametrize("reply_age", ["old", "unknown", "new", "omitted"])
+async def test_missing_update_revision_does_not_guess_reply_policy(
+    monkeypatch, latest_known, reply_age
+):
+    from test_realtime_updates import acknowledge
+
+    async def updates_before_runner(current, peer):
+        if latest_known != 1:
+            update = asyncio.create_task(current.update(instructions="Same policy"))
+            request = await peer.next("session.update")
+            acknowledge(peer, request, latest_known, interrupt=True)
+            await update
+        for enabled in (False, True, False):
+            update = asyncio.create_task(current.update(interrupt_on_speech=enabled))
+            request = await peer.next("session.update")
+            # No revision was published for any of these policy changes.
+            peer.emit(
+                "session.updated",
+                prism_request_event_id=request["event_id"],
+                session={
+                    "id": "session-1",
+                    "voice": "test",
+                    "prism_effective_interrupt_response": enabled,
+                },
+            )
+            await update
+        update = asyncio.create_task(current.update(instructions="Published again"))
+        request = await peer.next("session.update")
+        acknowledge(peer, request, latest_known + 4, interrupt=False)
+        await update
+
+    # The configured peer adds initialization's revision to every acknowledgment;
+    # bypass that behavior for the deliberately revisionless updates above.
+    async with run(monkeypatch, revision=1) as (current, peer, _, playback, task, events):
+        configured = peer.emit
+        peer.emit = Peer.emit.__get__(peer, Peer)
+        await updates_before_runner(current, peer)
+        peer.emit = configured
+        response = {"id": "first"}
+        if reply_age != "omitted":
+            response["prism_settings_revision"] = {
+                "old": latest_known,
+                "unknown": latest_known + 1,
+                "new": latest_known + 4,
+            }[reply_age]
+        peer.emit("response.created", response=response)
+        if reply_age == "unknown":
+            with pytest.raises(RimeResourceLimitError, match="revision is unknown"):
+                await asyncio.wait_for(asyncio.shield(task), 1)
+            return
+        message(peer)
+        audio(peer)
+        await until(lambda: "first" in playback.outputs)
+        speech(peer)
+        await until(lambda: any(isinstance(event, r.SpeechStarted) for event in events))
+        expected = reply_age == "old"
+        assert playback.outputs["first"].interrupted is expected
+        peer.ended("first")
+        playback.outputs["first"].done.set_result(7)
+        report = await peer.next(
+            "conversation.item.truncate" if expected else "prism.playback.drained"
+        )
+        if expected:
+            ack_cut(peer, report)
+
+
+@pytest.mark.parametrize("kept_text", [None, "", "Hello, 世界"])
+async def test_runner_forwards_truncation_without_retained_response(monkeypatch, kept_text):
+    async with run(monkeypatch) as (_, peer, _, _, _, events):
+        peer.emit(
+            "conversation.item.truncated",
+            item_id="old-item",
+            content_index=0,
+            audio_end_ms=12,
+            **({"prism_kept_text": kept_text} if kept_text is not None else {}),
+        )
+        await until(lambda: any(isinstance(e, r.ItemTruncated) for e in events))
+        assert next(e for e in events if isinstance(e, r.ItemTruncated)) == r.ItemTruncated(
+            item_id="old-item", content_index=0, audio_end_ms=12, kept_text=kept_text
+        )
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [None, {"items_left_out": 12}, {"items_left_out": 12, "first_kept_item_id": "item-kept"}],
+)
+async def test_runner_forwards_response_truncation(monkeypatch, summary):
+    async with run(monkeypatch) as (_, peer, _, _, _, events):
+        peer.emit("response.created", response={"id": "history-reply"})
+        peer.emit(
+            "response.done",
+            response={
+                "id": "history-reply",
+                "status": "completed",
+                **({} if summary is None else {"prism_truncation": summary}),
+            },
+        )
+        await until(lambda: any(isinstance(e, r.ResponseEnded) for e in events))
+        ended = next(e for e in events if isinstance(e, r.ResponseEnded))
+        assert ended.truncation == (None if summary is None else r.ResponseTruncation(**summary))

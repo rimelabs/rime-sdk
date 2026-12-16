@@ -3,6 +3,7 @@
 /// The service validates pronunciations, entry limits, and model/language support.
 /// Entries are passed unchanged, including their order, case, and whitespace.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PronunciationEntry {
     /// The word or phrase to override.
     pub spelling: String,

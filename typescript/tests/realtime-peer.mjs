@@ -29,9 +29,14 @@ export class Peer {
   sockets = [];
   invalid = [];
   settings = null;
+  sessionFields = {};
+  echoResponseMetadata = true;
   autoInitialize = true;
   autoCreate = true;
   onRequest = null;
+  /** Refuses each session.update whose settings this returns true for, as an
+   * older server refuses every update that carries a field it does not know. */
+  refuseSettings = null;
   async start() {
     this.server = new WebSocketServer({
       host: "127.0.0.1",
@@ -42,6 +47,7 @@ export class Peer {
       this.socket = socket;
       this.sockets.push(socket);
       this.authorization = request.headers.authorization;
+      this.requestId = request.headers["x-request-id"];
       socket.on("message", (raw) => {
         const event = JSON.parse(raw.toString());
         const validate = validators.get(event.type);
@@ -50,6 +56,10 @@ export class Peer {
         this.requests.push(event);
         if (event.type === "session.update" && this.autoInitialize) {
           this.settings = event.session;
+          if (this.refuseSettings?.(event.session)) {
+            this.fault(event, "invalid_client_event");
+            return;
+          }
           this.emit(
             "session.updated",
             {
@@ -62,6 +72,14 @@ export class Peer {
                   result_timeout_s: 20,
                   continuation_timeout_s: 5,
                 },
+                ...(event.session.prism_response_metadata === undefined ||
+                !this.echoResponseMetadata
+                  ? {}
+                  : {
+                      prism_response_metadata:
+                        event.session.prism_response_metadata,
+                    }),
+                ...this.sessionFields,
               },
             },
             socket,

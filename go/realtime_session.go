@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,33 +19,91 @@ import (
 
 var errRealtimeClosed = errors.New("realtime session closed")
 
+const rtInterruptionPolicyLimit = 128
+const rtEvictedResponseLimit = 128
+
+type rtInterruptionPolicy struct {
+	revision  uint64
+	interrupt bool
+	unknown   bool
+}
+
 func realtimeClosedError() error {
 	return &Error{Kind: ErrCancelled, Message: "realtime session closed", Cause: errRealtimeClosed}
 }
 
 // RealtimeSession owns one Prism connection. Consume Recv concurrently with requests.
-// Close waits for the worker and both socket operations. References expire after
-// 128 later responses. Overflow fails explicitly; no writes are replayed.
+// Close waits for the worker and both socket operations. The session retains 128
+// ordinary and 128 protected responses without audio. Active generation, unresolved
+// tools, holds and pending operations protect metadata. Overflow fails explicitly.
 type RealtimeSession struct {
-	normalClose atomic.Bool
-	op          *operation
-	timeouts    RealtimeTimeouts
-	commands    chan *rtCommand
-	wake        chan struct{}
-	events      chan SessionEvent
-	initialized chan error
-	done        chan struct{}
-	receiving   atomic.Bool
-	mu          sync.Mutex
-	info        SessionInfo
-	terminal    error
+	review               *Review
+	reviewTasks          sync.WaitGroup
+	reviewResults        chan rtReviewResult
+	normalClose          atomic.Bool
+	op                   *operation
+	timeouts             RealtimeTimeouts
+	commands             chan *rtCommand
+	wake                 chan struct{}
+	events               chan SessionEvent
+	initialized          chan error
+	done                 chan struct{}
+	receiving            atomic.Bool
+	mu                   sync.Mutex
+	info                 SessionInfo
+	interruptionPolicies []rtInterruptionPolicy
+	lastSettingsRevision *uint64
+	terminal             error
+
+	// uninterruptibleGreeting is true when the caller's speech must not cut the
+	// greeting: Prism keeps speaking it, so playback must too.
+	uninterruptibleGreeting bool
 }
+
+// ResponseHold retains response metadata. Call Release when the owner is done.
+// Multiple holds share one protected slot. A hold sends no protocol messages.
+// Do not copy a ResponseHold; use the returned pointer.
+type ResponseHold struct {
+	released atomic.Bool
+	wake     chan struct{}
+}
+
+// Release is idempotent, safe after close, and never waits for command queue space.
+func (h *ResponseHold) Release() {
+	if h == nil || h.released.Swap(true) {
+		return
+	}
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+}
+
+// HoldResponse protects metadata until Release or session close. Local capacity
+// refusal leaves the session usable. Use defer hold.Release() after success.
+func (s *RealtimeSession) HoldResponse(ctx context.Context, ref ResponseRef) (*ResponseHold, error) {
+	hold := &ResponseHold{wake: s.wake}
+	_, err := s.invoke(ctx, &rtCommand{kind: "hold", ref: ref, hold: hold})
+	if err != nil {
+		hold.Release()
+		return nil, err
+	}
+	return hold, nil
+}
+
 type rtResult struct {
-	ref  ResponseRef
-	item ItemRef
-	err  error
+	history []HistoryItem
+	info    SessionInfo
+	ref     ResponseRef
+	item    ItemRef
+	err     error
 }
 type rtCommand struct {
+	review *rtReviewState
+	// A successful review write cancels higher-index chunks when true.
+	reviewCutsOff                 bool
+	reviewFailure                 error
+	hold                          *ResponseHold
 	epoch                         uint64
 	finished                      bool
 	delivered                     atomic.Bool
@@ -66,8 +126,11 @@ type rtCommand struct {
 	accepted                      *ResponseRef
 	ack                           *rtWire
 	digest                        [32]byte
+	// uninterruptible marks a reply request with interruptible false.
+	uninterruptible bool
 }
 type rtResponse struct {
+	holds                      []*ResponseHold
 	ref                        ResponseRef
 	done, continued, abandoned bool
 	token                      string
@@ -75,6 +138,10 @@ type rtResponse struct {
 	outputs                    map[OutputRef]bool
 }
 type rtWorker struct {
+	version           *string
+	reviews           map[string]*rtReviewState
+	reviewOrder       []string
+	reviewRunning     int
 	epoch             uint64
 	initialized       bool
 	interrupt         bool
@@ -82,6 +149,7 @@ type rtWorker struct {
 	pending           []*rtCommand
 	responses         map[string]*rtResponse
 	order             []string
+	evicted           []string
 	ready             bool
 	latest, sessionID string
 	converter         *pcmInput
@@ -90,14 +158,126 @@ type rtWorker struct {
 }
 
 func newRealtimeSession(op *operation, t RealtimeTimeouts) *RealtimeSession {
-	return &RealtimeSession{op: op, timeouts: t, commands: make(chan *rtCommand, 128), wake: make(chan struct{}, 1), events: make(chan SessionEvent, 256), initialized: make(chan error, 1), done: make(chan struct{})}
+	return &RealtimeSession{op: op, timeouts: t, commands: make(chan *rtCommand, 128), wake: make(chan struct{}, 1), events: make(chan SessionEvent, 256), initialized: make(chan error, 1), done: make(chan struct{}), reviewResults: make(chan rtReviewResult, rtReviewConcurrency)}
 }
 
 // Info returns an independent copy of the effective settings.
 func (s *RealtimeSession) Info() SessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := s.info
+	return cloneSessionInfo(s.info)
+}
+
+// setInfo records only policy changes, so ordinary prompt and tool updates do
+// not discard settings needed by a reply prepared before an acknowledgment.
+func (s *RealtimeSession) setInfo(info SessionInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	policies := s.interruptionPolicies
+	if info.SettingsRevision != nil {
+		latest := *info.SettingsRevision
+		s.lastSettingsRevision = &latest
+	}
+	var next *rtInterruptionPolicy
+	if len(policies) == 0 {
+		revision := uint64(0)
+		if info.SettingsRevision != nil {
+			revision = *info.SettingsRevision
+		}
+		next = &rtInterruptionPolicy{revision: revision, interrupt: info.InterruptOnSpeech}
+	} else if info.SettingsRevision == nil {
+		if s.info.InterruptOnSpeech != info.InterruptOnSpeech && !policies[len(policies)-1].unknown {
+			// The change happened after the last published acknowledgment, but
+			// its precise revision is unknown. Do not apply an older policy there.
+			revision := uint64(0)
+			if s.lastSettingsRevision != nil {
+				revision = *s.lastSettingsRevision + 1
+			}
+			next = &rtInterruptionPolicy{revision: revision, unknown: true}
+		}
+	} else if policies[len(policies)-1].unknown || policies[len(policies)-1].interrupt != info.InterruptOnSpeech {
+		next = &rtInterruptionPolicy{revision: *info.SettingsRevision, interrupt: info.InterruptOnSpeech}
+	}
+	if next != nil {
+		policies = append(policies, *next)
+		if len(policies) > rtInterruptionPolicyLimit {
+			copy(policies, policies[len(policies)-rtInterruptionPolicyLimit:])
+			policies = policies[:rtInterruptionPolicyLimit]
+		}
+		s.interruptionPolicies = policies
+	}
+	s.info = info
+}
+
+func (s *RealtimeSession) interruptionPolicy(revision *uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if revision == nil || len(s.interruptionPolicies) == 0 {
+		return s.info.InterruptOnSpeech, nil
+	}
+	for i := len(s.interruptionPolicies) - 1; i >= 0; i-- {
+		policy := s.interruptionPolicies[i]
+		if policy.revision <= *revision {
+			if policy.unknown {
+				return false, failure(ErrResourceLimit, "reply interruption policy has an unknown settings revision")
+			}
+			return policy.interrupt, nil
+		}
+	}
+	return false, failure(ErrResourceLimit, "reply settings revision is older than retained interruption policies")
+}
+
+func cloneSessionInfo(info SessionInfo) SessionInfo {
+	v := info
+	if v.Speed != nil {
+		n := *v.Speed
+		v.Speed = &n
+	}
+	if v.ReasoningEffort != nil {
+		effort := *v.ReasoningEffort
+		v.ReasoningEffort = &effort
+	}
+	if v.Version != nil {
+		text := *v.Version
+		v.Version = &text
+	}
+	if v.Review != nil {
+		settings := *v.Review
+		v.Review = &settings
+	}
+	if v.Greeting != nil {
+		greeting := *v.Greeting
+		if greeting.Interruptible != nil {
+			b := *greeting.Interruptible
+			greeting.Interruptible = &b
+		}
+		v.Greeting = &greeting
+	}
+	if v.SilencePrompts != nil {
+		prompts := *v.SilencePrompts
+		prompts.Prompts = slices.Clone(prompts.Prompts)
+		v.SilencePrompts = &prompts
+	}
+	if v.EndOfTurnMinSilenceMS != nil {
+		n := *v.EndOfTurnMinSilenceMS
+		v.EndOfTurnMinSilenceMS = &n
+	}
+	if v.InterruptMinWords != nil {
+		n := *v.InterruptMinWords
+		v.InterruptMinWords = &n
+	}
+	v.InterruptPhrases = slices.Clone(v.InterruptPhrases)
+	v.AcknowledgmentPhrases = slices.Clone(v.AcknowledgmentPhrases)
+	v.ContextTerms = slices.Clone(v.ContextTerms)
+	v.CustomLexicon = slices.Clone(v.CustomLexicon)
+	if v.Truncation != nil {
+		t := *v.Truncation
+		v.Truncation = &t
+	}
+	if v.SettingsRevision != nil {
+		n := *v.SettingsRevision
+		v.SettingsRevision = &n
+	}
 	if v.Eagerness != nil {
 		x := *v.Eagerness
 		v.Eagerness = &x
@@ -114,6 +294,11 @@ func (s *RealtimeSession) Info() SessionInfo {
 		x := *v.ToolContinuationTimeoutS
 		v.ToolContinuationTimeoutS = &x
 	}
+	if v.RequestID != nil {
+		x := *v.RequestID
+		v.RequestID = &x
+	}
+	v.ResponseMetadata = maps.Clone(v.ResponseMetadata)
 	return v
 }
 func (s *RealtimeSession) failure() error {
@@ -236,12 +421,36 @@ func (s *RealtimeSession) invoke(ctx context.Context, c *rtCommand) (rtResult, e
 	}
 }
 
+// Update applies supplied settings and waits for the server acknowledgment.
+// Replies already started keep their settings. Cancellation after submission
+// does not undo an accepted update.
+func (s *RealtimeSession) Update(ctx context.Context, options RealtimeUpdateOptions) (SessionInfo, error) {
+	if s.Info().ClientEndsTurns && (options.TurnDetection != nil || options.InterruptOnSpeech != nil) {
+		return SessionInfo{}, failure(ErrInput, "turn settings do not apply with ClientEndsTurns")
+	}
+	settings, err := rtPatch(options)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	result, err := s.invoke(ctx, &rtCommand{kind: "update", body: rtObject{"session": settings}})
+	return result.info, err
+}
+
 // SendText waits for admission and requests a reply to a typed user turn.
 func (s *RealtimeSession) SendText(ctx context.Context, text string) (ResponseRef, error) {
-	if e := rtText(text, 4000); e != nil {
+	return s.SendTextWithOptions(ctx, text, ReplyRequestOptions{})
+}
+
+// SendTextWithOptions requests a typed reply with labels for this request.
+func (s *RealtimeSession) SendTextWithOptions(ctx context.Context, text string, options ReplyRequestOptions) (ResponseRef, error) {
+	if e := rtInputText(text); e != nil {
 		return ResponseRef{}, e
 	}
-	r, e := s.invoke(ctx, &rtCommand{kind: "text", body: rtObject{"response": rtObject{"prism_input_text": text, "metadata": rtObject{"prism_cause": "user_text"}}}})
+	metadata, err := rtRequestMetadata(options.Metadata, rtObject{"prism_cause": "user_text"})
+	if err != nil {
+		return ResponseRef{}, err
+	}
+	r, e := s.invoke(ctx, &rtCommand{kind: "text", body: rtObject{"response": rtObject{"prism_input_text": text, "metadata": metadata}}})
 	return r.ref, e
 }
 
@@ -250,21 +459,44 @@ func (s *RealtimeSession) AddMessage(ctx context.Context, role, text string) (It
 	if role != "user" && role != "assistant" {
 		return ItemRef{}, failure(ErrInput, "history role must be user or assistant")
 	}
-	if e := rtText(text, 4000); e != nil {
+	if e := rtInputText(text); e != nil {
 		return ItemRef{}, e
 	}
-	r, e := s.invoke(ctx, &rtCommand{kind: "history", body: rtObject{"item": rtObject{"type": "message", "role": role, "text": text}}})
-	return r.item, e
+	return s.CreateItem(ctx, HistoryItem{Type: HistoryMessage, Role: role, Text: text}, "")
 }
 func (s *RealtimeSession) RequestReply(ctx context.Context, o ReplyOptions) (ResponseRef, error) {
-	b := rtObject{"metadata": rtObject{"prism_cause": "proactive"}}
+	return s.RequestReplyWithOptions(ctx, o, ReplyRequestOptions{})
+}
+
+// RequestReplyWithOptions requests a proactive reply with labels for this reply.
+func (s *RealtimeSession) RequestReplyWithOptions(ctx context.Context, o ReplyOptions, options ReplyRequestOptions) (ResponseRef, error) {
+	metadata, err := rtRequestMetadata(options.Metadata, rtObject{"prism_cause": "proactive"})
+	if err != nil {
+		return ResponseRef{}, err
+	}
+	b := rtObject{"metadata": metadata}
 	if o.Instruction != "" {
-		if e := rtText(o.Instruction, 4000); e != nil {
+		if e := rtInputText(o.Instruction); e != nil {
 			return ResponseRef{}, e
 		}
 		b["prism_instruction"] = o.Instruction
 	}
-	c := &rtCommand{kind: "reply", body: rtObject{"response": b}}
+	if o.Say != "" {
+		if o.Instruction != "" {
+			return ResponseRef{}, failure(ErrInput, "set either Say or Instruction, not both")
+		}
+		if o.ToolCall != nil {
+			return ResponseRef{}, failure(ErrInput, "Say cannot report a tool call: the model writes the report")
+		}
+		if e := rtInputText(o.Say); e != nil {
+			return ResponseRef{}, e
+		}
+		b["say"] = o.Say
+	}
+	if o.Interruptible != nil {
+		b["interruptible"] = *o.Interruptible
+	}
+	c := &rtCommand{kind: "reply", body: rtObject{"response": b}, uninterruptible: o.Interruptible != nil && !*o.Interruptible}
 	if o.ToolCall != nil {
 		c.call = *o.ToolCall
 		b["prism_call_id"] = c.call.callID
@@ -273,7 +505,16 @@ func (s *RealtimeSession) RequestReply(ctx context.Context, o ReplyOptions) (Res
 	return r.ref, e
 }
 func (s *RealtimeSession) ContinueReply(ctx context.Context, parent ResponseRef) (ResponseRef, error) {
-	r, e := s.invoke(ctx, &rtCommand{kind: "continue", ref: parent, body: rtObject{"response": rtObject{"metadata": rtObject{"prism_cause": "tool_continuation", "prism_parent_response_id": parent.responseID}}}})
+	return s.ContinueReplyWithOptions(ctx, parent, ReplyRequestOptions{})
+}
+
+// ContinueReplyWithOptions requests a tool continuation with labels for this reply.
+func (s *RealtimeSession) ContinueReplyWithOptions(ctx context.Context, parent ResponseRef, options ReplyRequestOptions) (ResponseRef, error) {
+	metadata, err := rtRequestMetadata(options.Metadata, rtObject{"prism_cause": "tool_continuation", "prism_parent_response_id": parent.responseID})
+	if err != nil {
+		return ResponseRef{}, err
+	}
+	r, e := s.invoke(ctx, &rtCommand{kind: "continue", ref: parent, body: rtObject{"response": rtObject{"metadata": metadata}}})
 	return r.ref, e
 }
 func (s *RealtimeSession) SubmitToolResult(ctx context.Context, call ToolCallRef, output string) error {
@@ -284,9 +525,78 @@ func (s *RealtimeSession) Cancel(ctx context.Context, ref ResponseRef) error {
 	_, e := s.invoke(ctx, &rtCommand{kind: "cancel", ref: ref, body: rtObject{"response_id": ref.responseID}})
 	return e
 }
+
+// SetResponseMetadata replaces the labels later replies carry; a reply already
+// started keeps its own. It returns once Prism confirms the change.
+func (s *RealtimeSession) SetResponseMetadata(ctx context.Context, labels map[string]string) error {
+	if e := rtLabelsValid(labels); e != nil {
+		return e
+	}
+	labels = maps.Clone(labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	_, e := s.invoke(ctx, &rtCommand{kind: "labels", body: rtObject{"session": rtObject{"prism_response_metadata": labels}}})
+	return e
+}
 func (s *RealtimeSession) ClearAudio(ctx context.Context) error {
 	_, e := s.invoke(ctx, &rtCommand{kind: "clear", body: rtObject{}})
 	return e
+}
+
+// StartTurn starts the user's turn here, for example as a push-to-talk button
+// goes down. It needs ClientEndsTurns. Audio sent before it is not part of the
+// turn. Prism announces the turn with SpeechStarted and cuts off any reply.
+// Prism sends no acknowledgment; a refusal arrives as a FaultEvent.
+func (s *RealtimeSession) StartTurn(ctx context.Context) error {
+	if e := s.requireClientTurns(); e != nil {
+		return e
+	}
+	_, e := s.invoke(ctx, &rtCommand{kind: "start", body: rtObject{}})
+	return e
+}
+
+// EndTurn ends the user's turn at the audio sent so far, for example as a
+// button goes up. With ClientEndsTurns, it returns once Prism commits the turn,
+// and returns a *RealtimeFault error if Prism refuses it, as it refuses a press
+// under 100 ms; Prism then waits for ReplyToTurns. Otherwise Prism replies as
+// when it ends the turn itself; it sends no acknowledgment, and a refusal
+// arrives as a FaultEvent.
+func (s *RealtimeSession) EndTurn(ctx context.Context) error {
+	_, e := s.invoke(ctx, &rtCommand{kind: "commit", body: rtObject{}})
+	return e
+}
+
+// ReplyToTurns asks for the reply to the conversation as it is, after EndTurn.
+// It needs ClientEndsTurns. The reply answers every turn ended since the last
+// reply. It first waits until the last reply has ended and finished playing,
+// for at most the Ready timeout, then returns an error matching ErrTimeout.
+// Each call asks for a reply, so two calls get two replies.
+func (s *RealtimeSession) ReplyToTurns(ctx context.Context) (ResponseRef, error) {
+	return s.ReplyToTurnsWithOptions(ctx, ReplyRequestOptions{})
+}
+
+// ReplyToTurnsWithOptions is ReplyToTurns with labels for this reply.
+func (s *RealtimeSession) ReplyToTurnsWithOptions(ctx context.Context, options ReplyRequestOptions) (ResponseRef, error) {
+	if e := s.requireClientTurns(); e != nil {
+		return ResponseRef{}, e
+	}
+	b := rtObject{}
+	if options.Metadata != nil {
+		metadata, err := rtRequestMetadata(options.Metadata, rtObject{})
+		if err != nil {
+			return ResponseRef{}, err
+		}
+		b["metadata"] = metadata
+	}
+	r, e := s.invoke(ctx, &rtCommand{kind: "reply", body: rtObject{"response": b}})
+	return r.ref, e
+}
+func (s *RealtimeSession) requireClientTurns() error {
+	if !s.Info().ClientEndsTurns {
+		return failure(ErrInput, "this needs a session opened with ClientEndsTurns")
+	}
+	return nil
 }
 
 // SendAudio converts and submits PCM16 input. Cancellation before submission sends
@@ -330,13 +640,14 @@ func (s *RealtimeSession) ReportPlayback(ctx context.Context, report PlaybackRep
 	_, e := s.invoke(ctx, c)
 	return e
 }
-func (s *RealtimeSession) run(address, key string, settings rtObject) {
+func (s *RealtimeSession) run(address, key, requestID string, settings rtObject) {
 	var terminal error
 	var socketDone sync.WaitGroup
 	ctx, cancel := context.WithCancel(s.op.ctx)
 	defer func() {
 		cancel()
 		socketDone.Wait()
+		s.reviewTasks.Wait()
 		s.mu.Lock()
 		s.terminal = terminal
 		s.mu.Unlock()
@@ -353,7 +664,7 @@ func (s *RealtimeSession) run(address, key string, settings rtObject) {
 	}()
 	connectionDeadline := time.Now().Add(s.timeouts.Connect)
 	connectCtx, stop := context.WithDeadline(ctx, connectionDeadline)
-	conn, err := rtDial(connectCtx, address, key)
+	conn, err := rtDial(connectCtx, address, key, requestID, s.op.client.realtimeTransport)
 	stop()
 	if err != nil {
 		terminal = err
@@ -366,7 +677,12 @@ func (s *RealtimeSession) run(address, key string, settings rtObject) {
 	socketDone.Add(2)
 	go func() { defer socketDone.Done(); rtReadLoop(ctx, conn, reads) }()
 	go func() { defer socketDone.Done(); rtWriteLoop(ctx, conn, writes, written, s.timeouts.Request) }()
-	w := rtWorker{s: s, responses: map[string]*rtResponse{}, interrupt: settings["turn_detection"].(map[string]any)["interrupt_response"].(bool)}
+	interrupt := false
+	if detection, ok := settings["turn_detection"].(map[string]any); ok {
+		interrupt = detection["interrupt_response"].(bool)
+	}
+	w := rtWorker{s: s, responses: map[string]*rtResponse{}, interrupt: interrupt}
+	defer w.cancelReviews("")
 	initDeadline := time.NewTimer(time.Until(connectionDeadline))
 	defer initDeadline.Stop()
 	tick := time.NewTimer(time.Hour)
@@ -396,6 +712,11 @@ func (s *RealtimeSession) run(address, key string, settings rtObject) {
 			return
 		}
 		deadline := time.Now().Add(time.Hour)
+		for _, state := range w.reviews {
+			if !state.settled && state.deadline.Before(deadline) {
+				deadline = state.deadline
+			}
+		}
 		for _, c := range w.pending {
 			if !c.finished && c.deadline.Before(deadline) {
 				deadline = c.deadline
@@ -423,8 +744,17 @@ func (s *RealtimeSession) run(address, key string, settings rtObject) {
 			return
 		case <-tick.C:
 		case <-s.wake:
+		case result := <-s.reviewResults:
+			if err := w.reviewResult(result); err != nil {
+				terminal = err
+				return
+			}
 		case c := <-s.commands:
-			if len(w.pending) >= 128 {
+			if c.kind == "hold" {
+				w.finish(c, rtResult{err: w.acquireHold(c)})
+			} else if err := w.admitCommand(c); err != nil {
+				w.finish(c, rtResult{err: err})
+			} else if len(w.pending) >= 128 {
 				w.finish(c, rtResult{err: failure(ErrResourceLimit, "too many pending realtime operations")})
 			} else {
 				w.pending = append(w.pending, c)
@@ -462,6 +792,7 @@ func (s *RealtimeSession) run(address, key string, settings rtObject) {
 			if event.kind == "session.created" {
 				if w.sessionID == "" {
 					w.sessionID = event.info.SessionID
+					w.version = event.info.Version
 					initDeadline.Stop()
 					c := &rtCommand{ctx: ctx, kind: "update", body: rtObject{"session": settings}, deadline: time.Now().Add(s.timeouts.Request), result: make(chan rtResult, 1)}
 					w.pending = append(w.pending, c)
@@ -483,7 +814,11 @@ func (s *RealtimeSession) failureOr(e error) error {
 	return realtimeClosedError()
 }
 func (w *rtWorker) finish(c *rtCommand, r rtResult) {
-	if c.kind == "update" && r.err != nil {
+	if c.review != nil {
+		c.review.settled = true
+		c.review.cancel()
+	}
+	if c.kind == "update" && !w.initialized && r.err != nil {
 		select {
 		case w.s.initialized <- r.err:
 		default:
@@ -512,9 +847,9 @@ func (w *rtWorker) response(ref ResponseRef) (*rtResponse, error) {
 	}
 	return r, nil
 }
-func (w *rtWorker) publish(payload RealtimeEvent, eventID, requestID string) error {
+func (w *rtWorker) publish(payload RealtimeEvent, eventID, requestID string, serverTimeMS *uint64) error {
 	select {
-	case w.s.events <- SessionEvent{w.sessionID, eventID, requestID, payload}:
+	case w.s.events <- SessionEvent{SessionID: w.sessionID, EventID: eventID, RequestID: requestID, Payload: payload, ServerTimeMS: serverTimeMS}:
 		return nil
 	default:
 		return failure(ErrResourceLimit, "realtime event consumer is too slow")
@@ -526,7 +861,7 @@ func (w *rtWorker) abandon(ref ResponseRef) error {
 		return nil
 	}
 	r.abandoned = true
-	if e := w.publish(ResponseAbandoned{ref}, "", ""); e != nil {
+	if e := w.publish(ResponseAbandoned{ref}, "", "", nil); e != nil {
 		return e
 	}
 	if !r.done {
@@ -538,6 +873,7 @@ func (w *rtWorker) abandon(ref ResponseRef) error {
 	return nil
 }
 func (w *rtWorker) advance(writes chan<- rtWrite) error {
+	w.expireReviews()
 	kept := w.pending[:0]
 	for _, c := range w.pending {
 		if !c.finished || (c.accepted != nil && !c.delivered.Load()) {
@@ -551,6 +887,9 @@ func (w *rtWorker) advance(writes chan<- rtWrite) error {
 		if c.ctx.Err() != nil {
 			if !c.submitted {
 				w.finish(c, rtResult{err: operationError(context.Cause(c.ctx), "")})
+				if c.reviewFailure != nil {
+					return c.reviewFailure
+				}
 				continue
 			}
 			c.abandoned = true
@@ -572,6 +911,9 @@ func (w *rtWorker) advance(writes chan<- rtWrite) error {
 				return failure(ErrTimeout, "realtime request timed out; outcome unknown")
 			}
 			w.finish(c, rtResult{err: failure(ErrTimeout, "realtime admission timed out")})
+			if c.reviewFailure != nil {
+				return c.reviewFailure
+			}
 			continue
 		}
 		if c.submitted || w.writeBusy {
@@ -603,7 +945,13 @@ func (w *rtWorker) advance(writes chan<- rtWrite) error {
 		default:
 		}
 	}
-	return nil
+	return w.pruneResponses()
+}
+
+// rtAudioOrdered names the commands that reach Prism in the order the caller sent
+// them, so a turn's start and end fall where the caller put them in its audio.
+func rtAudioOrdered(kind string) bool {
+	return kind == "audio" || kind == "clear" || kind == "start" || kind == "commit"
 }
 func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 	// Serialize uncorrelated controls and tool results without blocking the worker.
@@ -611,12 +959,14 @@ func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 		if p == c {
 			break
 		}
-		if !p.finished && (p.kind == c.kind || ((p.kind == "audio" || p.kind == "clear") && (c.kind == "audio" || c.kind == "clear"))) && (c.kind == "tool" || c.kind == "clear" || c.kind == "truncate" || c.kind == "audio" || c.kind == "cancel") {
+		if !p.finished && (p.kind == c.kind || (rtAudioOrdered(p.kind) && rtAudioOrdered(c.kind))) && (c.kind == "tool" || c.kind == "truncate" || rtAudioOrdered(c.kind) || c.kind == "cancel") {
 			return true, nil
 		}
 	}
 	wire := ""
 	switch c.kind {
+	case "review":
+		wire = "prism.review.result"
 	case "text", "reply":
 		if c.call.callID != "" {
 			r, e := w.response(c.call.ResponseRef)
@@ -697,10 +1047,19 @@ func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 			wire = "prism.playback.drained"
 			c.body = rtObject{"response_id": r.ref.responseID, "drain_token": r.token, "played_ms": c.report.PlayedMS, "audible_tail_ms": c.report.AudibleTailMS}
 		}
+	case "history_get":
+		wire = "prism.conversation.get"
+		c.expected = "history.listed"
+	case "history_delete":
+		wire = "conversation.item.delete"
+		c.expected = "item.deleted"
+	case "history_result":
+		wire = "conversation.item.create"
+		c.expected = "tool.result.created"
 	case "history":
 		wire = "conversation.item.create"
 		c.expected = "item.created"
-	case "update":
+	case "update", "labels":
 		wire = "session.update"
 		c.expected = "session.updated"
 	case "clear":
@@ -708,6 +1067,16 @@ func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 		c.expected = "audio.cleared"
 	case "audio":
 		wire = "input_audio_buffer.append"
+	// Prism answers a start only with a correlated error, which reaches Recv.
+	case "start":
+		wire = "prism.input_audio_buffer.start"
+	case "commit":
+		wire = "input_audio_buffer.commit"
+		// With client-ended turns, only a commit commits a turn. With turn
+		// detection, a commit just after Prism ended the turn gets no answer.
+		if w.s.Info().ClientEndsTurns {
+			c.expected = "input.committed"
+		}
 	}
 	if c.id != "" {
 		return false, nil
@@ -749,7 +1118,7 @@ func (w *rtWorker) complete(c *rtCommand, e *rtWire) error {
 	if e.kind != c.expected {
 		return failure(ErrStream, "unexpected request acknowledgment")
 	}
-	if c.kind == "tool" && e.target != c.target {
+	if (c.kind == "tool" || c.kind == "history_result" || c.kind == "history_delete") && e.target != c.target {
 		return failure(ErrStream, "tool acknowledgment names another call")
 	}
 	result := rtResult{}
@@ -763,20 +1132,35 @@ func (w *rtWorker) complete(c *rtCommand, e *rtWire) error {
 			}
 		}
 	}
-	if c.kind == "update" {
-		info := e.info
-		info.SessionID = w.sessionID
-		if !e.interruptKnown {
-			info.InterruptOnSpeech = w.interrupt
+	if c.kind == "update" || c.kind == "labels" {
+		result.info = cloneSessionInfo(e.info)
+		if !w.initialized {
+			w.initialized = true
+			w.s.initialized <- nil
 		}
-		w.s.mu.Lock()
-		w.s.info = info
-		w.s.mu.Unlock()
-		w.initialized = true
-		w.s.initialized <- nil
 	}
-	if c.kind == "history" {
-		result.item = ItemRef{w.sessionID, e.target}
+	if c.kind == "history_get" {
+		result.history = e.history
+	}
+	if c.kind == "history" || c.kind == "history_result" {
+		id := e.createdID
+		if id == "" || (c.kind == "history" && c.target != "" && c.target != id) {
+			return failure(ErrStream, "history acknowledgment names an invalid item")
+		}
+		if item, ok := c.body["item"].(rtObject); ok {
+			if want, ok := item["id"].(string); ok && want != id {
+				return failure(ErrStream, "history acknowledgment names another item")
+			}
+		}
+		result.item = ItemRef{w.sessionID, id}
+	}
+	if c.kind == "history_result" {
+		for _, response := range w.responses {
+			if previous, ok := response.calls[c.target]; ok && previous == nil {
+				digest := c.digest
+				response.calls[c.target] = &digest
+			}
+		}
 	}
 	if c.kind == "tool" {
 		d := c.digest
@@ -788,7 +1172,38 @@ func (w *rtWorker) complete(c *rtCommand, e *rtWire) error {
 	w.finish(c, result)
 	return nil
 }
+func (w *rtWorker) applySessionInfo(c *rtCommand, e *rtWire) {
+	info := e.info
+	info.SessionID = w.sessionID
+	if info.Version == nil {
+		info.Version = w.version
+	} else {
+		w.version = info.Version
+	}
+	if !e.interruptKnown {
+		info.InterruptOnSpeech = w.interrupt
+		if settings, ok := c.body["session"].(rtObject); ok {
+			if detection, ok := settings["turn_detection"].(map[string]any); ok {
+				if value, ok := detection["interrupt_response"].(bool); ok {
+					info.InterruptOnSpeech = value
+				}
+			}
+		}
+	}
+	// Only the first update decides this, so a later view cannot undo it.
+	info.ClientEndsTurns = info.ClientEndsTurns || w.s.Info().ClientEndsTurns
+	w.interrupt = info.InterruptOnSpeech
+	w.s.setInfo(info)
+	e.info = info
+}
 func (w *rtWorker) dispatch(e *rtWire) error {
+	if e.review != nil {
+		return w.beginReview(*e.review)
+	}
+	if e.kind == "session.idle_timeout" {
+		timeout := &RealtimeIdleTimeout{IdleTimeoutS: e.idleTimeoutS, Reason: e.idleReason}
+		return &Error{Kind: ErrTimeout, Message: timeout.Error(), Cause: timeout}
+	}
 	var matched []*rtCommand
 	for _, c := range w.pending {
 		if c.finished || !c.submitted {
@@ -796,6 +1211,10 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		}
 		match := e.requestID != "" && e.requestID == c.id
 		if e.kind == "audio.cleared" && c.kind == "clear" {
+			match = true
+		}
+		// Commits wait for one another, so at most one waits for this answer.
+		if e.kind == "input.committed" && c.kind == "commit" && c.expected != "" {
 			match = true
 		}
 		if e.kind == "item.truncated" && c.kind == "truncate" && c.target == e.target && e.index == 0 {
@@ -827,26 +1246,37 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		w.ready = false
 		w.latest = ""
 	case ResponseStarted:
+		// Prism plays a greeting or a reply that cannot be interrupted to its
+		// end, so local playback keeps it too. The request decides before any
+		// settings revision does.
+		p.onSpeech = rtOnSpeechProtected
+		if !(p.Cause == "greeting" && w.s.uninterruptibleGreeting) && !slices.ContainsFunc(matched, func(c *rtCommand) bool { return c.uninterruptible }) {
+			interrupt, err := w.s.interruptionPolicy(p.SettingsRevision)
+			if err != nil {
+				return err
+			}
+			p.onSpeech = rtSessionOnSpeech(interrupt)
+		}
+		e.payload = p
 		w.epoch++
 		id := p.Response.responseID
-		if w.responses[id] != nil {
+		if w.responses[id] != nil || slices.Contains(w.evicted, id) {
 			return failure(ErrStream, "duplicate response.created")
 		}
-		if len(w.order) >= 128 {
-			old := w.responses[w.order[0]]
-			if !old.done || w.referencesPending(old.ref) {
-				return failure(ErrResourceLimit, "too many retained active responses")
-			}
-			delete(w.responses, w.order[0])
-			w.order = w.order[1:]
+		if w.protectedCount() >= 128 {
+			return failure(ErrResourceLimit, "too many protected realtime responses")
 		}
 		w.order = append(w.order, id)
 		w.responses[id] = &rtResponse{ref: p.Response, calls: map[string]*[32]byte{}, outputs: map[OutputRef]bool{}}
 		w.latest = id
 		w.ready = false
 	case ResponseEnded:
+		w.cancelReviews(p.Response.responseID)
 		r := w.responses[p.Response.responseID]
 		if r == nil {
+			if slices.Contains(w.evicted, p.Response.responseID) {
+				return nil
+			}
 			return failure(ErrStream, "event refers to unknown response")
 		}
 		if r.done {
@@ -869,6 +1299,9 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		}
 		if len(r.calls) >= 128 {
 			return failure(ErrResourceLimit, "too many tool calls")
+		}
+		if err := w.admitProtection(r); err != nil {
+			return err
 		}
 		r.calls[p.Call.callID] = nil
 	case MessageStarted:
@@ -901,7 +1334,7 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 		if f.Scope == "session" {
 			return rtFaultError(f)
 		}
-		busy := f.Scope == "event" && (f.Code == "typed_turn_busy" || f.Code == "instructions_busy" || f.Code == "proactive_unavailable")
+		busy := f.Scope == "event" && (f.Code == "typed_turn_busy" || f.Code == "instructions_busy" || f.Code == "proactive_unavailable" || f.Code == "conversation_already_has_active_response")
 		if busy {
 			w.ready = false
 		}
@@ -909,7 +1342,9 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 			if c.finished {
 				continue
 			}
-			if (c.submitted && f.RequestID != "" && c.id == f.RequestID) || (f.Code == "typed_turn_superseded" && f.ItemID != "" && c.itemID == f.ItemID) {
+			// Prism refuses a commit over its pending audio budget without naming it.
+			overflow := f.Code == "pending_speech_overflow" && f.RequestID == "" && c.submitted && c.kind == "commit" && c.expected != ""
+			if (c.submitted && f.RequestID != "" && c.id == f.RequestID) || (f.Code == "typed_turn_superseded" && f.ItemID != "" && c.itemID == f.ItemID) || overflow {
 				if busy && (c.kind == "text" || c.kind == "reply") && c.ctx.Err() == nil {
 					c.id = ""
 					c.frames = nil
@@ -917,21 +1352,33 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 					c.written = false
 					c.deadline = c.admissionDeadline
 				} else {
+					// Validation refused the request without consuming a server turn.
+					// Do not override a newer speech, response, or ready event.
+					if (c.kind == "text" || c.kind == "reply") && f.Scope == "event" &&
+						(f.Code == "invalid_typed_input" || f.Code == "invalid_instruction") && c.epoch == w.epoch {
+						w.ready = true
+					}
 					if c.kind == "continue" && f.Code == "tool_continuation_not_ready" {
 						w.responses[c.ref.responseID].continued = false
 					}
 					w.finish(c, rtResult{err: rtFaultError(f)})
+					if c.reviewFailure != nil {
+						return c.reviewFailure
+					}
 				}
 			}
 		}
 	}
 	// Publish acceptance before a possible local abandonment event.
 	if e.payload != nil {
-		if err := w.publish(e.payload, e.eventID, e.requestID); err != nil {
+		if err := w.publish(e.payload, e.eventID, e.requestID, e.serverTimeMS); err != nil {
 			return err
 		}
 	}
 	for _, c := range matched {
+		if c.kind == "update" || c.kind == "labels" {
+			w.applySessionInfo(c, e)
+		}
 		c.ack = e
 		if p, ok := e.payload.(ResponseStarted); ok {
 			r := p.Response
@@ -943,11 +1390,106 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 			}
 		}
 	}
+	return w.pruneResponses()
+}
+
+func (w *rtWorker) protected(r *rtResponse) bool {
+	if !r.done || w.referencesPending(r.ref) {
+		return true
+	}
+	for _, hold := range r.holds {
+		if !hold.released.Load() {
+			return true
+		}
+	}
+	for _, result := range r.calls {
+		if result == nil {
+			return true
+		}
+	}
+	return false
+}
+func (w *rtWorker) protectedCount() int {
+	count := 0
+	for _, r := range w.responses {
+		if w.protected(r) {
+			count++
+		}
+	}
+	return count
+}
+func (w *rtWorker) admitProtection(r *rtResponse) error {
+	if !w.protected(r) && w.protectedCount() >= 128 {
+		return failure(ErrResourceLimit, "too many protected realtime responses")
+	}
+	return nil
+}
+func (w *rtWorker) admitCommand(c *rtCommand) error {
+	ref := c.ref
+	if c.call.callID != "" {
+		ref = c.call.ResponseRef
+	}
+	if r := w.responses[ref.responseID]; r != nil && r.ref == ref {
+		return w.admitProtection(r)
+	}
+	return nil
+}
+func (w *rtWorker) acquireHold(c *rtCommand) error {
+	if err := w.pruneResponses(); err != nil {
+		return err
+	}
+	r, err := w.response(c.ref)
+	if c.ctx.Err() != nil {
+		err = operationError(context.Cause(c.ctx), "")
+	}
+	if err == nil {
+		err = w.admitProtection(r)
+	}
+	if err == nil && !c.hold.released.Load() {
+		r.holds = append(r.holds, c.hold)
+	}
+	return err
+}
+func (w *rtWorker) pruneResponses() error {
+	protected := w.protectedCount()
+	if protected > 128 {
+		return failure(ErrResourceLimit, "too many protected realtime responses")
+	}
+	ordinary := len(w.responses) - protected
+	kept := w.order[:0]
+	for _, id := range w.order {
+		r := w.responses[id]
+		holds := r.holds[:0]
+		for _, hold := range r.holds {
+			if !hold.released.Load() {
+				holds = append(holds, hold)
+			}
+		}
+		clear(r.holds[len(holds):])
+		r.holds = holds
+		if ordinary > 128 && !w.protected(r) {
+			delete(w.responses, id)
+			if len(w.evicted) == rtEvictedResponseLimit {
+				copy(w.evicted, w.evicted[1:])
+				w.evicted[len(w.evicted)-1] = id
+			} else {
+				w.evicted = append(w.evicted, id)
+			}
+			ordinary--
+		} else {
+			kept = append(kept, id)
+		}
+	}
+	clear(w.order[len(kept):])
+	w.order = kept
 	return nil
 }
 
 func (w *rtWorker) referencesPending(ref ResponseRef) bool {
 	for _, c := range w.pending {
+		if c.accepted != nil && *c.accepted == ref && !c.delivered.Load() {
+			return true
+		}
 		if !c.finished && (c.ref == ref || c.call.ResponseRef == ref) {
 			return true
 		}
@@ -967,17 +1509,35 @@ func (w *rtWorker) written(result rtWritten) error {
 					w.responses[c.ref.responseID].continued = false
 				}
 				w.finish(c, rtResult{err: result.err})
+				if c.reviewFailure != nil {
+					return c.reviewFailure
+				}
 				break
 			}
 			if result.err != nil {
 				return result.err
 			}
 			c.written = true
+			if c.kind == "cancel" {
+				w.cancelReviews(c.ref.responseID)
+			}
 			if c.kind == "audio" {
 				w.converter = c.converter
 			}
+			if state := c.review; state != nil && c.reviewCutsOff {
+				state.cutsOff = true
+				for _, other := range w.reviews {
+					if other.request.ResponseID == state.request.ResponseID && other.request.Index > state.request.Index {
+						other.settled = true
+						other.cancel()
+					}
+				}
+			}
 			if c.expected == "" {
 				w.finish(c, rtResult{})
+				if c.reviewFailure != nil {
+					return c.reviewFailure
+				}
 			} else if c.ack != nil {
 				if err := w.complete(c, c.ack); err != nil {
 					return err

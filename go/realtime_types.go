@@ -1,6 +1,10 @@
 package rime
 
-import "time"
+import (
+	"context"
+	"fmt"
+	"time"
+)
 
 // RealtimeTimeouts are independent of TTS. Zero selects 10s, 30s, and 10s.
 type RealtimeTimeouts struct{ Connect, Ready, Request time.Duration }
@@ -9,6 +13,104 @@ type RealtimeTimeouts struct{ Connect, Ready, Request time.Duration }
 type TurnDetection struct {
 	Eagerness          string
 	EndOfTurnTimeoutMS int
+	// Nil leaves the server default. Minimum silence is fixed at connection.
+	EndOfTurnMinSilenceMS *int
+	InterruptMinWords     *int
+	// Nil omits the setting; an empty slice explicitly clears it.
+	InterruptPhrases      []string
+	AcknowledgmentPhrases []string
+}
+
+// TurnDetectionUpdate contains the turn settings that may change during a session.
+// Nil values leave the current setting unchanged; empty lists clear it.
+type TurnDetectionUpdate struct {
+	InterruptMinWords     *int
+	InterruptPhrases      []string
+	AcknowledgmentPhrases []string
+}
+
+// ReviewRequest is one spoken chunk, possibly before its response is announced.
+// A review request does not establish that its text was spoken.
+type ReviewRequest struct {
+	ReviewID, ResponseID, ItemID string
+	Index                        uint64
+	Text                         string
+}
+
+// ReviewDecision permits, replaces, or stops a chunk. Review does not undo tool calls.
+type ReviewDecision interface{ reviewDecision() }
+
+// ReviewAllow permits the chunk as written.
+type ReviewAllow struct{}
+
+// ReviewReplace replaces this chunk and ends the reply after the replacement.
+type ReviewReplace struct{ Text string }
+
+// ReviewStop omits this chunk and ends the reply after any earlier allowed chunks.
+type ReviewStop struct{}
+
+func (ReviewAllow) reviewDecision()   {}
+func (ReviewReplace) reviewDecision() {}
+func (ReviewStop) reviewDecision()    {}
+
+// ReviewTimeout is the server action when no verdict arrives in time.
+type ReviewTimeout interface{ reviewTimeout() }
+
+// ReviewTimeoutStop ends the reply if its review expires.
+type ReviewTimeoutStop struct{}
+
+// ReviewTimeoutSpeak allows the original chunk if its review expires.
+type ReviewTimeoutSpeak struct{}
+
+// ReviewTimeoutSay replaces the chunk with Text if its review expires.
+type ReviewTimeoutSay struct{ Text string }
+
+func (ReviewTimeoutStop) reviewTimeout()  {}
+func (ReviewTimeoutSpeak) reviewTimeout() {}
+func (ReviewTimeoutSay) reviewTimeout()   {}
+
+// Review enables review at connection. Callbacks run concurrently, independently
+// of Recv, and must honor context cancellation. Close waits for them to return.
+// Do not call Close from a callback. Callback errors attempt Stop and fail the session.
+type Review struct {
+	Callback func(context.Context, ReviewRequest) (ReviewDecision, error)
+	// TimeoutMS is 100 through 5000. Zero selects the server default of 1000.
+	TimeoutMS int
+	// Nil selects Stop. The server remains the authority for timeout timing.
+	OnTimeout ReviewTimeout
+}
+
+// ReviewSettings contains the settings confirmed by the server, without a callback.
+type ReviewSettings struct {
+	TimeoutMS uint64
+	OnTimeout ReviewTimeout
+}
+
+// TruncationMode selects the history policy when the context fills.
+type TruncationMode string
+
+const (
+	TruncationAuto           TruncationMode = "auto"
+	TruncationDisabled       TruncationMode = "disabled"
+	TruncationRetentionRatio TruncationMode = "retention_ratio"
+)
+
+// Truncation keeps Ratio of available history capacity in retention-ratio mode.
+// Ratio must be above zero and at most one in that mode; otherwise it must be zero.
+type Truncation struct {
+	Mode  TruncationMode
+	Ratio float64
+}
+
+// AddedLineSetting says what Prism says for a line it adds to a spoken reply
+// on its own. Type "auto" is Prism's line, in the session's language, and the
+// default; "text" is Text, said as given; "none" is no line. Text is only for
+// "text": nonblank and at most 500 Unicode scalar values. Session info holds
+// Type "unknown" for a type this SDK release does not recognize, which cannot
+// be sent.
+type AddedLineSetting struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
 }
 
 // PrismFiller selects none, text, or auto speech during a tool call.
@@ -18,6 +120,56 @@ type PrismFiller struct {
 	Instructions string `json:"instructions,omitempty"`
 }
 
+// SpokenLine is one thing the assistant says: Text spoken as written, after
+// normalization, or an Instruction the model follows to write it. Set exactly one.
+type SpokenLine struct{ Text, Instruction string }
+
+// Greeting has the assistant speak first, once the session starts; without
+// one, Prism waits for the caller. Set exactly one of Text and Instruction.
+type Greeting struct {
+	Text, Instruction string
+	// Interruptible nil leaves it to Prism, whose default lets the caller cut
+	// in. Set it to false for words the caller must hear, such as a recording
+	// notice: Prism then answers what the caller says during the greeting after
+	// it ends.
+	Interruptible *bool
+}
+
+// SilencePromptsThen says what the session does once the last prompt has
+// played. Session info holds "unknown" for a value this SDK release does not
+// recognize.
+type SilencePromptsThen string
+
+const (
+	// SilencePromptsWait keeps the call open until the idle timeout.
+	SilencePromptsWait SilencePromptsThen = "wait"
+	// SilencePromptsEnd closes the call, so the last prompt should say goodbye.
+	SilencePromptsEnd SilencePromptsThen = "end"
+)
+
+// SilencePrompts has the assistant check on a caller who goes silent. After
+// AfterMS of silence, 5000 through 60000, Prism says the next of 1 through 5
+// Prompts. The caller's speech, or a reply that is not a prompt or a tool
+// continuation, starts them over. Prism owns these limits and refuses values
+// outside them with invalid_client_event.
+type SilencePrompts struct {
+	AfterMS uint64
+	Prompts []SpokenLine
+	// Then empty leaves it to Prism, whose default is SilencePromptsWait.
+	Then SilencePromptsThen
+}
+
+// SilencePromptsUpdate is a SilencePrompts, which replaces different prompts
+// and starts them over, or SilencePromptsOff, which turns them off. The same
+// prompts change nothing.
+type SilencePromptsUpdate interface{ silencePromptsUpdate() }
+
+// SilencePromptsOff turns the session's silence prompts off.
+type SilencePromptsOff struct{}
+
+func (SilencePrompts) silencePromptsUpdate()    {}
+func (SilencePromptsOff) silencePromptsUpdate() {}
+
 // ToolDefinition describes an application-owned function.
 type ToolDefinition struct {
 	Name, Description string
@@ -25,19 +177,91 @@ type ToolDefinition struct {
 	PrismFiller       *PrismFiller
 }
 
+// ReasoningEffort is the model's thinking budget before each reply. A new
+// session starts at ReasoningEffortNone; a nil effort in an update keeps the
+// current value. A model that does not think ignores it.
+type ReasoningEffort string
+
+// The reasoning efforts Prism takes.
+const (
+	ReasoningEffortNone   ReasoningEffort = "none"
+	ReasoningEffortLow    ReasoningEffort = "low"
+	ReasoningEffortMedium ReasoningEffort = "medium"
+	ReasoningEffortMax    ReasoningEffort = "max"
+)
+
+// ReasoningEffortUnknown is a value Prism reported that this SDK does not
+// know. It is never sent.
+const ReasoningEffortUnknown ReasoningEffort = "unknown"
+
 // RealtimeConnectOptions configure Prism independently of the parent TTS client.
 type RealtimeConnectOptions struct {
+	// Speed is omitted when nil. A supplied multiplier must be 0.85 through 1.3.
+	Speed *float64
+	// ReasoningEffort is omitted when nil.
+	ReasoningEffort *ReasoningEffort
+	Review          *Review
+	// Truncation is nil when omitted or not published by an older server.
+	Truncation                    *Truncation
 	Endpoint, Voice, Instructions string
 	Tools                         []ToolDefinition
 	InterruptOnSpeech             *bool // Nil means true.
 	TurnDetection                 TurnDetection
-	Timeouts                      RealtimeTimeouts
+	// ClientEndsTurns means Prism detects no turns: the session starts and ends
+	// each one with StartTurn and EndTurn, and asks for replies with ReplyToTurns.
+	// TurnDetection and a false InterruptOnSpeech do not apply then. This cannot
+	// change later in the session.
+	ClientEndsTurns bool
+	Timeouts        RealtimeTimeouts
+	// RequestID is sent as the upgrade's x-request-id. It must be nonblank
+	// printable ASCII, or Connect returns ErrInput. Prism replaces IDs longer than
+	// 128 characters. A gateway can replace shorter IDs too. Info reports the ID
+	// Prism actually used.
+	RequestID string
+	// ResponseMetadata labels every reply, such as {"step": "3"}: at most 16,
+	// keys up to 64 characters without the prism_ prefix, values up to 512.
+	// Change them with SetResponseMetadata.
+	ResponseMetadata map[string]string
+	// BargeInOpener is what a spoken reply opens with after the caller cut the
+	// previous one off; Prism's auto line is short, such as "Hmm.". EmptyReply
+	// is what a spoken reply says when the model wrote nothing and called no
+	// tool; auto is a line such as "Sorry, could you say that again?". With
+	// EmptyReply "none", such a reply completes with empty text and no audio,
+	// and after a barge-in says only the opener. A reply keeps the settings in
+	// force when it starts.
+	// Nil sends nothing, since older Prism releases refuse these fields.
+	BargeInOpener, EmptyReply *AddedLineSetting
+	// ContextTerms are words and phrases speech-to-text favors in the caller's
+	// turns, such as "Skyvale". Nil sends none, since older Prism releases refuse it.
+	ContextTerms []string
+	// CustomLexicon says how replies say words, as Coda's custom lexicon takes it.
+	// Nil sends none, since older Prism releases refuse it.
+	CustomLexicon []PronunciationEntry
+	// Greeting and SilencePrompts are sent only when set, since older Prism
+	// releases refuse them. Only the connection sets the greeting.
+	Greeting       *Greeting
+	SilencePrompts *SilencePrompts
 }
 
-// ReplyOptions request a proactive reply, optionally about a recorded tool result.
+// ReplyOptions request a proactive reply, optionally with words to say or
+// about a recorded tool result.
 type ReplyOptions struct {
 	Instruction string
-	ToolCall    *ToolCallRef
+	// Say is words Prism says as written, without the model. Not with
+	// Instruction or ToolCall, since the model writes a tool's report. Empty
+	// means none, as for Instruction.
+	Say string
+	// Interruptible is nil for Prism's default, true. Set it to false to keep
+	// the caller from cutting the reply off: it plays to its end, then Prism
+	// answers what the caller said over it.
+	Interruptible *bool
+	ToolCall      *ToolCallRef
+}
+
+// ReplyRequestOptions adds labels to one typed, proactive, or continued reply.
+type ReplyRequestOptions struct {
+	// Metadata labels this reply. Keys shared with session labels take precedence.
+	Metadata map[string]string
 }
 
 // AudioChunk contains complete signed little-endian PCM16 frames, at most 192000 bytes.
@@ -78,22 +302,115 @@ func (r OutputRef) ItemID() string        { return r.itemID }
 func (r OutputRef) OutputIndex() uint64   { return r.outputIndex }
 func (r OutputRef) ContentIndex() uint64  { return r.contentIndex }
 
+// RealtimeUpdateOptions change only supplied settings on the existing connection.
+// Nil fields keep their values. An empty string clears instructions; an empty,
+// non-nil Tools, ContextTerms or CustomLexicon slice clears that list. A
+// supplied list replaces the complete list.
+type RealtimeUpdateOptions struct {
+	Speed *float64
+	// ReasoningEffort applies from the next reply; a reply under way keeps its
+	// effort.
+	ReasoningEffort *ReasoningEffort
+	TurnDetection   *TurnDetectionUpdate
+	// Truncation is nil when omitted or not published by an older server.
+	Truncation        *Truncation
+	Instructions      *string
+	Tools             []ToolDefinition
+	ContextTerms      []string
+	CustomLexicon     []PronunciationEntry
+	BargeInOpener     *AddedLineSetting
+	EmptyReply        *AddedLineSetting
+	Voice             *string
+	InterruptOnSpeech *bool
+	// SilencePrompts replaces the silence prompts, or turns them off with
+	// SilencePromptsOff{}; nil keeps them.
+	SilencePrompts SilencePromptsUpdate
+}
+
 // SessionInfo contains the settings returned by Prism. Nil fields were not published.
 type SessionInfo struct {
+	// Nil means the older server did not publish the value.
+	Speed *float64
+	// ReasoningEffort is the effort for the next reply, ReasoningEffortUnknown
+	// for a value this SDK does not know; nil when the server did not publish
+	// it.
+	ReasoningEffort       *ReasoningEffort
+	Version               *string
+	Review                *ReviewSettings
+	EndOfTurnMinSilenceMS *uint64
+	InterruptMinWords     *uint64
+	InterruptPhrases      []string
+	AcknowledgmentPhrases []string
+	// Truncation is nil when omitted or not published by an older server.
+	Truncation *Truncation
+	// SettingsRevision is nil when the server did not publish it.
+	SettingsRevision                             *uint64
 	SessionID, Model, Voice                      string
 	InterruptOnSpeech                            bool
 	ToolResultTimeoutS, ToolContinuationTimeoutS *float64
 	Eagerness                                    *string
 	EndOfTurnTimeoutMS                           *uint64
+	// RequestID is the x-request-id Prism's logs name the session by.
+	RequestID *string
+	// ResponseMetadata holds the labels replies carry, as Prism last confirmed them.
+	ResponseMetadata map[string]string
+	// ClientEndsTurns is true when the client starts and ends each user turn;
+	// Prism then detects none.
+	ClientEndsTurns bool
+	// BargeInOpener and EmptyReply are the added lines Prism last confirmed. A
+	// server that does not publish them uses auto, so they read as auto then.
+	BargeInOpener, EmptyReply AddedLineSetting
+	// ContextTerms holds the words speech-to-text favors, as Prism last confirmed
+	// them; nil when the server does not publish them.
+	ContextTerms []string
+	// CustomLexicon holds how replies say words, as Prism last confirmed it; nil
+	// when the server does not publish it.
+	CustomLexicon []PronunciationEntry
+	// Greeting and SilencePrompts are nil when the session has none or the
+	// server does not publish them. Prism fills in Interruptible and Then.
+	Greeting       *Greeting
+	SilencePrompts *SilencePrompts
 }
 
 // RealtimeFault preserves structured service fault details. Use errors.As.
 type RealtimeFault struct {
 	Code, Message, Scope, RequestID, ResponseID, ItemID, CorrelationID, Parameter string
-	CallIDs                                                                       []string
+	// ReviewID identifies the reviewed chunk; empty when the fault has no review owner.
+	ReviewID string
+	CallIDs  []string
+}
+
+// RealtimeIdleTimeout reports why the server closed an idle conversation.
+type RealtimeIdleTimeout struct {
+	// IdleTimeoutS is the deployment's idle limit, or with Reason
+	// "silence_prompts" the session's silence before each prompt.
+	IdleTimeoutS float64
+	// Reason is "idle_timeout", or "silence_prompts" when the caller stayed
+	// silent through every silence prompt with SilencePromptsEnd.
+	Reason string
+}
+
+func (e *RealtimeIdleTimeout) Error() string {
+	if e.Reason == "silence_prompts" {
+		return "realtime caller stayed silent through every silence prompt"
+	}
+	return fmt.Sprintf("realtime session idle for %g seconds", e.IdleTimeoutS)
 }
 
 func (f *RealtimeFault) Error() string { return f.Code + ": " + f.Message }
+
+// Retryable reports whether the same request, unchanged, may succeed on another
+// attempt. Only capacity_exceeded, unavailable, and response_timeout return true.
+// Unknown codes return false. The application owns retry timing, limits, and
+// recovery after partial output; this method does not replay a request.
+func (f *RealtimeFault) Retryable() bool {
+	switch f.Code {
+	case "capacity_exceeded", "unavailable", "response_timeout":
+		return true
+	default:
+		return false
+	}
+}
 
 // RealtimeEvent is one typed event payload. Unknown server events are ignored.
 type RealtimeEvent interface{ isRealtimeEvent() }
@@ -102,6 +419,8 @@ type RealtimeEvent interface{ isRealtimeEvent() }
 type SessionEvent struct {
 	SessionID, EventID, RequestID string
 	Payload                       RealtimeEvent
+	// ServerTimeMS is the server's Unix time in milliseconds; nil if absent.
+	ServerTimeMS *uint64
 }
 type InputReady struct{}
 type SpeechHint struct{ AudioStartMS uint64 }
@@ -112,20 +431,39 @@ type SpeechStarted struct {
 type SpeechStopped struct {
 	ItemID     string
 	AudioEndMS uint64
-	EndReason  string
+	// EndReason is semantic, timeout, silence, max_duration, detector_changed,
+	// client_commit (the client's EndTurn), unknown, or empty when not published.
+	EndReason string
+	// EndOfTurnMinSilenceMS is the minimum silence in force when the turn ended,
+	// or nil when the server did not publish it. With eagerness "auto" and no
+	// configured minimum, Prism adjusts it during the call.
+	EndOfTurnMinSilenceMS *uint64
 }
 type InputCommitted struct{ ItemID string }
-type TranscriptDelta struct{ ItemID, Delta string }
+type TranscriptDelta struct {
+	ItemID, Delta string
+	// Transcript replaces accumulated captions when present, including empty text.
+	Transcript *string
+}
 type TranscriptFinal struct{ ItemID, Text string }
 type TranscriptFailed struct {
 	ItemID string
 	Fault  *RealtimeFault
 }
 type ResponseStarted struct {
-	Response    ResponseRef
-	Cause       string
-	Parent      *ResponseRef
-	InputItemID string
+	onSpeech rtOnSpeech
+	// SettingsRevision names the settings this reply began with, if published.
+	SettingsRevision *uint64
+	Response         ResponseRef
+	Cause            string
+	Parent           *ResponseRef
+	InputItemID      string
+	// InstructionItemID names a saved nudge instruction that DeleteItem can remove.
+	InstructionItemID string
+	// Metadata holds the session's labels when the reply began.
+	Metadata map[string]string
+	// InputItemIDs names the user items the reply answers; empty when Prism names none.
+	InputItemIDs []string
 }
 type ResponseAbandoned struct{ Response ResponseRef }
 type MessageStarted struct{ Output OutputRef }
@@ -147,11 +485,47 @@ type ToolCall struct {
 	ItemID, Name string
 	Arguments    map[string]any
 }
+
+// ResponseTruncation describes history items excluded from a reply's prompt.
+// These items remain in conversation history. Already hidden items are not counted.
+type ResponseTruncation struct {
+	// ItemsLeftOut counts excluded items, not turns.
+	ItemsLeftOut uint64
+	// FirstKeptItemID is nil when no earlier item was retained.
+	FirstKeptItemID *string
+}
+
+// ResponseUsage contains the model tokens counted for a reply.
+type ResponseUsage struct {
+	InputTokens   uint64 `json:"input_tokens"`
+	OutputTokens  uint64 `json:"output_tokens"`
+	TotalTokens   uint64 `json:"total_tokens"`
+	ContextWindow uint64 `json:"context_window"`
+}
 type ResponseEnded struct {
-	Response       ResponseRef
-	Status, Reason string
+	// SettingsRevision names the settings this reply began with, if published.
+	SettingsRevision *uint64
+	Response         ResponseRef
+	Status, Reason   string
+	// Truncation is nil when the server reports no exclusions or the information is unavailable.
+	Truncation *ResponseTruncation
+	// Usage is nil when Prism did not count tokens.
+	Usage *ResponseUsage
 }
 type FaultEvent struct{ Fault *RealtimeFault }
+
+// ItemTruncated records a playback report and the text retained in history.
+// Replies with tool calls retain all words, which can differ from audible text.
+type ItemTruncated struct {
+	ItemID       string
+	ContentIndex uint64
+	AudioEndMS   uint64
+	// KeptText is nil when unavailable, including during generation, and points
+	// to an empty string when no words remain.
+	KeptText *string
+}
+
+func (ItemTruncated) isRealtimeEvent() {}
 
 func (InputReady) isRealtimeEvent()        {}
 func (SpeechHint) isRealtimeEvent()        {}

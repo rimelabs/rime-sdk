@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -17,7 +18,13 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
+)
+
+const (
+	hostedCodaTarget = "coda.api.rime.ai:443"
+	hostedMistTarget = "mist.api.rime.ai:443"
 )
 
 // Config selects credentials and a deployment. Zero values select Coda and no overall timeout.
@@ -26,6 +33,9 @@ type Config struct {
 	Model    string        // "coda" or "mistv3".
 	Endpoint string        // TLS hostname with optional port. No scheme or path.
 	Timeout  time.Duration // TTS overall timeout. Zero disables it; negative values are invalid.
+	// EnableTTSKeepalive turns on HTTP/2 pings on hosted Coda and Mist TTS connections.
+	// The default is false. It does not affect STT, Prism, or custom TTS endpoints.
+	EnableTTSKeepalive bool
 }
 
 // SynthesisOptions configures one stream. A nil Timeout inherits the client timeout.
@@ -36,7 +46,7 @@ type SynthesisOptions struct {
 	SampleRate      int      // 8000, 16000, or 24000 Hz. Zero selects the format's default.
 	TimeScaleFactor *float64 // Duration multiplier, 0.4–2.5. Nil preserves normal speed (1).
 	Timeout         *time.Duration
-	Timestamps      bool                 // Request final word timestamps; supported only with Model="mistv3".
+	Timestamps      bool                 // Request final word timestamps from Coda v2 or Mist v3.
 	CustomLexicon   []PronunciationEntry // Request-wide overrides; copied when the stream is created.
 }
 
@@ -66,7 +76,10 @@ type Client struct {
 	timeout            time.Duration
 	operations         map[*operation]struct{}
 	dialOptions        []grpc.DialOption // Private seam for tests with local services.
+	realtimeTransport  http.RoundTripper // Private seam for controlled WebSocket transport tests.
 	limits             streamLimits
+
+	ttsKeepalive *keepalive.ClientParameters
 }
 
 type TTSService struct{ client *Client }
@@ -91,6 +104,19 @@ func (o *operation) close() {
 	})
 }
 
+// cause reports why the operation ended, or nil while it is still running.
+// gRPC sends the deadline to the service, which can end the RPC with it before
+// the context's timer runs. A passed deadline is the cause from that moment on.
+func (o *operation) cause() error {
+	if cause := context.Cause(o.ctx); cause != nil {
+		return cause
+	}
+	if deadline, ok := o.ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 var hostnameLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 
 // NewClient validates configuration. Network work starts with the first operation.
@@ -111,9 +137,9 @@ func NewClient(config Config) (*Client, error) {
 	if model == "" {
 		model = "coda"
 	}
-	target, voice := "coda.api.rime.ai:443", "clementine"
+	target, voice := hostedCodaTarget, "clementine"
 	if model == "mistv3" {
-		target, voice = "mist.api.rime.ai:443", "astra"
+		target, voice = hostedMistTarget, "astra"
 	} else if model != "coda" {
 		return nil, failure(ErrInput, "model must be coda or mistv3")
 	}
@@ -126,6 +152,13 @@ func NewClient(config Config) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{key: key, target: target, voice: voice, model: model, timeout: config.Timeout, operations: make(map[*operation]struct{}), limits: defaultStreamLimits}
+	if config.EnableTTSKeepalive && (target == hostedCodaTarget || target == hostedMistTarget) {
+		c.ttsKeepalive = &keepalive.ClientParameters{
+			Time:                time.Minute,
+			Timeout:             20 * time.Second,
+			PermitWithoutStream: true,
+		}
+	}
 	c.sttTarget, c.sttLimits = "stt.api.rime.ai:443", defaultTranscriptionLimits
 	c.Realtime = &RealtimeService{c}
 	c.STT = &STTService{c}
@@ -229,6 +262,9 @@ func (c *Client) prepareService(ctx context.Context, service rpcService) (*grpc.
 	}
 	if *slot == nil {
 		options := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(nil)), grpc.WithDisableRetry(), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(receiveLimit), grpc.MaxCallSendMsgSize(131072), grpc.MaxRetryRPCBufferSize(0))}
+		if service == synthesisService && c.ttsKeepalive != nil {
+			options = append(options, grpc.WithKeepaliveParams(*c.ttsKeepalive))
+		}
 		options = append(options, dialOptions...)
 		var err error
 		*slot, err = grpc.NewClient(target, options...)
@@ -326,7 +362,7 @@ func (c *Client) discover(ctx context.Context, timeout *time.Duration, call disc
 		if err == nil {
 			return result, nil
 		}
-		mapped := operationError(err, id)
+		mapped := operationError(err, id, headers, trailers)
 		if !errors.Is(mapped, ErrUnavailable) || attempt == 2 {
 			return nil, mapped
 		}

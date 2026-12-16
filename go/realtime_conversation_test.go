@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -37,10 +39,12 @@ func (o *rtControlledOutput) Completion(ctx context.Context) (float64, error) {
 }
 
 type rtControlledPlayback struct {
-	opened  chan *rtControlledOutput
-	mu      sync.Mutex
-	outputs map[OutputRef]*rtControlledOutput
-	stopped atomic.Bool
+	opened     chan *rtControlledOutput
+	mu         sync.Mutex
+	outputs    map[OutputRef]*rtControlledOutput
+	stopped    atomic.Bool
+	interrupts atomic.Int32
+	cut        []OutputRef
 }
 
 func (p *rtControlledPlayback) Open(ref OutputRef) (ConversationOutput, error) {
@@ -52,8 +56,10 @@ func (p *rtControlledPlayback) Open(ref OutputRef) (ConversationOutput, error) {
 	return o, nil
 }
 func (p *rtControlledPlayback) Interrupt(refs []OutputRef) error {
+	p.interrupts.Add(1)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.cut = append(p.cut, refs...)
 	for _, ref := range refs {
 		select {
 		case p.outputs[ref].receipt <- 12:
@@ -63,6 +69,11 @@ func (p *rtControlledPlayback) Interrupt(refs []OutputRef) error {
 	return nil
 }
 func (p *rtControlledPlayback) Stop(context.Context) error { p.stopped.Store(true); return nil }
+func (p *rtControlledPlayback) cutOutputs() []OutputRef {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.cut)
+}
 func rtOutput(t *testing.T, p *rtControlledPlayback) *rtControlledOutput {
 	t.Helper()
 	select {
@@ -140,12 +151,20 @@ func TestRealtimeRunnerInterruptsAndRejectsLateAudio(t *testing.T) {
 	p.send(rtObject{"type": "response.created", "response": rtObject{"id": "r1"}})
 	rtEmitOutput(p, "r1", "i1")
 	o := rtOutput(t, playback)
+	disabled := false
+	updated := make(chan error, 1)
+	go func() {
+		_, err := s.Update(context.Background(), RealtimeUpdateOptions{InterruptOnSpeech: &disabled})
+		updated <- err
+	}()
+	rtAcknowledgeUpdate(p, p.next("session.update"), 2)
+	rtWait(t, updated)
 	p.send(rtObject{"type": "input_audio_buffer.speech_started", "item_id": "speech", "audio_start_ms": 0})
 	q := p.next("conversation.item.truncate")
 	if q["audio_end_ms"] != float64(12) {
 		t.Fatal(q)
 	}
-	p.send(rtObject{"type": "conversation.item.truncated", "item_id": "i1", "content_index": 0})
+	p.send(rtObject{"type": "conversation.item.truncated", "item_id": "i1", "audio_end_ms": 12, "content_index": 0})
 	p.send(rtObject{"type": "response.audio.delta", "response_id": "r1", "item_id": "i1", "output_index": 0, "content_index": 0, "delta": "AAA="})
 	p.send(rtObject{"type": "response.created", "response": rtObject{"id": "child", "metadata": rtObject{"prism_cause": "tool_continuation", "prism_parent_response_id": "r1"}}})
 	q = p.next("response.cancel")
@@ -313,7 +332,7 @@ func TestRealtimeReceiptWaitOverlapsWriteEndAndInterrupt(t *testing.T) {
 	// pending throughout Write, End, and Interrupt.
 	output.measured <- 12
 	p.next("conversation.item.truncate")
-	p.send(rtObject{"type": "conversation.item.truncated", "item_id": "i1", "content_index": 0})
+	p.send(rtObject{"type": "conversation.item.truncated", "item_id": "i1", "audio_end_ms": 12, "content_index": 0})
 	cancel()
 	select {
 	case err := <-done:
@@ -322,53 +341,6 @@ func TestRealtimeReceiptWaitOverlapsWriteEndAndInterrupt(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("runner did not finish")
-	}
-}
-
-func TestRealtimeRunnerCancelsPendingFinishedReportOnInterruption(t *testing.T) {
-	// Hold commands at the session boundary to interrupt a finished report before
-	// the session can submit it. Already submitted socket writes cannot be undone.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	s := newRealtimeSession(&operation{ctx: ctx, cancel: func(error) {}}, RealtimeTimeouts{Ready: time.Second})
-	s.info.InterruptOnSpeech = true
-	go func() { <-ctx.Done(); close(s.done) }()
-	playback := &rtControlledPlayback{opened: make(chan *rtControlledOutput, 1), outputs: map[OutputRef]*rtControlledOutput{}}
-	interrupted := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- (&ConversationRunner{Session: s, Source: &rtControlledSource{stopped: make(chan struct{})}, Playback: playback, OnEvent: func(event SessionEvent) error {
-			if _, ok := event.Payload.(SpeechStarted); ok {
-				close(interrupted)
-			}
-			return nil
-		}}).Run(ctx)
-	}()
-	defer func() { cancel(); <-done }()
-	response := ResponseRef{"session-1", "r1"}
-	output := OutputRef{response: response, itemID: "i1"}
-	s.events <- SessionEvent{Payload: ResponseStarted{Response: response}}
-	s.events <- SessionEvent{Payload: MessageStarted{Output: output}}
-	o := rtOutput(t, playback)
-	s.events <- SessionEvent{Payload: ResponseEnded{Response: response, Status: "completed"}}
-	o.receipt <- 10
-	var report *rtCommand
-	select {
-	case report = <-s.commands:
-	case <-time.After(time.Second):
-		t.Fatal("no finished report")
-	}
-	if report.kind != "drain" {
-		t.Fatalf("got %s, want drain", report.kind)
-	}
-	s.events <- SessionEvent{Payload: SpeechStarted{}}
-	select {
-	case <-interrupted:
-	case <-time.After(time.Second):
-		t.Fatal("interruption was not processed")
-	}
-	if report.ctx.Err() == nil {
-		t.Fatal("finished report remains active after interruption")
 	}
 }
 
@@ -535,5 +507,166 @@ func TestRealtimeRunnerRetainsReceiptFailureRacingSourceEOF(t *testing.T) {
 				t.Fatal("runner returned before receipt cleanup")
 			}
 		})
+	}
+}
+
+// Hold finished reports at the session boundary before the writer can submit
+// them, then deliver speech with and without a newer reply still playing.
+func TestRealtimeRunnerKeepsPendingFinishedReportOnSpeech(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no newer reply", true: "newer active reply"}[newer], func(t *testing.T) {
+			sessionCtx, sessionCancel := context.WithCancelCause(context.Background())
+			defer sessionCancel(context.Canceled)
+			session := newRealtimeSession(&operation{ctx: sessionCtx, cancel: sessionCancel}, RealtimeTimeouts{})
+			session.info = SessionInfo{SessionID: "s", InterruptOnSpeech: true}
+			go func() { <-sessionCtx.Done(); close(session.done) }()
+			source := &rtControlledSource{stopped: make(chan struct{})}
+			playback := &rtControlledPlayback{opened: make(chan *rtControlledOutput, 4), outputs: map[OutputRef]*rtControlledOutput{}}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			observed := make(chan struct{}, 1)
+			done := make(chan error, 1)
+			go func() {
+				done <- (&ConversationRunner{Session: session, Source: source, Playback: playback, OnEvent: func(event SessionEvent) error {
+					if _, ok := event.Payload.(SpeechStarted); ok {
+						observed <- struct{}{}
+					}
+					return nil
+				}}).Run(ctx)
+			}()
+			first := ResponseRef{"s", "first"}
+			out := OutputRef{response: first, itemID: "first"}
+			session.events <- SessionEvent{Payload: ResponseStarted{Response: first}}
+			hold := <-session.commands
+			if hold.kind != "hold" {
+				t.Fatal(hold.kind)
+			}
+			hold.result <- rtResult{}
+			session.events <- SessionEvent{Payload: MessageStarted{Output: out}}
+			output := rtOutput(t, playback)
+			session.events <- SessionEvent{Payload: ResponseEnded{Response: first, Status: "completed"}}
+			output.receipt <- 15
+			var finished *rtCommand
+			select {
+			case finished = <-session.commands:
+			case <-time.After(3 * time.Second):
+				t.Fatal("finished report did not start")
+			}
+			if finished.kind != "drain" {
+				t.Fatal(finished.kind)
+			}
+			if newer {
+				second := ResponseRef{"s", "second"}
+				session.events <- SessionEvent{Payload: ResponseStarted{Response: second}}
+				hold := <-session.commands
+				if hold.kind != "hold" {
+					t.Fatal(hold.kind)
+				}
+				hold.result <- rtResult{}
+				session.events <- SessionEvent{Payload: MessageStarted{Output: OutputRef{response: second, itemID: "second"}}}
+				rtOutput(t, playback)
+			}
+			session.events <- SessionEvent{Payload: SpeechStarted{ItemID: "speech"}}
+			select {
+			case <-observed:
+			case <-time.After(3 * time.Second):
+				t.Fatal("speech not observed")
+			}
+			if finished.ctx.Err() != nil {
+				t.Fatal("speech cancelled finished report")
+			}
+			if newer {
+				select {
+				case cut := <-session.commands:
+					if cut.kind != "truncate" || cut.output.itemID != "second" {
+						t.Fatalf("unexpected report %+v", cut)
+					}
+					cut.result <- rtResult{}
+					cut.stop()
+				case <-time.After(3 * time.Second):
+					t.Fatal("newer playback not interrupted")
+				}
+			} else if playback.interrupts.Load() != 0 {
+				t.Fatal("fully measured reply interrupted")
+			}
+			finished.result <- rtResult{}
+			finished.stop()
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrCancelled) {
+					t.Fatal(err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("runner did not stop")
+			}
+		})
+	}
+}
+
+func TestRealtimeRunnerForwardsTruncationWithoutRetainedResponse(t *testing.T) {
+	p := newRealtimePeer(t)
+	_, s := p.setup(t)
+	source := &rtControlledSource{stopped: make(chan struct{})}
+	playback := &rtControlledPlayback{opened: make(chan *rtControlledOutput, 4), outputs: map[OutputRef]*rtControlledOutput{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	seen := make(chan SessionEvent, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- (&ConversationRunner{Session: s, Source: source, Playback: playback, OnEvent: func(e SessionEvent) error { seen <- e; return nil }}).Run(ctx)
+	}()
+	empty, text := "", "Hello, 世界"
+	for _, kept := range []*string{nil, &empty, &text} {
+		wire := rtObject{"type": "conversation.item.truncated", "item_id": "old-item", "content_index": 0, "audio_end_ms": 12}
+		if kept != nil {
+			wire["prism_kept_text"] = *kept
+		}
+		p.send(wire)
+		select {
+		case event := <-seen:
+			payload, ok := event.Payload.(ItemTruncated)
+			if !ok || payload.ItemID != "old-item" || payload.ContentIndex != 0 || payload.AudioEndMS != 12 || !reflect.DeepEqual(payload.KeptText, kept) {
+				t.Fatal(event)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing truncation callback")
+		}
+	}
+	for _, id := range []string{"no-summary", "all-prior", "partial-history"} {
+		p.send(rtObject{"type": "response.created", "response": rtObject{"id": id}})
+		body := rtObject{"id": id, "status": "completed"}
+		var want *ResponseTruncation
+		if id != "no-summary" {
+			value := rtObject{"items_left_out": 12}
+			want = &ResponseTruncation{ItemsLeftOut: 12}
+			if id == "partial-history" {
+				first := "item-kept"
+				value["first_kept_item_id"] = first
+				want.FirstKeptItemID = &first
+			}
+			body["prism_truncation"] = value
+		}
+		p.send(rtObject{"type": "response.done", "response": body})
+		for n := 0; n < 2; n++ {
+			select {
+			case e := <-seen:
+				if n == 1 {
+					ended, ok := e.Payload.(ResponseEnded)
+					if !ok || !reflect.DeepEqual(ended.Truncation, want) {
+						t.Fatal(e)
+					}
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing response callback")
+			}
+		}
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("runner did not stop")
 	}
 }

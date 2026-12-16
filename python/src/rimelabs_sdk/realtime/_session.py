@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import enum
 import hashlib
 import json
 import os
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
-from typing import Any, Literal, TypeVar
-from weakref import WeakSet
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal, Self, TypeVar, cast
+from weakref import WeakKeyDictionary, WeakSet
 
 from websockets.exceptions import ConnectionClosed
 
@@ -32,12 +34,55 @@ from .._errors import (
 from .._pcm import InputConverter
 from . import _protocol as p
 from . import _types as t
+from ._history import history_id, item_settings
+from ._review import Reviews
+from ._settings import (
+    InterruptionPolicies,
+    added_line_setting,
+    context_terms_setting,
+    custom_lexicon_setting,
+    reasoning_settings,
+    silence_prompts_setting,
+    speed_setting,
+    tool_settings,
+    turn_settings,
+)
 
 _ResultT = TypeVar("_ResultT", bound=p.Acknowledgment)
 
-_NOT_READY = {"typed_turn_busy", "instructions_busy", "proactive_unavailable"}
+_NOT_READY = {
+    "typed_turn_busy",
+    "instructions_busy",
+    "proactive_unavailable",
+    "conversation_already_has_active_response",
+}
 _LIMIT = 128
 _close_errors: WeakSet[RimeError] = WeakSet()
+
+
+def _received_close_code(code: int | None) -> int | None:
+    return None if code in (1005, 1006) else code
+
+
+class _OnSpeech(enum.Enum):
+    """What the caller's speech does to a reply's local playback."""
+
+    CUT = "cut"
+    # The session's setting keeps replies playing through speech.
+    PLAY_ON = "play_on"
+    # Prism plays a greeting or reply that is not interruptible to its end.
+    PROTECTED = "protected"
+
+
+def _session_on_speech(session: RealtimeSession) -> _OnSpeech:
+    return _OnSpeech.CUT if session.info.interrupt_on_speech else _OnSpeech.PLAY_ON
+
+
+def _response_on_speech(session: RealtimeSession, response: t.ResponseRef) -> _OnSpeech:
+    """Read the rule captured before the response entered the event queue."""
+    if isinstance(session, RealtimeSession):
+        return session._response_on_speech.get(response) or _session_on_speech(session)
+    return _session_on_speech(session)
 
 
 def _is_session_close_error(error: BaseException) -> bool:
@@ -59,6 +104,7 @@ class _Response:
     token: str | None = None
     continued: bool = False
     abandoned: bool = False
+    holds: int = 0
     cancel_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -68,18 +114,57 @@ class _Pending:
     future: asyncio.Future[p.Acknowledgment]
     target: str | None = None
     item_id: str | None = None
+    interrupt_on_speech: bool | None = None
+    tool_output_digest: str | None = None
+    requires_item_id: bool = False
+    expected_item_id: str | None = None
+    # A reply request's interruptible: False, Prism plays the reply to its end, so local
+    # playback keeps it too.
+    interruptible: bool | None = None
+
+
+class ResponseHold(AbstractContextManager["ResponseHold"]):
+    """A local response lease. Release is idempotent and sends no messages."""
+
+    def __init__(self, session: RealtimeSession, state: _Response):
+        self._session: RealtimeSession | None = session
+        self._state = state
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.release()
+
+    def release(self) -> None:
+        session, self._session = self._session, None
+        if session is not None and self._state.holds:
+            self._state.holds -= 1
+            session._prune_responses()
 
 
 class RealtimeSession:
     """One conversation. Consume ``events`` concurrently with session operations.
 
-    The session retains the last 128 responses, without retaining audio. References
-    to older responses expire. A slow event consumer closes the session rather
+    The session retains 128 ordinary responses and up to 128 protected responses,
+    without retaining audio. Active generations, unresolved tools, and local holds
+    protect their response. Other older references expire. A slow consumer closes the session rather
     than dropping audio or blocking control messages.
     """
 
-    def __init__(self, socket: Any, timeouts: t.RealtimeTimeouts):
+    def __init__(
+        self,
+        socket: Any,
+        timeouts: t.RealtimeTimeouts,
+        *,
+        review: t.Review | None = None,
+        greeting: t.Greeting | None = None,
+    ):
         self._loop = asyncio.get_running_loop()
+        # The first update fixes the greeting, so the option given at connect decides whether
+        # playback may cut it, even when the server's session view leaves it out. Only False
+        # keeps it playing: unset, Prism lets the caller cut it off, as it does a reply.
+        self._greeting_interruptible = greeting is None or greeting.interruptible is not False
         self._pid = os.getpid()
         self._socket = socket
         self._timeouts = timeouts
@@ -99,9 +184,15 @@ class RealtimeSession:
         self._tool_lock = asyncio.Lock()
         self._pending: dict[str, _Pending] = {}
         self._responses: OrderedDict[str, _Response] = OrderedDict()
+        self._completed_response_ids: OrderedDict[str, None] = OrderedDict()
+        self._interruption_policies = InterruptionPolicies()
+        self._response_on_speech: WeakKeyDictionary[t.ResponseRef, _OnSpeech] = WeakKeyDictionary()
         self._latest: str | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
         self._input_converter: InputConverter | None = None
+        self._reviews = (
+            Reviews(review, self._send_review, self._fail) if review is not None else None
+        )
         self._reader = asyncio.create_task(self._read(), name="rime:realtime-reader")
         self._close_task: asyncio.Task[None] | None = None
 
@@ -136,22 +227,10 @@ class RealtimeSession:
 
     async def _initialize(self, settings: p.SessionSettings) -> None:
         try:
-            created = await asyncio.wait_for(
-                asyncio.shield(self._created), self._timeouts.connect_s
-            )
+            await asyncio.wait_for(asyncio.shield(self._created), self._timeouts.connect_s)
             session = await self._request(p.UPDATE, {"session": settings})
-            view = session.session
-            self._info = t.SessionInfo(
-                session_id=created.id,
-                model="prism",
-                voice=view.voice,
-                interrupt_on_speech=view.interrupt_on_speech
-                if view.interrupt_on_speech is not None
-                else settings["turn_detection"]["interrupt_response"],
-                tool_result_timeout_s=view.tool_result_timeout_s,
-                tool_continuation_timeout_s=view.tool_continuation_timeout_s,
-                turn_detection=view.turn_detection,
-            )
+            assert session.info is not None
+            self._info = session.info
         except TimeoutError:
             raise RimeTimeoutError("No session.created event arrived") from None
 
@@ -178,6 +257,45 @@ class RealtimeSession:
             raise RimeInputError("Unknown tool call reference")
         return response
 
+    @staticmethod
+    def _protected(state: _Response) -> bool:
+        return (
+            not state.done.is_set()
+            or bool(state.holds)
+            or any(result is None for result in state.calls.values())
+        )
+
+    def _prune_responses(self) -> None:
+        protected = sum(self._protected(state) for state in self._responses.values())
+        if protected > _LIMIT:
+            raise RimeResourceLimitError("Too many protected realtime responses")
+        ordinary = len(self._responses) - protected
+        for key, state in list(self._responses.items()):
+            if ordinary <= _LIMIT:
+                break
+            if not self._protected(state):
+                del self._responses[key]
+                self._response_on_speech.pop(state.ref, None)
+                self._completed_response_ids[key] = None
+                if len(self._completed_response_ids) > _LIMIT:
+                    self._completed_response_ids.popitem(last=False)
+                ordinary -= 1
+
+    def hold_response(self, ref: t.ResponseRef | t.ToolCallRef) -> ResponseHold:
+        """Protect a reference until release, context exit, or session close.
+
+        Multiple holds share a count. Acquiring a hold at the protected limit
+        raises without evicting another owner or sending a protocol message.
+        """
+        state = self._response(ref)
+        if (
+            not self._protected(state)
+            and sum(self._protected(item) for item in self._responses.values()) >= _LIMIT
+        ):
+            raise RimeResourceLimitError("Too many protected realtime responses")
+        state.holds += 1
+        return ResponseHold(self, state)
+
     async def _send(
         self,
         event: dict[str, object],
@@ -200,10 +318,32 @@ class RealtimeSession:
             error = RimeTimeoutError("Realtime write timed out; outcome unknown")
             self._fail(error)
             raise error from None
-        except (OSError, ConnectionError, ConnectionClosed):
-            failure = RimeStreamError("Realtime write failed; outcome unknown")
+        except (OSError, ConnectionError, ConnectionClosed) as error:
+            failure = RimeStreamError(
+                "Realtime write failed; outcome unknown",
+                close_code=_received_close_code(error.rcvd.code)
+                if isinstance(error, ConnectionClosed) and error.rcvd is not None
+                else None,
+            )
             self._fail(failure)
             raise failure from None
+
+    async def _send_review(self, event: dict[str, object], deadline: float) -> None:
+        # A queued result can expire. Once a write starts, let the writer finish;
+        # cancelling a callback must not interrupt a WebSocket frame in flight.
+        abandoned = asyncio.Event()
+        timer = asyncio.get_running_loop().call_at(deadline, abandoned.set)
+        task = asyncio.create_task(self._send(event, abandoned))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            abandoned.set()
+            raise
+        finally:
+            timer.cancel()
 
     async def _request(
         self,
@@ -281,18 +421,47 @@ class RealtimeSession:
         kind = request.kind
         event_id = "evt_" + uuid.uuid4().hex
         future: asyncio.Future[p.Acknowledgment] = asyncio.get_running_loop().create_future()
-        self._pending[event_id] = _Pending(request, future, target)
+        pending = _Pending(request, future, target)
+        if request.kind == "session.update":
+            settings = body.get("session")
+            if isinstance(settings, dict):
+                pending.interrupt_on_speech = cast(
+                    bool | None, (settings.get("turn_detection") or {}).get("interrupt_response")
+                )
+        item = body.get("item")
+        if request is p.HISTORY_ITEM or request is p.HISTORY_RESULT:
+            pending.requires_item_id = True
+            if isinstance(item, dict):
+                pending.expected_item_id = item.get("id")
+        if isinstance(item, dict) and item.get("type") == "function_call_output":
+            pending.tool_output_digest = hashlib.sha256(str(item["output"]).encode()).hexdigest()
+        reply = body.get("response")
+        if request.kind == "response.create" and isinstance(reply, dict):
+            pending.interruptible = cast(bool | None, reply.get("interruptible"))
+        self._pending[event_id] = pending
         submitted = asyncio.Event()
         try:
             async with asyncio.timeout(self._timeouts.request_s):
                 await self._send(
                     {"type": kind, "event_id": event_id, **body}, abandoned, submitted=submitted
                 )
+                if kind == "response.cancel" and target is not None and self._reviews is not None:
+                    self._reviews.end(target)
                 result = await future
             if abandoned.is_set() and isinstance(result, t.ResponseStarted):
                 self._abandon_response(result.response)
             return result
         except t.RimeRealtimeError as refusal:
+            if (
+                kind == "response.create"
+                and continuation is None
+                and refusal.fault.scope == "event"
+                and refusal.fault.code in {"invalid_typed_input", "invalid_instruction"}
+                and ready_epoch == self._ready_epoch
+            ):
+                # These correlated validation refusals consume no turn. Prism
+                # keeps its ready state, so it need not send another ready event.
+                self._ready.set()
             if (
                 continuation is not None
                 and refusal.fault.scope == "event"
@@ -321,8 +490,8 @@ class RealtimeSession:
 
     @staticmethod
     def _text(value: str) -> None:
-        if not isinstance(value, str) or not value.strip() or len(value) > 4000:
-            raise RimeInputError("Text must be nonblank and at most 4000 characters")
+        if not isinstance(value, str) or not value.strip():
+            raise RimeInputError("Text must be nonblank")
 
     async def _create(
         self, body: dict[str, object], request: p.Request[t.ResponseStarted] = p.CREATE
@@ -354,20 +523,121 @@ class RealtimeSession:
         finally:
             self._admission.release()
 
-    async def send_text(self, text: str) -> t.ResponseRef:
+    async def update(
+        self,
+        *,
+        instructions: str | None = None,
+        tools: Sequence[t.ToolDefinition] | None = None,
+        context_terms: Sequence[str] | None = None,
+        custom_lexicon: Sequence[t.PronunciationEntry] | None = None,
+        barge_in_opener: t.AddedLineSetting | None = None,
+        empty_reply: t.AddedLineSetting | None = None,
+        voice: str | None = None,
+        interrupt_on_speech: bool | None = None,
+        speed: float | None = None,
+        turn_detection: t.TurnDetectionUpdate | None = None,
+        truncation: t.Truncation | None = None,
+        reasoning_effort: t.ReasoningEffort | None = None,
+        silence_prompts: t.SilencePrompts | Literal["off"] | None = None,
+    ) -> t.SessionInfo:
+        """Apply supplied settings and wait for the server acknowledgment.
+
+        None keeps a setting. Empty instructions, tools, context terms, or custom
+        lexicon clear it. A supplied list replaces the whole list. Different silence
+        prompts start over from the first, the same ones change nothing, and "off" turns
+        them off. Replies already started keep their settings. Cancellation after
+        submission does not undo an accepted update.
+        """
+        self._check()
+        if self.info.client_ends_turns and (
+            turn_detection is not None or interrupt_on_speech is not None
+        ):
+            raise RimeInputError("Turn settings do not apply with client_ends_turns")
+        settings: p.SessionPatch = {}
+        if truncation is not None:
+            settings["truncation"] = p.truncation_settings(truncation)
+        for name, value in (("instructions", instructions), ("voice", voice)):
+            if value is not None:
+                if not isinstance(value, str):
+                    raise RimeInputError(f"{name} must be a string")
+                if name == "instructions":
+                    settings["instructions"] = value
+                else:
+                    settings["voice"] = value
+        if tools is not None:
+            settings["tools"] = tool_settings(tools)
+        if context_terms is not None:
+            settings["context_terms"] = context_terms_setting(context_terms)
+        if custom_lexicon is not None:
+            settings["custom_lexicon"] = custom_lexicon_setting(custom_lexicon)
+        if barge_in_opener is not None:
+            settings["barge_in_opener"] = added_line_setting(barge_in_opener, "barge_in_opener")
+        if empty_reply is not None:
+            settings["empty_reply"] = added_line_setting(empty_reply, "empty_reply")
+        if speed is not None:
+            settings["speed"] = speed_setting(speed)
+        if reasoning_effort is not None:
+            settings["reasoning"] = reasoning_settings(reasoning_effort)
+        if silence_prompts == "off":
+            settings["silence_prompts"] = None
+        elif silence_prompts is not None:
+            settings["silence_prompts"] = silence_prompts_setting(silence_prompts)
+        if turn_detection is not None:
+            if isinstance(turn_detection, t.TurnDetection):
+                raise RimeInputError("Use TurnDetectionUpdate for mutable interruption settings")
+            settings["turn_detection"] = turn_settings(turn_detection)
+        if interrupt_on_speech is not None:
+            if not isinstance(interrupt_on_speech, bool):
+                raise RimeInputError("interrupt_on_speech must be a boolean")
+            settings.setdefault("turn_detection", {})["interrupt_response"] = interrupt_on_speech
+        event = await self._request(p.UPDATE, {"session": settings})
+        assert event.info is not None
+        return event.info
+
+    async def send_text(self, text: str, *, metadata: t.Labels | None = None) -> t.ResponseRef:
         """Start a typed user turn. Wait for readiness and return at response creation."""
         self._text(text)
         return await self._create(
-            {"prism_input_text": text, "metadata": {"prism_cause": "user_text"}}, p.TEXT
+            {
+                "prism_input_text": text,
+                "metadata": p.request_metadata(metadata, {"prism_cause": "user_text"}),
+            },
+            p.TEXT,
         )
 
     async def request_reply(
-        self, *, instruction: str | None = None, tool_call: t.ToolCallRef | None = None
+        self,
+        *,
+        instruction: str | None = None,
+        say: str | None = None,
+        interruptible: bool | None = None,
+        tool_call: t.ToolCallRef | None = None,
+        metadata: t.Labels | None = None,
     ) -> t.ResponseRef:
-        body: dict[str, object] = {"metadata": {"prism_cause": "proactive"}}
+        """Ask for a reply without new caller input.
+
+        say is words Prism says as written, without the model; not with instruction or
+        tool_call, since the model writes a tool's report. interruptible False keeps the
+        caller from cutting the reply off: it plays to its end, then Prism answers what the
+        caller said over it.
+        """
+        body: dict[str, object] = {
+            "metadata": p.request_metadata(metadata, {"prism_cause": "proactive"})
+        }
         if instruction is not None:
             self._text(instruction)
             body["prism_instruction"] = instruction
+        if say is not None:
+            if instruction is not None:
+                raise RimeInputError("Set either say or instruction, not both")
+            if tool_call is not None:
+                raise RimeInputError("say cannot report a tool call: the model writes the report")
+            self._text(say)
+            body["say"] = say
+        if interruptible is not None:
+            if not isinstance(interruptible, bool):
+                raise RimeInputError("interruptible must be a boolean")
+            body["interruptible"] = interruptible
         if tool_call is not None:
             response = self._response(tool_call)
             if response.calls[tool_call.call_id] is None:
@@ -375,14 +645,49 @@ class RealtimeSession:
             body["prism_call_id"] = tool_call.call_id
         return await self._create(body)
 
+    async def get_history(self) -> tuple[t.HistoryItem, ...]:
+        """Read the items the next reply would see, in server order."""
+        return (await self._request(p.GET_HISTORY, {})).items
+
+    async def delete_item(self, item_id: str) -> None:
+        """Hide an item from future replies. A call and its result are hidden together."""
+        if not isinstance(item_id, str) or not item_id:
+            raise RimeInputError("item_id must be a nonempty string")
+        history_id(item_id)
+        await self._request(p.DELETE_ITEM, {"item_id": item_id}, item_id)
+
+    async def create_item(
+        self, item: t.HistoryItem, *, previous_item_id: str | None = None
+    ) -> t.ItemRef:
+        """Add history without a reply. Placement is after the anchor's whole turn.
+
+        Omit the anchor to append; use root to insert first. Tool results follow
+        their calls and cannot take an anchor. The server validates item identity.
+        """
+        value = item_settings(item)
+        body: dict[str, object] = {"item": value}
+        if previous_item_id is not None:
+            if not isinstance(previous_item_id, str) or not previous_item_id:
+                raise RimeInputError("previous_item_id must be a nonempty string")
+            if isinstance(item, t.HistoryFunctionResult):
+                raise RimeInputError("tool results cannot take previous_item_id")
+            body["previous_item_id"] = history_id(previous_item_id)
+        if isinstance(item, t.HistoryFunctionResult):
+            result = await self._request(p.HISTORY_RESULT, body, item.call_id)
+            created_id = result.item_id
+        else:
+            created_id = (await self._request(p.HISTORY_ITEM, body)).item_id
+        if not created_id or (item.id is not None and item.id != created_id):
+            error = RimeStreamError("History acknowledgment names an invalid item")
+            self._fail(error)
+            raise error
+        return t.ItemRef(session_id=self.info.session_id, item_id=created_id)
+
     async def add_message(self, role: Literal["user", "assistant"], text: str) -> t.ItemRef:
         if role not in ("user", "assistant"):
             raise RimeInputError("History role must be user or assistant")
         self._text(text)
-        event = await self._request(
-            p.ITEM, {"item": {"type": "message", "role": role, "text": text}}
-        )
-        return t.ItemRef(session_id=self.info.session_id, item_id=event.item_id)
+        return await self.create_item(t.HistoryMessage(role=role, text=text))
 
     async def submit_tool_result(self, call: t.ToolCallRef, output: str) -> None:
         self._response(call)
@@ -419,8 +724,17 @@ class RealtimeSession:
             response.calls[call.call_id] = digest
             response.changed.set()
 
-    async def continue_reply(self, parent: t.ResponseRef) -> t.ResponseRef:
+    async def continue_reply(
+        self, parent: t.ResponseRef, *, metadata: t.Labels | None = None
+    ) -> t.ResponseRef:
         response = self._response(parent)
+        request_metadata = p.request_metadata(
+            metadata,
+            {
+                "prism_cause": "tool_continuation",
+                "prism_parent_response_id": parent.response_id,
+            },
+        )
         try:
             async with asyncio.timeout(self._timeouts.ready_s):
                 while True:
@@ -444,14 +758,7 @@ class RealtimeSession:
         return (
             await self._request(
                 p.CREATE,
-                {
-                    "response": {
-                        "metadata": {
-                            "prism_cause": "tool_continuation",
-                            "prism_parent_response_id": parent.response_id,
-                        }
-                    }
-                },
+                {"response": {"metadata": request_metadata}},
                 continuation=response,
             )
         ).response
@@ -470,9 +777,67 @@ class RealtimeSession:
                     p.CANCEL, {"response_id": response.response_id}, response.response_id
                 )
 
+    async def set_response_metadata(self, metadata: t.Labels) -> None:
+        """Replace the labels later replies carry; a reply already started keeps its own.
+
+        Returns once Prism confirms the change.
+        """
+        labels = p.response_metadata(metadata)
+        await self._request(p.UPDATE, {"session": {"prism_response_metadata": labels}})
+
     async def clear_audio(self) -> None:
         async with self._audio_lock, self._clear_lock:
             await self._request(p.CLEAR, {})
+
+    async def start_turn(self) -> None:
+        """Start the user's turn here, for example as a push-to-talk button goes down.
+
+        Only with client_ends_turns. Audio sent before this is not part of the turn.
+        Prism announces the turn with SpeechStarted and cuts off any reply.
+        Prism sends no acknowledgment; a refusal arrives as a FaultEvent.
+        """
+        self._require_client_turns()
+        async with self._audio_lock:
+            await self._send_unacknowledged("prism.input_audio_buffer.start")
+
+    async def end_turn(self) -> None:
+        """End the user's turn at the audio sent so far, for example as a button goes up.
+
+        With client_ends_turns, this returns once Prism commits the turn, and raises
+        RimeRealtimeError if Prism refuses it, as it refuses a press under 100 ms.
+        Prism then waits for reply_to_turns. Otherwise Prism replies as when it ends
+        the turn itself; it sends no acknowledgment, and a refusal arrives as a
+        FaultEvent.
+        """
+        async with self._audio_lock:
+            if self.info.client_ends_turns:
+                await self._request(p.COMMIT, {})
+            else:
+                # A commit just after Prism ended the turn itself gets no answer.
+                await self._send_unacknowledged("input_audio_buffer.commit")
+
+    async def reply_to_turns(self, *, metadata: t.Labels | None = None) -> t.ResponseRef:
+        """Ask for the reply to the conversation as it is, after end_turn.
+
+        Only with client_ends_turns. The reply answers every turn ended since the
+        last reply. This first waits until the last reply has ended and finished
+        playing, for at most ready_s, then raises RealtimeAdmissionTimeout. Each
+        call asks for a reply, so two calls get two replies.
+        """
+        self._require_client_turns()
+        body: dict[str, object] = {}
+        if metadata is not None:
+            body["metadata"] = p.request_metadata(metadata, {})
+        return await self._create(body)
+
+    def _require_client_turns(self) -> None:
+        self._check()
+        if not self.info.client_ends_turns:
+            raise RimeInputError("This needs a session opened with client_ends_turns")
+
+    async def _send_unacknowledged(self, kind: str) -> None:
+        # Prism answers these only with a correlated error, which reaches the event stream.
+        await self._send({"type": kind, "event_id": "evt_" + uuid.uuid4().hex})
 
     async def send_audio(self, chunk: t.AudioChunk) -> None:
         """Send one bounded chunk with transport backpressure.
@@ -553,6 +918,14 @@ class RealtimeSession:
             if not pending.future.done():
                 pending.future.set_result(result)
 
+    def _pending_commit(self) -> str | None:
+        # The audio lock keeps at most one commit waiting. With client-ended turns,
+        # only a commit commits a turn, so Prism's next answer about one is its own.
+        return next(
+            (key for key, pending in self._pending.items() if pending.request is p.COMMIT),
+            None,
+        )
+
     def _reject(self, key: str | None, error: RimeError) -> None:
         pending = self._pending.get(key or "")
         if pending is not None and not pending.future.done():
@@ -563,6 +936,8 @@ class RealtimeSession:
             return
         self._failure = error
         self._closed = True
+        if self._reviews is not None:
+            self._reviews.cancel()
         self._ready.set()
         for state in self._responses.values():
             state.done.set()
@@ -585,7 +960,10 @@ class RealtimeSession:
                     self._dispatch(event)
             if not self._closed:
                 self._fail(
-                    RimeStreamError("Realtime connection closed; reconnect is not automatic")
+                    RimeStreamError(
+                        "Realtime connection closed; reconnect is not automatic",
+                        close_code=_received_close_code(getattr(self._socket, "close_code", None)),
+                    )
                 )
         except asyncio.CancelledError:
             raise
@@ -593,22 +971,58 @@ class RealtimeSession:
             self._fail(
                 error
                 if isinstance(error, RimeError)
-                else RimeStreamError("Invalid event or lost realtime connection")
+                else RimeStreamError(
+                    "Invalid event or lost realtime connection",
+                    close_code=_received_close_code(error.rcvd.code)
+                    if isinstance(error, ConnectionClosed) and error.rcvd is not None
+                    else None,
+                )
             )
         finally:
             await self._socket.close()
 
     def _dispatch(self, event: p.ServerEvent) -> None:
         payload, echo = event.payload, event.request_id
+        if isinstance(payload, t.ReviewRequest):
+            if self._reviews is None:
+                raise RimeStreamError("Speech review arrived without a configured callback")
+            self._reviews.receive(payload)
+            return
+        if isinstance(payload, p.ResponseEnded) and self._reviews is not None:
+            self._reviews.end(payload.response.response_id)
+        if isinstance(payload, p.SessionIdleTimeout):
+            self._fail(t.RealtimeIdleTimeout(payload.idle_timeout_s, payload.reason))
+            return
         # Reject mismatched echoed acknowledgments before changing session state.
         if isinstance(
-            payload, (p.SessionUpdated, p.ItemCreated, p.ToolResultCreated, t.ResponseStarted)
+            payload,
+            (
+                p.SessionUpdated,
+                p.ItemCreated,
+                p.ToolResultCreated,
+                p.HistoryListed,
+                p.ItemDeleted,
+                t.ResponseStarted,
+            ),
         ):
             pending = self._pending.get(echo or "")
             if pending and not (
                 isinstance(payload, p.ItemCreated) and pending.request.allows_item_created
             ):
                 pending.request.result(payload)
+            if (
+                pending
+                and pending.requires_item_id
+                and (
+                    not isinstance(payload, (p.ItemCreated, p.ToolResultCreated))
+                    or not payload.item_id
+                    or (
+                        pending.expected_item_id is not None
+                        and pending.expected_item_id != payload.item_id
+                    )
+                )
+            ):
+                raise RimeStreamError("History acknowledgment names an invalid item")
             if (
                 pending
                 and isinstance(payload, p.ToolResultCreated)
@@ -619,7 +1033,71 @@ class RealtimeSession:
             if not self._created.done():
                 self._created.set_result(payload.session)
             return
-        if isinstance(payload, (p.SessionUpdated, p.ToolResultCreated)):
+        if isinstance(payload, p.SessionUpdated):
+            view = payload.session
+            pending = self._pending.get(echo or "")
+            if pending is None:
+                return
+            fallback = self._info.interrupt_on_speech if self._info else True
+            if pending and pending.interrupt_on_speech is not None:
+                fallback = pending.interrupt_on_speech
+            self._info = t.SessionInfo(
+                session_id=self._session_id(),
+                model="prism",
+                version=view.version
+                if view.version is not None
+                else self._info.version
+                if self._info is not None
+                else self._created.result().version,
+                speed=view.speed,
+                reasoning_effort=view.reasoning_effort,
+                review=view.review,
+                voice=view.voice,
+                interrupt_on_speech=view.interrupt_on_speech
+                if view.interrupt_on_speech is not None
+                else fallback,
+                tool_result_timeout_s=view.tool_result_timeout_s,
+                tool_continuation_timeout_s=view.tool_continuation_timeout_s,
+                turn_detection=view.turn_detection,
+                # Only the first update decides this, so a later view cannot undo it.
+                client_ends_turns=view.client_ends_turns
+                or (self._info is not None and self._info.client_ends_turns),
+                settings_revision=view.settings_revision,
+                truncation=view.truncation,
+                request_id=view.request_id,
+                response_metadata=view.response_metadata,
+                barge_in_opener=view.barge_in_opener,
+                empty_reply=view.empty_reply,
+                context_terms=view.context_terms,
+                custom_lexicon=view.custom_lexicon,
+                greeting=view.greeting,
+                silence_prompts=view.silence_prompts,
+            )
+            self._interruption_policies.record(
+                view.settings_revision, self._info.interrupt_on_speech
+            )
+            self._settle(echo, replace(payload, info=self._info))
+            return
+        if isinstance(payload, p.ItemDeleted):
+            pending = self._pending.get(echo or "")
+            if pending and pending.target != payload.item_id:
+                raise RimeStreamError("Deletion acknowledgment names another item")
+            self._settle(echo, payload)
+            return
+        if isinstance(payload, p.HistoryListed):
+            self._settle(echo, payload)
+            return
+        if isinstance(payload, p.ToolResultCreated):
+            pending = self._pending.get(echo or "")
+            if pending and pending.tool_output_digest is not None:
+                for response in self._responses.values():
+                    if (
+                        payload.call_id in response.calls
+                        and response.calls[payload.call_id] is None
+                    ):
+                        response.calls[payload.call_id] = pending.tool_output_digest
+                        response.changed.set()
+                self._prune_responses()
             self._settle(echo, payload)
             return
         if isinstance(payload, p.ItemCreated):
@@ -636,7 +1114,7 @@ class RealtimeSession:
                     self._settle(key, payload)
                     break
             return
-        if isinstance(payload, p.ItemTruncated):
+        if isinstance(payload, t.ItemTruncated):
             for key, pending in self._pending.items():
                 if (
                     pending.request.kind == "conversation.item.truncate"
@@ -644,6 +1122,12 @@ class RealtimeSession:
                     and payload.content_index == 0
                 ):
                     self._settle(key, payload)
+            self._publish(
+                payload,
+                event_id=event.event_id,
+                request_id=echo,
+                server_time_ms=event.server_time_ms,
+            )
             return
         if isinstance(payload, t.InputReady):
             self._ready_epoch += 1
@@ -656,27 +1140,45 @@ class RealtimeSession:
             self._latest = None
         elif isinstance(payload, t.ResponseStarted):
             ref = payload.response
-            if ref.response_id in self._responses:
+            if (
+                ref.response_id in self._responses
+                or ref.response_id in self._completed_response_ids
+            ):
                 raise RimeStreamError("Duplicate response.created")
+            if sum(self._protected(state) for state in self._responses.values()) >= _LIMIT:
+                raise RimeResourceLimitError("Too many protected realtime responses")
+            # Prism finishes a greeting or a reply that cannot be interrupted, so playback must
+            # not cut it. The request decides before any settings revision does.
+            pending = self._pending.get(echo or "")
+            if (payload.cause == "greeting" and not self._greeting_interruptible) or (
+                pending is not None and pending.interruptible is False
+            ):
+                self._response_on_speech[ref] = _OnSpeech.PROTECTED
+            elif self._interruption_policies.resolve(payload.settings_revision):
+                self._response_on_speech[ref] = _OnSpeech.CUT
+            else:
+                self._response_on_speech[ref] = _OnSpeech.PLAY_ON
             self._responses[ref.response_id] = _Response(ref)
             for state in self._responses.values():
                 state.changed.set()
             self._latest = ref.response_id
             self._ready_epoch += 1
-            while len(self._responses) > _LIMIT:
-                oldest = next(iter(self._responses.values()))
-                if not oldest.done.is_set():
-                    raise RimeResourceLimitError("Too many retained active responses")
-                self._responses.popitem(last=False)
+            self._prune_responses()
             self._ready.clear()
             self._settle(echo, payload)
         elif isinstance(payload, p.ResponseEnded):
-            state = self._responses[payload.response.response_id]
-            if state.done.is_set():
+            ended_state = self._responses.get(payload.response.response_id)
+            if ended_state is None:
+                if payload.response.response_id in self._completed_response_ids:
+                    return
+                raise RimeStreamError("Event refers to an unknown response")
+            if ended_state.done.is_set():
                 return
+            state = ended_state
             state.token = payload.drain_token
             state.done.set()
             state.changed.set()
+            self._prune_responses()
             for key, pending in self._pending.items():
                 if (
                     pending.request.kind == "response.cancel"
@@ -684,9 +1186,17 @@ class RealtimeSession:
                 ):
                     self._settle(key, payload)
             self._publish(
-                t.ResponseEnded(response=state.ref, status=payload.status, reason=payload.reason),
+                t.ResponseEnded(
+                    response=state.ref,
+                    status=payload.status,
+                    reason=payload.reason,
+                    settings_revision=payload.settings_revision,
+                    truncation=payload.truncation,
+                    usage=payload.usage,
+                ),
                 event_id=event.event_id,
                 request_id=echo,
+                server_time_ms=event.server_time_ms,
             )
             return
         elif isinstance(payload, t.ToolCall):
@@ -698,7 +1208,15 @@ class RealtimeSession:
                 raise RimeStreamError("Tool call ID reused by another response")
             if len(state.calls) >= 128:
                 raise RimeResourceLimitError("Too many tool calls in one response")
+            if (
+                not self._protected(state)
+                and sum(self._protected(item) for item in self._responses.values()) >= _LIMIT
+            ):
+                raise RimeResourceLimitError("Too many protected realtime responses")
             state.calls[call_id] = None
+            self._prune_responses()
+        elif isinstance(payload, t.InputCommitted):
+            self._settle(self._pending_commit(), payload)
         elif isinstance(payload, t.MessageStarted):
             state = self._responses[payload.output.response.response_id]
             if len(state.outputs) >= 128:
@@ -713,6 +1231,9 @@ class RealtimeSession:
             if fault.code in _NOT_READY:
                 self._ready.clear()
             self._reject(fault.request_id, error)
+            if fault.code == "pending_speech_overflow" and fault.request_id is None:
+                # Prism refuses a commit over its pending audio budget without naming it.
+                self._reject(self._pending_commit(), error)
             if fault.code == "typed_turn_superseded":
                 for key, pending in self._pending.items():
                     if pending.item_id == fault.item_id and fault.item_id:
@@ -720,14 +1241,17 @@ class RealtimeSession:
             if fault.scope == "session":
                 self._fail(error)
                 return
-        self._publish(payload, event_id=event.event_id, request_id=echo)
+        self._publish(
+            payload, event_id=event.event_id, request_id=echo, server_time_ms=event.server_time_ms
+        )
 
     def _publish(
         self,
-        payload: t.InputEvent | t.ResponseEvent | t.FaultEvent,
+        payload: t.InputEvent | t.ResponseEvent | t.ItemTruncated | t.FaultEvent,
         *,
         event_id: str = "",
         request_id: str | None = None,
+        server_time_ms: int | None = None,
     ) -> None:
         try:
             self._queue.put_nowait(
@@ -736,6 +1260,7 @@ class RealtimeSession:
                     event_id=event_id,
                     request_id=request_id,
                     payload=payload,
+                    server_time_ms=server_time_ms,
                 )
             )
         except asyncio.QueueFull:
@@ -760,8 +1285,15 @@ class RealtimeSession:
         try:
             await self._socket.close()
         finally:
+            for state in self._responses.values():
+                state.holds = 0
+            self._responses.clear()
+            self._completed_response_ids.clear()
+            self._response_on_speech.clear()
             self._reader.cancel()
             await asyncio.gather(self._reader, return_exceptions=True)
+            if self._reviews is not None:
+                await self._reviews.close()
             tasks = list(self._tasks)
             for task in tasks:
                 task.cancel()

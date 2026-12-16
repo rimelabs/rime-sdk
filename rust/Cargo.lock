@@ -1281,13 +1281,14 @@ dependencies = [
 
 [[package]]
 name = "rimelabs-sdk"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.22"
 dependencies = [
  "base64",
  "bytes",
  "futures-core",
  "futures-util",
  "hex",
+ "httpdate",
  "jsonschema",
  "rimelabs-api",
  "serde_json",

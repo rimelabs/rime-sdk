@@ -8,13 +8,21 @@ import {
 import { cancellation, scope } from "./async.js";
 import { RealtimeSession } from "./session.js";
 import { RealtimeConnection } from "./transport.js";
-import type {
-  RealtimeConnectOptions,
-  RealtimeTimeouts,
-  JsonValue,
-  PrismFiller,
-} from "./types.js";
-import type { SessionSettings } from "./protocol.js";
+import type { RealtimeConnectOptions, RealtimeTimeouts } from "./types.js";
+import {
+  addedLineSetting,
+  contextTermsSetting,
+  customLexiconSetting,
+  toolSettings,
+  turnSettings,
+  reasoningSettings,
+  speechSpeed,
+  reviewSettings,
+  greetingSettings,
+  silencePromptSettings,
+} from "./settings.js";
+import { responseMetadata, truncationSettings } from "./protocol.js";
+import type { SessionSettings, TurnSettings } from "./protocol.js";
 
 const DEFAULT_ENDPOINT = "wss://prism.api.rime.ai/v1/realtime";
 
@@ -64,62 +72,6 @@ function timeouts(options: RealtimeTimeouts = {}): Required<RealtimeTimeouts> {
   return result;
 }
 
-/** Reject values that JSON.stringify would silently drop or change. */
-function copyJson(value: unknown): JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean")
-    return value;
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (Array.isArray(value)) return Array.from(value, copyJson);
-  if (
-    value &&
-    typeof value === "object" &&
-    [Object.prototype, null].includes(Object.getPrototypeOf(value))
-  )
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, copyJson(item)]),
-    );
-  throw new RimeInputError("Tool schemas must contain finite JSON values");
-}
-
-function fillerSettings(value: PrismFiller): PrismFiller {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new RimeInputError("prismFiller must be a filler object");
-  const kind = value.type;
-  if (!["none", "text", "auto"].includes(kind))
-    throw new RimeInputError("Prism filler type must be none, text, or auto");
-  const field =
-    kind === "text" ? "text" : kind === "auto" ? "instructions" : null;
-  if (
-    Object.entries(value).some(
-      ([key, item]) => item !== undefined && key !== "type" && key !== field,
-    )
-  )
-    throw new RimeInputError(
-      "Prism filler has fields not allowed for its type",
-    );
-  const text = field === null ? undefined : value[field];
-  if (kind === "text" || text !== undefined) {
-    // Rust str::trim uses Unicode White_Space, which differs from JS trim.
-    if (
-      typeof text !== "string" ||
-      !/\P{White_Space}/u.test(text) ||
-      [...text].length > 500
-    )
-      throw new RimeInputError(
-        "Prism filler text must be nonblank and at most 500 characters",
-      );
-    // Unicode mode matches lone surrogates but preserves valid UTF-16 pairs.
-    if (/[\uD800-\uDFFF]/u.test(text))
-      throw new RimeInputError("Prism filler text must be valid UTF-8");
-  }
-  if (kind === "text") return { type: "text", text: text as string };
-  if (kind === "auto")
-    return text === undefined
-      ? { type: "auto" }
-      : { type: "auto", instructions: text };
-  return { type: "none" };
-}
-
 export class Realtime {
   private readonly sessions = new Set<RealtimeSession>();
   private readonly opening = new Map<
@@ -146,80 +98,67 @@ export class Realtime {
       typeof options.interruptOnSpeech !== "boolean"
     )
       throw new RimeInputError("interruptOnSpeech must be a boolean");
-    const names = new Set<string>();
+    const detection: TurnSettings = {
+      interrupt_response: options.interruptOnSpeech ?? true,
+    };
     const settings: SessionSettings = {
       modalities: ["text", "audio"],
       input_audio_format: "pcm16",
-      turn_detection: { interrupt_response: options.interruptOnSpeech ?? true },
-      tools: (options.tools ?? []).map((tool) => {
-        if (
-          typeof tool.name !== "string" ||
-          !tool.name.trim() ||
-          names.has(tool.name)
-        )
-          throw new RimeInputError("Tool names must be nonblank and unique");
-        names.add(tool.name);
-        if (
-          !tool.parameters ||
-          Array.isArray(tool.parameters) ||
-          typeof tool.parameters !== "object" ||
-          (tool.description !== undefined &&
-            typeof tool.description !== "string")
-        )
-          throw new RimeInputError(
-            "Tool parameters must be a JSON object and description must be a string",
-          );
-        let parameters: JsonValue;
-        try {
-          parameters = copyJson(tool.parameters);
-        } catch {
-          throw new RimeInputError(
-            "Tool schemas must contain finite JSON values",
-          );
-        }
-        if (
-          parameters === null ||
-          typeof parameters !== "object" ||
-          Array.isArray(parameters)
-        )
-          throw new RimeInputError("Tool parameters must be an object");
-        return {
-          type: "function",
-          ...(tool.prismFiller === undefined
-            ? {}
-            : { prism_filler: fillerSettings(tool.prismFiller) }),
-          function: {
-            name: tool.name,
-            description: tool.description ?? "",
-            parameters,
-          },
-        };
-      }),
+      turn_detection: detection,
+      tools: toolSettings(options.tools ?? []),
     };
-    if (options.turnDetection !== undefined) {
-      const detection = options.turnDetection;
+    if (options.contextTerms !== undefined)
+      settings.context_terms = contextTermsSetting(options.contextTerms);
+    if (options.customLexicon !== undefined)
+      settings.custom_lexicon = customLexiconSetting(options.customLexicon);
+    if (options.bargeInOpener !== undefined)
+      settings.barge_in_opener = addedLineSetting(
+        options.bargeInOpener,
+        "bargeInOpener",
+      );
+    if (options.emptyReply !== undefined)
+      settings.empty_reply = addedLineSetting(options.emptyReply, "emptyReply");
+    if (options.truncation !== undefined)
+      settings.truncation = truncationSettings(options.truncation);
+    if (options.speed !== undefined)
+      settings.speed = speechSpeed(options.speed);
+    if (options.reasoningEffort !== undefined)
+      settings.reasoning = reasoningSettings(options.reasoningEffort);
+    if (options.review !== undefined)
+      settings.prism_review = reviewSettings(options.review);
+    if (options.greeting !== undefined)
+      settings.greeting = greetingSettings(options.greeting);
+    if (options.silencePrompts !== undefined)
+      settings.silence_prompts = silencePromptSettings(options.silencePrompts);
+    if (options.turnDetection !== undefined)
+      Object.assign(detection, turnSettings(options.turnDetection, true));
+    if (
+      options.clientEndsTurns !== undefined &&
+      typeof options.clientEndsTurns !== "boolean"
+    )
+      throw new RimeInputError("clientEndsTurns must be a boolean");
+    if (options.clientEndsTurns) {
       if (
-        !detection ||
-        typeof detection !== "object" ||
-        Array.isArray(detection)
+        options.turnDetection !== undefined ||
+        options.interruptOnSpeech === false
       )
-        throw new RimeInputError("turnDetection must be an object");
-      if (detection.eagerness !== undefined) {
-        if (!["low", "medium", "high", "auto"].includes(detection.eagerness))
-          throw new RimeInputError(
-            "Turn eagerness must be low, medium, high, or auto",
-          );
-        settings.turn_detection.eagerness = detection.eagerness;
-      }
-      if (detection.endOfTurnTimeoutMs !== undefined) {
-        const value = detection.endOfTurnTimeoutMs;
-        if (!Number.isInteger(value) || value < 1000 || value > 10000)
-          throw new RimeInputError(
-            "End-of-turn timeout must be an integer from 1000 to 10000 ms",
-          );
-        settings.turn_detection.prism_end_of_turn_timeout_ms = value;
-      }
+        throw new RimeInputError(
+          "Turn settings do not apply with clientEndsTurns",
+        );
+      settings.turn_detection = null;
     }
+    if (options.responseMetadata != null)
+      settings.prism_response_metadata = responseMetadata(
+        options.responseMetadata,
+      );
+    const requestId = options.requestId ?? undefined;
+    if (
+      requestId !== undefined &&
+      (typeof requestId !== "string" ||
+        !requestId.trim() ||
+        !/^[\x20-\x7e]+$/.test(requestId))
+    )
+      throw new RimeInputError("requestId must be nonblank printable ASCII");
     for (const name of ["voice", "instructions"] as const) {
       const value = options[name];
       if (value !== undefined && value !== null) {
@@ -240,12 +179,16 @@ export class Realtime {
           socket = new RealtimeConnection(
             address,
             this.credentials.realtimeAuthorization(),
+            requestId,
           );
         } catch {
           throw new RimeUnavailableError("Realtime handshake failed");
         }
-        session = new RealtimeSession(socket, limits, () =>
-          this.sessions.delete(session!),
+        session = new RealtimeSession(
+          socket,
+          limits,
+          () => this.sessions.delete(session!),
+          options.review,
         );
         this.sessions.add(session);
         await abortable(

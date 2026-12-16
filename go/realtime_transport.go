@@ -2,8 +2,14 @@ package rime
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -24,21 +30,114 @@ type rtWritten struct {
 	skipped bool
 }
 
-func rtDial(ctx context.Context, address, key string) (*websocket.Conn, error) {
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	c, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Authorization": []string{"Bearer " + key}}, CompressionMode: websocket.CompressionDisabled})
+func rtDial(ctx context.Context, address, key, requestID string, transport http.RoundTripper) (*websocket.Conn, error) {
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	header := http.Header{"Authorization": []string{"Bearer " + key}}
+	if requestID != "" {
+		header.Set("x-request-id", requestID)
+	}
+	c, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: client, HTTPHeader: header, CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, operationError(context.Cause(ctx), "")
 		}
-		kind := ErrUnavailable
-		if response != nil && (response.StatusCode == 401 || response.StatusCode == 403) {
-			kind = ErrAuthentication
+		if response != nil {
+			return nil, rtHandshakeError(response)
 		}
-		return nil, failure(kind, "realtime handshake failed")
+		return nil, failure(ErrUnavailable, "realtime handshake failed")
 	}
 	c.SetReadLimit(1024 * 1024)
 	return c, nil
+}
+
+func rtHandshakeError(response *http.Response) *Error {
+	kind, reason := ErrUnavailable, "realtime endpoint rejected the connection"
+	switch response.StatusCode {
+	case 401:
+		kind, reason = ErrAuthentication, "realtime endpoint rejected credentials"
+	case 402:
+		kind, reason = ErrBilling, "realtime access requires available credits"
+	case 403:
+		kind, reason = ErrPermission, "realtime access is not permitted"
+	case 429:
+		kind, reason = ErrResourceLimit, "realtime connection or rate limit reached"
+	case 503:
+		reason = "realtime endpoint is unavailable"
+	}
+	message := fmt.Sprintf("%s (HTTP %d)", reason, response.StatusCode)
+	serverKind := response.Header.Get("x-rime-error-kind")
+	if response.Body != nil {
+		defer response.Body.Close()
+		// websocket.Dial returns at most 1024 bytes after a bounded body read.
+		body, err := io.ReadAll(io.LimitReader(response.Body, 1024))
+		if err == nil && len(body) < 1024 && utf8.Valid(body) {
+			detail := strings.TrimSpace(string(body))
+			if strings.HasPrefix(detail, "{") || strings.HasPrefix(detail, "[") {
+				var envelope struct {
+					Error struct {
+						Message string          `json:"message"`
+						Kind    json.RawMessage `json:"kind"`
+					} `json:"error"`
+				}
+				if json.Unmarshal(body, &envelope) == nil {
+					detail = envelope.Error.Message
+					var bodyKind string
+					if json.Unmarshal(envelope.Error.Kind, &bodyKind) == nil && bodyKind != "" {
+						serverKind = bodyKind
+					}
+				} else {
+					detail = ""
+				}
+			}
+			invalid := strings.ContainsFunc(detail, func(c rune) bool {
+				return c < 32 && c != '\r' && c != '\n' && c != '\t'
+			})
+			if !invalid && !strings.HasPrefix(strings.TrimSpace(detail), "<") {
+				detail = strings.Join(strings.Fields(detail), " ")
+				if detail != "" {
+					message += ": " + detail
+				}
+			}
+		}
+	}
+	return &Error{Kind: kind, Message: message, RequestID: response.Header.Get("x-request-id"), Cause: &connectionError{
+		serverKind: serverKind, statusCode: &response.StatusCode, retryAfter: rtRetryAfter(response.Header.Values("Retry-After")),
+	}}
+}
+
+func rtRetryAfter(values []string) *time.Duration {
+	if len(values) != 1 || len(values[0]) > 256 {
+		return nil
+	}
+	value := strings.TrimSpace(values[0])
+	var delay time.Duration
+	if value != "" && !strings.ContainsFunc(value, func(c rune) bool { return c < '0' || c > '9' }) {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > uint64((1<<63-1)/time.Second) {
+			return nil
+		}
+		delay = time.Duration(seconds) * time.Second
+	} else {
+		date, err := http.ParseTime(value)
+		if err != nil {
+			return nil
+		}
+		now := time.Now()
+		if date.After(now.Add(time.Duration(1<<63 - 1))) {
+			return nil
+		}
+		delay = max(0, date.Sub(now))
+	}
+	return &delay
+}
+
+func rtStreamError(message string, cause error) *Error {
+	err := failure(ErrStream, message)
+	code := int(websocket.CloseStatus(cause))
+	if code >= 1000 && code != 1005 && code != 1006 {
+		err.Cause = &connectionError{closeCode: &code}
+	}
+	return err
 }
 func rtReadLoop(ctx context.Context, c *websocket.Conn, out chan<- rtRead) {
 	for {
@@ -50,7 +149,7 @@ func rtReadLoop(ctx context.Context, c *websocket.Conn, out chan<- rtRead) {
 			if ctx.Err() != nil {
 				e = operationError(context.Cause(ctx), "")
 			} else {
-				e = failure(ErrStream, "invalid event or lost realtime connection")
+				e = rtStreamError("invalid event or lost realtime connection", e)
 			}
 		}
 		select {
@@ -100,7 +199,7 @@ func rtWriteFrames(ctx context.Context, job rtWrite, budget time.Duration, write
 	}
 	for _, frame := range job.frames {
 		if err := write(writeCtx, frame); err != nil {
-			result.err = failure(ErrStream, "realtime write failed; outcome unknown")
+			result.err = rtStreamError("realtime write failed; outcome unknown", err)
 			break
 		}
 		if job.audio && job.caller.Err() != nil {

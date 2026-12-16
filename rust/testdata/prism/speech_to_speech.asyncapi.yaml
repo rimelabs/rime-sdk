@@ -13,12 +13,28 @@ channels:
       ws:
         method: GET
     messages:
+      reviewResult:
+        $ref: '#/components/messages/reviewResult'
+      reviewRequested:
+        $ref: '#/components/messages/reviewRequested'
+      conversationItemDeleted:
+        $ref: '#/components/messages/conversationItemDeleted'
+      conversation:
+        $ref: '#/components/messages/conversation'
+      conversationItemDelete:
+        $ref: '#/components/messages/conversationItemDelete'
+      conversationGet:
+        $ref: '#/components/messages/conversationGet'
       sessionUpdate:
         $ref: '#/components/messages/sessionUpdate'
       inputAudioBufferAppend:
         $ref: '#/components/messages/inputAudioBufferAppend'
       inputAudioBufferClear:
         $ref: '#/components/messages/inputAudioBufferClear'
+      inputAudioBufferCommit:
+        $ref: '#/components/messages/inputAudioBufferCommit'
+      inputAudioBufferStart:
+        $ref: '#/components/messages/inputAudioBufferStart'
       conversationItemCreate:
         $ref: '#/components/messages/conversationItemCreate'
       responseCreate:
@@ -88,9 +104,14 @@ operations:
     channel:
       $ref: '#/channels/realtime'
     messages:
+      - $ref: '#/channels/realtime/messages/reviewResult'
       - $ref: '#/channels/realtime/messages/sessionUpdate'
+      - $ref: '#/channels/realtime/messages/conversationItemDelete'
+      - $ref: '#/channels/realtime/messages/conversationGet'
       - $ref: '#/channels/realtime/messages/inputAudioBufferAppend'
       - $ref: '#/channels/realtime/messages/inputAudioBufferClear'
+      - $ref: '#/channels/realtime/messages/inputAudioBufferCommit'
+      - $ref: '#/channels/realtime/messages/inputAudioBufferStart'
       - $ref: '#/channels/realtime/messages/conversationItemCreate'
       - $ref: '#/channels/realtime/messages/responseCreate'
       - $ref: '#/channels/realtime/messages/responseCancel'
@@ -102,7 +123,10 @@ operations:
     channel:
       $ref: '#/channels/realtime'
     messages:
+      - $ref: '#/channels/realtime/messages/reviewRequested'
       - $ref: '#/channels/realtime/messages/sessionCreated'
+      - $ref: '#/channels/realtime/messages/conversationItemDeleted'
+      - $ref: '#/channels/realtime/messages/conversation'
       - $ref: '#/channels/realtime/messages/sessionUpdated'
       - $ref: '#/channels/realtime/messages/sessionIdleTimeout'
       - $ref: '#/channels/realtime/messages/typedInputReady'
@@ -129,6 +153,14 @@ operations:
 
 components:
   messages:
+    reviewResult:
+      name: prism.review.result
+      payload:
+        $ref: '#/components/schemas/reviewResultEvent'
+    reviewRequested:
+      name: prism.review.requested
+      payload:
+        $ref: '#/components/schemas/reviewRequestedEvent'
     sessionUpdate:
       name: session.update
       title: Initialize the session
@@ -144,6 +176,16 @@ components:
       title: Clear microphone input
       payload:
         $ref: '#/components/schemas/inputAudioBufferClearEvent'
+    inputAudioBufferCommit:
+      name: input_audio_buffer.commit
+      title: Commit microphone input
+      payload:
+        $ref: '#/components/schemas/inputAudioBufferCommitEvent'
+    inputAudioBufferStart:
+      name: prism.input_audio_buffer.start
+      title: User speech started, by the client
+      payload:
+        $ref: '#/components/schemas/inputAudioBufferStartEvent'
     conversationItemCreate:
       name: conversation.item.create
       title: Add a conversation item
@@ -296,6 +338,26 @@ components:
       payload:
         $ref: '#/components/schemas/errorEvent'
 
+    conversationGet:
+      name: prism.conversation.get
+      payload:
+        $ref: '#/components/schemas/conversationGetEvent'
+
+    conversationItemDelete:
+      name: conversation.item.delete
+      payload:
+        $ref: '#/components/schemas/conversationItemDeleteEvent'
+
+    conversation:
+      name: prism.conversation
+      payload:
+        $ref: '#/components/schemas/conversationEvent'
+
+    conversationItemDeleted:
+      name: conversation.item.deleted
+      payload:
+        $ref: '#/components/schemas/conversationItemDeletedEvent'
+
   schemas:
     clientEventId:
       type: string
@@ -303,10 +365,16 @@ components:
       type: string
     serverEvent:
       type: object
-      required: [event_id]
+      required:
+      - event_id
       properties:
         event_id:
           type: string
+        server_time_ms:
+          type: integer
+          minimum: 0
+          x-format: timestamp
+
     modality:
       oneOf:
         - const: text
@@ -382,7 +450,7 @@ components:
                 type:
                   const: auto
                 instructions:
-                  $ref: '#/components/schemas/fillerText'
+                  $ref: '#/components/schemas/lineText'
             - type: object
               required: [type, text]
               additionalProperties: false
@@ -390,7 +458,7 @@ components:
                 type:
                   const: text
                 text:
-                  $ref: '#/components/schemas/fillerText'
+                  $ref: '#/components/schemas/lineText'
             - type: object
               required: [type]
               additionalProperties: false
@@ -398,12 +466,39 @@ components:
                 type:
                   const: none
 
-    fillerText:
+    nonBlankText:
       type: string
       minLength: 1
-      maxLength: 500
       # Match Rust Unicode White_Space across Python and JavaScript validators.
       pattern: '[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
+
+    lineText:
+      allOf:
+      - $ref: '#/components/schemas/nonBlankText'
+      maxLength: 500
+
+    addedLineSetting:
+      oneOf:
+        - type: object
+          required: [type]
+          additionalProperties: false
+          properties:
+            type:
+              const: auto
+        - type: object
+          required: [type, text]
+          additionalProperties: false
+          properties:
+            type:
+              const: text
+            text:
+              $ref: '#/components/schemas/lineText'
+        - type: object
+          required: [type]
+          additionalProperties: false
+          properties:
+            type:
+              const: none
 
     turnDetection:
       type: object
@@ -414,13 +509,40 @@ components:
           default: true
         eagerness:
           type: string
-          enum: [low, medium, high, auto]
+          enum:
+          - low
+          - medium
+          - high
+          - auto
           default: auto
         prism_end_of_turn_timeout_ms:
           type: integer
           minimum: 1000
           maximum: 10000
           default: 5000
+        interrupt_min_words:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 1
+        interrupt_phrases:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+          default: []
+        acknowledgment_phrases:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+          default: []
+        end_of_turn_min_silence_ms:
+          type: integer
+          minimum: 0
+          maximum: 5000
+          default: 0
+
     turnDetectionView:
       allOf:
         - $ref: '#/components/schemas/turnDetection'
@@ -433,8 +555,10 @@ components:
       properties:
         modalities:
           allOf:
-            - $ref: '#/components/schemas/clientModalities'
-          default: [text, audio]
+          - $ref: '#/components/schemas/clientModalities'
+          default:
+          - text
+          - audio
         voice:
           type: string
         instructions:
@@ -445,36 +569,195 @@ components:
           default: []
           items:
             $ref: '#/components/schemas/tool'
+        context_terms:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/nonBlankText'
+        custom_lexicon:
+          type: array
+          maxItems: 500
+          default: []
+          items:
+            $ref: '#/components/schemas/pronunciationEntry'
+        barge_in_opener:
+          $ref: '#/components/schemas/addedLineSetting'
+        empty_reply:
+          $ref: '#/components/schemas/addedLineSetting'
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
           $ref: '#/components/schemas/audioFormat'
         turn_detection:
-          allOf:
-            - $ref: '#/components/schemas/turnDetection'
+          oneOf:
+          - $ref: '#/components/schemas/turnDetection'
+          - type: 'null'
         prism_client_caps:
           type: array
           uniqueItems: true
           items:
             $ref: '#/components/schemas/clientCapability'
+        truncation:
+          $ref: '#/components/schemas/truncation'
+        prism_response_metadata:
+          $ref: '#/components/schemas/labels'
+        speed:
+          type: number
+          minimum: 0.85
+          maximum: 1.3
+          default: 1
+        reasoning:
+          $ref: '#/components/schemas/reasoning'
+        prism_review:
+          allOf:
+          - $ref: '#/components/schemas/reviewSettings'
+        greeting:
+          $ref: '#/components/schemas/greetingSettings'
+        silence_prompts:
+          oneOf:
+          - $ref: '#/components/schemas/silencePromptSettings'
+          - type: 'null'
+
+    spokenText:
+      type: string
+      minLength: 1
+      pattern: '\S'
+
+    spokenLine:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [text]
+          properties:
+            text:
+              $ref: '#/components/schemas/spokenText'
+        - type: object
+          additionalProperties: false
+          required: [instruction]
+          properties:
+            instruction:
+              $ref: '#/components/schemas/spokenText'
+
+    greetingSettings:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [text]
+          properties:
+            text:
+              $ref: '#/components/schemas/spokenText'
+            interruptible:
+              type: boolean
+              default: true
+        - type: object
+          additionalProperties: false
+          required: [instruction]
+          properties:
+            instruction:
+              $ref: '#/components/schemas/spokenText'
+            interruptible:
+              type: boolean
+              default: true
+
+    silencePromptSettings:
+      type: object
+      additionalProperties: false
+      required: [after_ms, prompts]
+      properties:
+        after_ms:
+          type: integer
+          minimum: 5000
+          maximum: 60000
+        prompts:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/spokenLine'
+        then:
+          enum: [wait, end]
+          default: wait
+
+    pronunciationEntry:
+      type: object
+      additionalProperties: false
+      required:
+      - spelling
+      - pronunciation
+      properties:
+        spelling:
+          $ref: '#/components/schemas/nonBlankText'
+        pronunciation:
+          type: string
+
+    reasoning:
+      type: object
+      additionalProperties: false
+      properties:
+        effort:
+          $ref: '#/components/schemas/reasoningEffort'
+
+    reasoningEffort:
+      enum: [none, low, medium, max]
+      default: none
+
+    truncation:
+      oneOf:
+        - enum: [auto, disabled]
+        - type: object
+          additionalProperties: false
+          required: [type, retention_ratio]
+          properties:
+            type:
+              const: retention_ratio
+            retention_ratio:
+              type: number
+              exclusiveMinimum: 0
+              maximum: 1
+
+    labels:
+      type: object
+      maxProperties: 16
+      propertyNames:
+        maxLength: 64
+        not:
+          pattern: '^prism_'
+      additionalProperties:
+        type: string
+        maxLength: 512
 
     sessionView:
       type: object
       required:
-        - id
-        - object
-        - model
-        - modalities
-        - instructions
-        - tools
-        - tool_choice
-        - input_audio_format
-        - turn_detection
-        - prism_effective_interrupt_response
-        - prism_tool_waits
+      - id
+      - object
+      - model
+      - modalities
+      - instructions
+      - tools
+      - tool_choice
+      - input_audio_format
+      - turn_detection
+      - prism_effective_interrupt_response
+      - prism_tool_waits
       properties:
+        prism_settings_revision:
+          type: integer
+          minimum: 0
         id:
           type: string
+        request_id:
+          type: string
+        truncation:
+          $ref: '#/components/schemas/truncation'
+        reasoning:
+          type: object
+          required: [effort]
+          properties:
+            effort:
+              $ref: '#/components/schemas/reasoningEffort'
+        prism_response_metadata:
+          $ref: '#/components/schemas/labels'
         object:
           const: realtime.session
         model:
@@ -489,33 +772,68 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/tool'
+        context_terms:
+          type: array
+          items:
+            type: string
+        custom_lexicon:
+          type: array
+          items:
+            $ref: '#/components/schemas/pronunciationEntry'
+        barge_in_opener:
+          $ref: '#/components/schemas/addedLineSetting'
+        empty_reply:
+          $ref: '#/components/schemas/addedLineSetting'
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
           $ref: '#/components/schemas/audioFormat'
         turn_detection:
-          $ref: '#/components/schemas/turnDetectionView'
+          oneOf:
+            - $ref: '#/components/schemas/turnDetectionView'
+            - type: 'null'
         prism_effective_interrupt_response:
           type: boolean
         prism_tool_waits:
           type: object
-          required: [result_timeout_s, continuation_timeout_s]
+          required:
+          - result_timeout_s
+          - continuation_timeout_s
           properties:
             result_timeout_s:
               oneOf:
-                - type: number
-                  exclusiveMinimum: 0
-                - type: 'null'
+              - type: number
+                exclusiveMinimum: 0
+              - type: 'null'
             continuation_timeout_s:
               oneOf:
-                - type: number
-                  exclusiveMinimum: 0
-                - type: 'null'
+              - type: number
+                exclusiveMinimum: 0
+              - type: 'null'
+        speed:
+          type: number
+        prism_review:
+          allOf:
+          - $ref: '#/components/schemas/reviewSettings'
+          - type: object
+            required:
+            - timeout_ms
+            - on_timeout
+        greeting:
+          $ref: '#/components/schemas/greetingSettings'
+        silence_prompts:
+          allOf:
+          - $ref: '#/components/schemas/silencePromptSettings'
+          - type: object
+            required: [then]
+        version:
+          type: string
 
     messageRole:
       oneOf:
         - const: user
         - const: assistant
+        - const: system
     messageContentPart:
       type: object
       additionalProperties: false
@@ -532,6 +850,8 @@ components:
       additionalProperties: false
       required: [type, role]
       properties:
+        id:
+          $ref: '#/components/schemas/clientItemId'
         type:
           const: message
         role:
@@ -548,6 +868,8 @@ components:
       additionalProperties: false
       required: [type, call_id]
       properties:
+        id:
+          $ref: '#/components/schemas/clientItemId'
         type:
           const: function_call_output
         call_id:
@@ -560,6 +882,8 @@ components:
         - const: user_text
         - const: tool_continuation
         - const: proactive
+        - const: greeting
+        - const: silence_prompt
 
     requestMetadata:
       type: object
@@ -578,6 +902,8 @@ components:
           type: string
         prism_call_id:
           type: string
+        prism_instruction_item_id:
+          type: string
         prism_drain_token:
           type: string
     typedTurnRequest:
@@ -588,7 +914,6 @@ components:
         prism_input_text:
           type: string
           minLength: 1
-          maxLength: 4000
           pattern: '\S'
         metadata:
           allOf:
@@ -625,10 +950,15 @@ components:
           properties:
             prism_cause:
               const: proactive
+        say:
+          type: string
+          minLength: 1
+          pattern: '\S'
+        interruptible:
+          type: boolean
         prism_instruction:
           type: string
           minLength: 1
-          maxLength: 4000
           pattern: '\S'
         prism_call_id:
           type: string
@@ -701,15 +1031,25 @@ components:
     responseEndReason:
       oneOf:
         - const: stop
+        - const: max_output_tokens
+        - const: audio_cut
         - const: client_cancelled
         - const: turn_detected
         - const: disconnected
         - const: turn_failed
         - const: response_timeout
+        - const: review_stopped
+        - const: review_timeout
     responseView:
       type: object
       required: [id, object, status, output, usage]
       properties:
+        prism_truncation:
+          allOf:
+            - $ref: '#/components/schemas/responseTruncation'
+        prism_settings_revision:
+          type: integer
+          minimum: 0
         id:
           type: string
         object:
@@ -738,8 +1078,42 @@ components:
             $ref: '#/components/schemas/outputItem'
         metadata:
           $ref: '#/components/schemas/responseMetadata'
+        prism_input_item_ids:
+          type: array
+          items:
+            type: string
         usage:
-          type: 'null'
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/usage'
+
+    responseTruncation:
+      type: object
+      additionalProperties: false
+      required: [items_left_out]
+      properties:
+        items_left_out:
+          type: integer
+          minimum: 1
+        first_kept_item_id:
+          type: string
+
+    usage:
+      type: object
+      required: [input_tokens, output_tokens, total_tokens, context_window]
+      properties:
+        input_tokens:
+          type: integer
+          minimum: 0
+        output_tokens:
+          type: integer
+          minimum: 0
+        total_tokens:
+          type: integer
+          minimum: 0
+        context_window:
+          type: integer
+          minimum: 0
 
     errorType:
       oneOf:
@@ -752,6 +1126,7 @@ components:
         - const: utterance
         - const: response
         - const: tool_roundtrip
+        - const: review
         - const: session
     errorCode:
       oneOf:
@@ -761,10 +1136,13 @@ components:
         - const: invalid_session
         - const: unsupported_modality
         - const: session_not_initialized
+        - const: session_setting_fixed
         - const: session_already_initialized
         - const: voice_required
         - const: invalid_voice
         - const: item_not_found
+        - const: item_id_in_use
+        - const: call_id_in_use
         - const: invalid_content_index
         - const: truncate_not_current
         - const: response_cancel_not_active
@@ -787,13 +1165,19 @@ components:
         - const: response_superseded
         - const: pending_speech_overflow
         - const: deferred_capture_overflow
+        - const: input_audio_buffer_commit_empty
+        - const: input_audio_buffer_start_unavailable
+        - const: conversation_already_has_active_response
         - const: capacity_exceeded
         - const: unavailable
         - const: invalid_request
+        - const: context_length_exceeded
         - const: response_timeout
         - const: turn_failed
         - const: no_audio
         - const: voice_activity_detection_failed
+        - const: review_not_found
+        - const: review_timeout
     errorOwner:
       oneOf:
         - type: object
@@ -830,6 +1214,15 @@ components:
               type: array
               items:
                 type: string
+        - type: object
+          required: [kind, response_id, review_id]
+          properties:
+            kind:
+              const: review
+            response_id:
+              type: string
+            review_id:
+              type: string
         - type: object
           required: [kind]
           properties:
@@ -902,6 +1295,24 @@ components:
           const: input_audio_buffer.clear
         event_id:
           $ref: '#/components/schemas/clientEventId'
+    inputAudioBufferCommitEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: input_audio_buffer.commit
+        event_id:
+          $ref: '#/components/schemas/clientEventId'
+    inputAudioBufferStartEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: prism.input_audio_buffer.start
+        event_id:
+          $ref: '#/components/schemas/clientEventId'
 
     conversationItemCreateEvent:
       type: object
@@ -913,9 +1324,24 @@ components:
         event_id:
           $ref: '#/components/schemas/clientEventId'
         item:
+          description: >-
+            The item; any other `type` is refused with
+            `invalid_client_event`.
           oneOf:
             - $ref: '#/components/schemas/inputMessage'
             - $ref: '#/components/schemas/functionResult'
+            - $ref: '#/components/schemas/functionCall'
+        previous_item_id:
+          type: string
+          minLength: 1
+          description: >-
+            Where the item goes: after the item with this id, deleted or not,
+            and after the whole turn it belongs to (the user's words, the
+            reply to them, its calls and their results), or first for
+            "root". Without it the item goes at the end. An id that names no
+            item of the conversation is refused with `item_not_found`. Not
+            taken with a tool's result, which goes after its call:
+            `invalid_client_event`, `param` "previous_item_id".
 
     responseCreateEvent:
       type: object
@@ -931,6 +1357,13 @@ components:
             - $ref: '#/components/schemas/typedTurnRequest'
             - $ref: '#/components/schemas/toolContinuationRequest'
             - $ref: '#/components/schemas/nudgeRequest'
+            - type: object
+              additionalProperties: false
+              properties:
+                metadata:
+                  $ref: '#/components/schemas/labels'
+                instructions:
+                  type: 'null'
         metadata:
           allOf:
             - $ref: '#/components/schemas/requestMetadata'
@@ -1040,7 +1473,7 @@ components:
             type:
               const: session.idle_timeout
             reason:
-              const: idle_timeout
+              enum: [idle_timeout, silence_prompts]
             idle_timeout_s:
               type: number
               minimum: 1
@@ -1093,9 +1526,13 @@ components:
               minimum: 0
             prism_end_reason:
               $ref: '#/components/schemas/speechEndReason'
+            end_of_turn_min_silence_ms:
+              type: integer
+              minimum: 0
+              maximum: 5000
     speechEndReason:
       type: string
-      enum: [semantic, timeout, silence, max_duration, detector_changed]
+      enum: [semantic, timeout, silence, max_duration, detector_changed, client_commit]
     inputAudioBufferCommittedEvent:
       allOf:
         - $ref: '#/components/schemas/serverEvent'
@@ -1304,17 +1741,34 @@ components:
                       const: message
                     id:
                       type: string
+                      minLength: 1
                     role:
                       oneOf:
                         - const: user
                         - const: assistant
+                        - const: system
+                - type: object
+                  required: [type, id, call_id]
+                  properties:
+                    type:
+                      const: function_call
+                    id:
+                      type: string
+                      minLength: 1
+                    call_id:
+                      type: string
+                      minLength: 1
                 - type: object
                   required: [type, call_id]
                   properties:
                     type:
                       const: function_call_output
+                    id:
+                      type: string
+                      minLength: 1
                     call_id:
                       type: string
+                      minLength: 1
 
     conversationItemTruncatedEvent:
       allOf:
@@ -1330,25 +1784,33 @@ components:
               type: string
             content_index:
               const: 0
+            prism_kept_text:
+              type: string
             audio_end_ms:
               type: integer
               minimum: 0
 
     transcriptionDeltaEvent:
       allOf:
-        - $ref: '#/components/schemas/serverEvent'
-        - type: object
-          required: [type, item_id, content_index, delta]
-          properties:
-            type:
-              const: conversation.item.input_audio_transcription.delta
-            item_id:
-              type: string
-            content_index:
-              const: 0
-            delta:
-              type: string
-              minLength: 1
+      - $ref: '#/components/schemas/serverEvent'
+      - type: object
+        required:
+        - type
+        - item_id
+        - content_index
+        - delta
+        properties:
+          type:
+            const: conversation.item.input_audio_transcription.delta
+          item_id:
+            type: string
+          content_index:
+            const: 0
+          delta:
+            type: string
+          transcript:
+            type: string
+            minLength: 1
 
     transcriptionCompletedEvent:
       allOf:
@@ -1398,3 +1860,273 @@ components:
               const: error
             error:
               $ref: '#/components/schemas/errorInfo'
+
+    clientItemId:
+      type: string
+      minLength: 1
+      maxLength: 32
+      description: >-
+        The client's name for the item, for example "msg_greeting"; the
+        server names it when absent. Any other length is refused with
+        `invalid_client_event`; the id of an item in the conversation that
+        is not deleted with `item_id_in_use`, and one whose item was deleted
+        names the new item.
+
+
+    functionCall:
+      type: object
+      additionalProperties: false
+      required: [type, call_id, name]
+      description: >-
+        A past call, for example one copied from another conversation. The
+        model is shown it once its result is added, as a `function_call_output`
+        with its `call_id`; it never starts a tool round.
+      properties:
+        type:
+          const: function_call
+          description: A past call.
+        id:
+          $ref: '#/components/schemas/clientItemId'
+        call_id:
+          type: string
+          minLength: 1
+          description: >-
+            The call, for example "call_6aad71312c2946fab1210919"; refused
+            with `call_id_in_use` while a call with it is not deleted, or is
+            a call the model made that was deleted and still waits for its
+            result.
+        name:
+          type: string
+          minLength: 1
+          description: The tool's name, for example "search_flights".
+        arguments:
+          type: string
+          default: ''
+          description: The arguments as a JSON object, for example `{"to":"Paris"}`.
+
+
+    listedItem:
+      description: An item of the conversation, its words without audio.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type, id, role, text]
+          properties:
+            type:
+              const: message
+            id:
+              type: string
+              minLength: 1
+              description: >-
+                The item, which `conversation.item.delete` takes, for example
+                "item_6e117c727990f830".
+            role:
+              description: Who says it.
+              oneOf:
+                - const: user
+                  description: The user's speech (its transcript) or a user message.
+                - const: assistant
+                  description: A reply's words as the model is shown them, or an assistant message the client added.
+                - const: system
+                  description: >-
+                    An instruction to the model: a nudge's, or a note the
+                    client added.
+            text:
+              type: string
+              description: The words.
+        - type: object
+          additionalProperties: false
+          required: [type, id, call_id, name, arguments]
+          properties:
+            type:
+              const: function_call
+            id:
+              type: string
+              minLength: 1
+              description: The call's item.
+            call_id:
+              type: string
+              minLength: 1
+              description: The call, as its result names it.
+            name:
+              type: string
+              minLength: 1
+              description: The tool's name.
+            arguments:
+              type: string
+              description: The arguments as a JSON object, for example `{"to":"Paris"}`.
+        - type: object
+          additionalProperties: false
+          required: [type, id, call_id, output]
+          properties:
+            type:
+              const: function_call_output
+            id:
+              type: string
+              minLength: 1
+              description: The result's item.
+            call_id:
+              type: string
+              minLength: 1
+              description: The call it answers.
+            output:
+              type: string
+              description: >-
+                The result as the model is shown it: the client's output, or
+                the unknown outcome the server recorded when none came in
+                time.
+
+
+    conversationGetEvent:
+      type: object
+      additionalProperties: false
+      required: [type, event_id]
+      properties:
+        type:
+          const: prism.conversation.get
+        event_id:
+          $ref: '#/components/schemas/clientEventId'
+
+
+    conversationItemDeleteEvent:
+      type: object
+      additionalProperties: false
+      required: [type, event_id, item_id]
+      properties:
+        type:
+          const: conversation.item.delete
+        event_id:
+          $ref: '#/components/schemas/clientEventId'
+        item_id:
+          type: string
+          description: >-
+            The item, by the id the conversation gave it: a
+            `conversation.item.created`'s `item.id`, a reply's message or
+            call from `response.output_item.added`, the speech of
+            `input_audio_buffer.speech_started`, or a nudge's
+            `metadata.prism_instruction_item_id`.
+
+
+    conversationEvent:
+      allOf:
+        - $ref: '#/components/schemas/serverEvent'
+        - type: object
+          required: [type, items]
+          properties:
+            type:
+              const: prism.conversation
+            prism_request_event_id:
+              $ref: '#/components/schemas/requestEventIdEcho'
+            items:
+              type: array
+              description: The items, in the order the next reply is shown them.
+              items:
+                $ref: '#/components/schemas/listedItem'
+
+
+    conversationItemDeletedEvent:
+      allOf:
+        - $ref: '#/components/schemas/serverEvent'
+        - type: object
+          required: [type, item_id]
+          properties:
+            type:
+              const: conversation.item.deleted
+            prism_request_event_id:
+              $ref: '#/components/schemas/requestEventIdEcho'
+            item_id:
+              type: string
+              minLength: 1
+              description: The item the request named.
+
+    reviewSettings:
+      type: object
+      additionalProperties: false
+      required:
+      - on_timeout
+      properties:
+        timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 5000
+          default: 1000
+        on_timeout:
+          oneOf:
+          - const: stop
+          - const: speak
+          - const: say
+        timeout_line:
+          allOf:
+          - $ref: '#/components/schemas/lineText'
+      if:
+        properties:
+          on_timeout:
+            const: say
+      then:
+        required:
+        - timeout_line
+      else:
+        not:
+          required:
+          - timeout_line
+
+
+    reviewResultEvent:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - review_id
+      - action
+      properties:
+        type:
+          const: prism.review.result
+        event_id:
+          $ref: '#/components/schemas/clientEventId'
+        review_id:
+          type: string
+        action:
+          oneOf:
+          - const: allow
+          - const: replace
+          - const: stop
+        text:
+          $ref: '#/components/schemas/nonBlankText'
+      if:
+        properties:
+          action:
+            const: replace
+      then:
+        required:
+        - text
+      else:
+        not:
+          required:
+          - text
+
+
+    reviewRequestedEvent:
+      allOf:
+      - $ref: '#/components/schemas/serverEvent'
+      - type: object
+        required:
+        - type
+        - review_id
+        - response_id
+        - item_id
+        - index
+        - text
+        properties:
+          type:
+            const: prism.review.requested
+          review_id:
+            type: string
+          response_id:
+            type: string
+          item_id:
+            type: string
+          index:
+            type: integer
+            minimum: 0
+          text:
+            type: string
