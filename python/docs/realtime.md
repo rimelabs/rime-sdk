@@ -628,13 +628,13 @@ a revision use the current acknowledged setting.
 
 ## Conversation history operations
 
-Available in the next SDK release. The Prism server must support history operations.
-Read history to obtain the items the next reply would see, in server order.
-Create messages with user, assistant, or system roles, past function calls, and
-function results. Creating an item does not start a reply or execute a tool.
-Prism bounds each message's text by its model's context window in Unicode code
-points. The SDK returns the server's refusal. Optional client item IDs have 1 to
-32 characters. Tool arguments and results preserve the supplied strings.
+The Prism server must support history operations. Read history to obtain the
+items the next reply would see, in server order. Create messages with user,
+assistant, or system roles, past function calls, and function results. Creating
+an item does not start a reply or execute a tool. Prism bounds each message's
+text by its model's context window in Unicode code points. The SDK returns the
+server's refusal. Optional client item IDs have 1 to 32 characters. Tool
+arguments and results preserve the supplied strings.
 
 Omit the insertion anchor to append, use `root` to insert first, or give an item
 ID to insert after its whole turn. Results go after their calls and cannot take
@@ -658,9 +658,9 @@ Import `HistoryMessage`, `HistoryFunctionCall`, and `HistoryFunctionResult` from
 
 ## History truncation
 
-Available in the next SDK release. Set `truncation` at connection setup or during
-an existing session. Omit it to preserve compatibility with older Prism servers.
-The server must support truncation before you send this setting.
+Set `truncation` at connection setup or during an existing session. Omit it to
+preserve compatibility with older Prism servers. The server must support
+truncation before you send this setting.
 
 `auto` drops the oldest turns and retains 0.8 of the available history capacity.
 `disabled` keeps all history and reports `context_length_exceeded` when it no
@@ -677,9 +677,9 @@ Import `RetentionRatio` from `rimelabs_sdk.realtime`.
 
 ## Retained text after interruption
 
-Available in the next SDK release. A `conversation.item.truncated` acknowledgment
-also appears in `session.events` as `ItemTruncated`. The conversation runner
-forwards it to `on_event`. Playback reporting does not wait for event consumption.
+A `conversation.item.truncated` acknowledgment also appears in `session.events`
+as `ItemTruncated`. The conversation runner forwards it to `on_event`. Playback
+reporting does not wait for event consumption.
 
 Use `item_id`, `content_index`, and `audio_end_ms` to identify the reported audio.
 `kept_text` is the text retained in server history. An empty string means no words
@@ -712,11 +712,11 @@ to `delete_item` to remove it from later history.
 
 ## History excluded from a reply
 
-Available in the next SDK release. `ResponseEnded.truncation` exposes the server's
-`response.prism_truncation` summary. It contains `items_left_out` and optional
-`first_kept_item_id`. The count refers to conversation items excluded from this
-reply's prompt, not turns or items deleted from history. Already hidden items do
-not count. The first ID is absent when no item from before this turn was retained.
+`ResponseEnded.truncation` exposes the server's `response.prism_truncation`
+summary. It contains `items_left_out` and optional `first_kept_item_id`. The
+count refers to conversation items excluded from this reply's prompt, not turns
+or items deleted from history. Already hidden items do not count. The first ID
+is absent when no item from before this turn was retained.
 
 `truncation` is `None` when the server reports no exclusions or the information is
 unavailable, including older servers or a reply that ended before usage was counted.
@@ -733,8 +733,8 @@ if isinstance(event.payload, ResponseEnded) and event.payload.truncation is not 
 
 ## Barge-in opener and empty reply
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 ```python
 from rimelabs_sdk import realtime as r
@@ -768,8 +768,8 @@ does not recognize reads as `"unknown"`, which cannot be sent. Each field is an
 
 ## Context terms and custom lexicon
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 ```python
 from rimelabs_sdk import PronunciationEntry
@@ -797,8 +797,8 @@ Prism confirmed, or `None` on a server that does not publish them.
 
 ## Greeting and silence prompts
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 ```python
 from rimelabs_sdk import realtime as r
@@ -851,9 +851,8 @@ release does not recognize is `"unknown"`.
 
 ## Say a line in a reply
 
-Available in the next SDK release, with a Prism release that takes
-`response.say` and `response.interruptible`. Older releases refuse them, so the
-SDK sends each only when you set it.
+Needs a Prism release that takes `response.say` and `response.interruptible`.
+Older releases refuse them, so the SDK sends each only when you set it.
 
 `request_reply(say=...)` has Prism speak your words without new caller input,
 such as a notice before a transfer. `interruptible=False` keeps the caller from
@@ -875,11 +874,11 @@ any reply off.
 
 ## Optional Prism settings and speech review
 
-Available in the next SDK release. `connect(speed=1.1)` and
-`session.update(speed=0.9)` set speech speed from 0.85 through 1.3.
-`SessionInfo.speed` is the server-confirmed value. `SessionInfo.version` is an
-opaque build string when the server reports one. An omitted version in a later
-update retains the last reported build. Older servers can omit both values.
+`connect(speed=1.1)` and `session.update(speed=0.9)` set speech speed from 0.85
+through 1.3. `SessionInfo.speed` is the server-confirmed value.
+`SessionInfo.version` is an opaque build string when the server reports one. An
+omitted version in a later update retains the last reported build. Older servers
+can omit both values.
 
 `connect(reasoning_effort="low")` and `session.update(reasoning_effort="max")`
 set the model's thinking budget before each reply: `"none"`, `"low"`,

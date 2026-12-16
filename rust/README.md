@@ -19,15 +19,17 @@ Add these dependencies to `Cargo.toml`. Tokio's `fs` and `io-util` features,
 
 ```toml
 [dependencies]
-rimelabs-sdk = "0.1.0-alpha.9"
+rimelabs-sdk = "0.1.0-alpha.22"
 bytes = "1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "fs", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 ```
 
-Prism requires `0.1.0-alpha.9` or later. Append-fragment STT requires
-`0.1.0-alpha.8` or later. The dependencies above cover both.
+Prism requires `0.1.0-alpha.9` or later. Its greeting, silence prompts, `say`,
+barge-in opener, and empty reply settings require `0.1.0-alpha.22`.
+Append-fragment STT requires `0.1.0-alpha.8` or later. The dependencies above
+cover all of these.
 
 Add `tokio-util` when you use the conversation runner. Its cancellation token
 controls the run and the audio adapters.
@@ -387,9 +389,7 @@ only body bytes received with the headers. Incomplete, chunked, or invalid error
 bodies use a default message. Bodies of 1024 bytes or more also use the default
 message. The SDK does not retry the connection automatically.
 
-Prism is available from `0.1.0-alpha.9`. Request IDs, reply labels, session updates,
-`RealtimeFault::retryable()`, `ErrorKind::Realtime`, `ErrorKind::Billing`, and
-`Error::server_kind()` are pending the next release. Use this checkout for those APIs.
+Prism is available from `0.1.0-alpha.9`.
 
 When you upgrade from alpha.9, `info()` returns an owned `SessionInfo` snapshot.
 Store it before borrowing its fields.
@@ -753,8 +753,8 @@ session with shorter context. Use the history deletion method to remove items be
 
 ### Context terms and custom lexicon
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 ```rust,no_run
 use rimelabs_sdk::{
@@ -796,9 +796,8 @@ Prism confirmed, or `None` on a server that does not publish them.
 
 ### Barge-in opener and empty reply
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them with `invalid_client_event`, so the SDK sends
-each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them with
+`invalid_client_event`, so the SDK sends each only when you set it.
 
 Prism adds two lines of its own to a spoken reply. After the caller cuts a reply
 off, the next one opens with a short line such as "Hmm.". When the model writes
@@ -893,12 +892,12 @@ protocol belongs to the example, not the SDK.
 
 ## Conversation history operations
 
-Available in the next SDK release. The Prism server must support history operations.
-Read history to obtain the items the next reply would see, in server order.
-Create messages with user, assistant, or system roles, past function calls, and
-function results. Creating an item does not start a reply or execute a tool.
-Prism enforces message text limits. Optional client item IDs have
-1 to 32 characters. Tool arguments and results preserve the supplied strings.
+The Prism server must support history operations. Read history to obtain the
+items the next reply would see, in server order. Create messages with user,
+assistant, or system roles, past function calls, and function results. Creating
+an item does not start a reply or execute a tool. Prism enforces message text
+limits. Optional client item IDs have 1 to 32 characters. Tool arguments and
+results preserve the supplied strings.
 
 Omit the insertion anchor to append, use `root` to insert first, or give an item
 ID to insert after its whole turn. Results go after their calls and cannot take
@@ -920,9 +919,9 @@ session.delete_item(item.item_id()).await?;
 
 ## History truncation
 
-Available in the next SDK release. Set `truncation` at connection setup or during
-an existing session. Omit it to preserve compatibility with older Prism servers.
-The server must support truncation before you send this setting.
+Set `truncation` at connection setup or during an existing session. Omit it to
+preserve compatibility with older Prism servers. The server must support
+truncation before you send this setting.
 
 `auto` drops the oldest turns and retains 0.8 of the available history capacity.
 `disabled` keeps all history and reports `context_length_exceeded` when it no
@@ -939,10 +938,10 @@ Migration: existing `SessionInfo` struct literals must add `truncation: None`.
 
 ## Retained text after interruption
 
-Available in the next SDK release. `RealtimeEvent::ItemTruncated` appears in the
-session event stream and the conversation runner's `on_event` callback. Playback
-reporting does not wait for event consumption. It carries `item_id`,
-`content_index`, `audio_end_ms`, and `kept_text`.
+`RealtimeEvent::ItemTruncated` appears in the session event stream and the
+conversation runner's `on_event` callback. Playback reporting does not wait for
+event consumption. It carries `item_id`, `content_index`, `audio_end_ms`, and
+`kept_text`.
 
 `kept_text` contains the text retained in server history. `Some("")` means no words
 remain. `None` means unavailable, including older servers and replies still being
@@ -970,8 +969,8 @@ usage event means no count is available. An idle session ends with
 
 ## Greeting and silence prompts
 
-Available in the next SDK release, with a Prism release that takes these fields.
-Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 `.greeting(...)` on `RealtimeConnectOptions` has the assistant speak first.
 Without it, Prism waits for the caller. The greeting is fixed at connection.
@@ -1022,9 +1021,8 @@ let options = RealtimeConnectOptions::default()
 
 ## Say a line in a reply
 
-Available in the next SDK release, with a Prism release that takes
-`response.say` and `response.interruptible`. Older releases refuse them, so the
-SDK sends each only when you set it.
+Needs a Prism release that takes `response.say` and `response.interruptible`.
+Older releases refuse them, so the SDK sends each only when you set it.
 
 `ReplyOptions::say(...)` has Prism speak your words without new caller input,
 such as a notice before a transfer. `.interruptible(false)` keeps the caller
@@ -1054,12 +1052,12 @@ reply off.
 
 ## History excluded from a reply
 
-Available in the next SDK release. `RealtimeEvent::ResponseEnded` includes
-`truncation: Option<ResponseTruncation>`, with `items_left_out` and optional
-`first_kept_item_id`. It exposes `response.prism_truncation` through session events
-and conversation callbacks. The count refers to items excluded from this reply's
-prompt, not turns or items deleted from history. Already hidden items do not count.
-The first ID is None when no item from before this turn was retained.
+`RealtimeEvent::ResponseEnded` includes `truncation:
+Option<ResponseTruncation>`, with `items_left_out` and optional
+`first_kept_item_id`. It exposes `response.prism_truncation` through session
+events and conversation callbacks. The count refers to items excluded from this
+reply's prompt, not turns or items deleted from history. Already hidden items do
+not count. The first ID is None when no item from before this turn was retained.
 
 A None summary means the server reports no exclusions or the information is
 unavailable, including older servers or a reply that ended before usage was counted.
@@ -1076,11 +1074,11 @@ summary. Add `truncation` or `..` to patterns that list every variant field.
 
 ## Additional Prism settings and speech review
 
-These interfaces are unreleased. Speed, server version, and removal of the
-4,000-character text cap work with image `20261104`. The review hook, interrupt
-phrases, minimum silence, cumulative transcripts, and event timestamps need a
-supporting Prism image. New settings are omitted unless supplied. A refusal is
-returned without removing the requested setting or reconnecting automatically.
+Speed, server version, and removal of the 4,000-character text cap work with
+image `20261104`. The review hook, interrupt phrases, minimum silence,
+cumulative transcripts, and event timestamps need a supporting Prism image. New
+settings are omitted unless supplied. A refusal is returned without removing the
+requested setting or reconnecting automatically.
 
 Use `.speed(1.1)` on `RealtimeConnectOptions` or `RealtimeUpdateOptions` to set
 the speech speed multiplier for subsequent replies. Prism accepts 0.85 through

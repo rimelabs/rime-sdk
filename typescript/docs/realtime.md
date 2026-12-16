@@ -319,8 +319,8 @@ to identify its settings, rather than the latest session revision.
 
 ## Context terms and custom lexicon
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 ```ts
 const session = await client.realtime.connect({
@@ -348,8 +348,8 @@ server that does not publish them.
 
 ## Barge-in opener and empty reply
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 Prism adds two lines of its own to a spoken reply. `bargeInOpener` is what a
 reply opens with after the caller cut the previous one off, such as "Hmm.".
@@ -749,12 +749,12 @@ a revision use the current acknowledged setting.
 
 ## Conversation history operations
 
-Available in the next SDK release. The Prism server must support history operations.
-Read history to obtain the items the next reply would see, in server order.
-Create messages with user, assistant, or system roles, past function calls, and
-function results. Creating an item does not start a reply or execute a tool.
-Prism checks message text against its model context window. Optional client item IDs have
-1 to 32 characters. Tool arguments and results preserve the supplied strings.
+The Prism server must support history operations. Read history to obtain the
+items the next reply would see, in server order. Create messages with user,
+assistant, or system roles, past function calls, and function results. Creating
+an item does not start a reply or execute a tool. Prism checks message text
+against its model context window. Optional client item IDs have 1 to 32
+characters. Tool arguments and results preserve the supplied strings.
 
 Omit the insertion anchor to append, use `root` to insert first, or give an item
 ID to insert after its whole turn. Results go after their calls and cannot take
@@ -776,9 +776,9 @@ await session.deleteItem(item.itemId);
 
 ## History truncation
 
-Available in the next SDK release. Set `truncation` at connection setup or during
-an existing session. Omit it to preserve compatibility with older Prism servers.
-The server must support truncation before you send this setting.
+Set `truncation` at connection setup or during an existing session. Omit it to
+preserve compatibility with older Prism servers. The server must support
+truncation before you send this setting.
 
 `auto` drops the oldest turns and retains 0.8 of the available history capacity.
 `disabled` keeps all history and reports `context_length_exceeded` when it no
@@ -794,10 +794,9 @@ await session.update({ truncation: { retentionRatio: 0.9 } });
 
 ## Retained text after interruption
 
-Available in the next SDK release. A `conversation.item.truncated` acknowledgment
-also appears in `session.events` as `ItemTruncated`, with kind `item.truncated`.
-The conversation runner forwards it to `onEvent`. Playback reporting does not
-wait for event consumption.
+A `conversation.item.truncated` acknowledgment also appears in `session.events`
+as `ItemTruncated`, with kind `item.truncated`. The conversation runner forwards
+it to `onEvent`. Playback reporting does not wait for event consumption.
 
 Use `itemId`, `contentIndex`, and `audioEndMs` to identify the reported audio.
 `keptText` is the text retained in server history. An empty string means no words
@@ -830,11 +829,11 @@ to `deleteItem` to remove it from later history.
 
 ## History excluded from a reply
 
-Available in the next SDK release. `ResponseEnded.truncation` exposes the server's
-`response.prism_truncation` summary. It contains `itemsLeftOut` and nullable
-`firstKeptItemId`. The count refers to conversation items excluded from this
-reply's prompt, not turns or items deleted from history. Already hidden items do
-not count. The first ID is absent when no item from before this turn was retained.
+`ResponseEnded.truncation` exposes the server's `response.prism_truncation`
+summary. It contains `itemsLeftOut` and nullable `firstKeptItemId`. The count
+refers to conversation items excluded from this reply's prompt, not turns or
+items deleted from history. Already hidden items do not count. The first ID is
+absent when no item from before this turn was retained.
 
 Decoded events have `truncation: null` when the server reports no exclusions or the
 information is unavailable, including older servers or a reply that ended before
@@ -911,8 +910,8 @@ new setting. The SDK returns that error and does not remove the setting or retry
 
 ## Greeting and silence prompts
 
-Available in the next SDK release, with a Prism release that takes these
-fields. Older releases refuse them, so the SDK sends each only when you set it.
+Needs a Prism release that takes these fields. Older releases refuse them, so
+the SDK sends each only when you set it.
 
 `greeting` makes Prism speak first. `silencePrompts` makes Prism check on a
 caller who goes quiet, and can end the call after the last prompt.
@@ -970,9 +969,8 @@ A `then` that this SDK release does not recognize is `"unknown"`.
 
 ## Say a line in a reply
 
-Available in the next SDK release, with a Prism release that takes
-`response.say` and `response.interruptible`. Older releases refuse them, so the
-SDK sends each only when you set it.
+Needs a Prism release that takes `response.say` and `response.interruptible`.
+Older releases refuse them, so the SDK sends each only when you set it.
 
 `requestReply({ say })` has Prism speak your words without new caller input,
 such as a notice before a transfer. `interruptible: false` keeps the caller
