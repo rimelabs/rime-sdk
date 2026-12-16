@@ -70,6 +70,19 @@ fn connect_without_runtime_returns_input_error() {
     }
 }
 
+/// The SDK's value for an expected added line in wire form, where type
+/// "unknown" stands for a type the SDK does not recognize.
+fn added_line(expected: &Value) -> crate::realtime::AddedLineSetting {
+    use crate::realtime::AddedLineSetting;
+    match expected["type"].as_str() {
+        Some("auto") => AddedLineSetting::Auto,
+        Some("text") => AddedLineSetting::Text(expected["text"].as_str().unwrap().into()),
+        Some("none") => AddedLineSetting::None,
+        Some("unknown") => AddedLineSetting::Unknown,
+        _ => panic!("unexpected added line {expected}"),
+    }
+}
+
 #[test]
 fn shared_protocol() {
     let cases: Value =
@@ -181,6 +194,14 @@ fn shared_protocol() {
                         .collect::<Vec<_>>()
                 });
                 assert_eq!(info.custom_lexicon, want, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_barge_in_opener") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                assert_eq!(info.barge_in_opener, added_line(expected), "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_empty_reply") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                assert_eq!(info.empty_reply, added_line(expected), "{}", c["name"]);
             }
             if let Some(expected) = c.get("expected_reason") {
                 let Some(crate::realtime::RealtimeEvent::ResponseEnded { reason, .. }) =
