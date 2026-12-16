@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.0-alpha.22](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.21...rust-v0.1.0-alpha.22) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **rust:** Rust only; Python, TypeScript, and Go need no changes. Rust code can no longer build AudioChunk, PcmFormat, PronunciationEntry, ToolDefinition, TurnDetection, TurnDetectionUpdate, RealtimeTimeouts, ReviewSettings, Transcription, WordTimestamp, TimestampStatus, TimestampResult, or the HistoryItem, PlaybackReport, and TranscriptionUpdate variants with literals. Use the constructors instead, such as AudioChunk::new(data, format), HistoryItem::message(role, text), PlaybackReport::finished(response, played, tail), and TurnDetection::default().with_interrupt_min_words(2). Add `..` to patterns on HistoryItem, PlaybackReport, and TranscriptionUpdate variants, and a wildcard arm to matches on any public enum, such as TranscriptionUpdate, PrismFiller, Truncation, ReviewDecision, HistoryRole, and TranscriptionMode.
+
+### Features
+
+* add Prism barge-in opener and empty reply settings across SDKs ([#156](https://github.com/rimelabs/rime-sdk/issues/156)) ([d9af31d](https://github.com/rimelabs/rime-sdk/commit/d9af31d611cfa4b8f749e3fc32c939f27e75560f))
+* add Prism greeting, silence prompts and say across SDKs ([#155](https://github.com/rimelabs/rime-sdk/issues/155)) ([895a31f](https://github.com/rimelabs/rime-sdk/commit/895a31f09cf3ff3252b7fdd64f69a632f41fd902))
+* **realtime:** let a Prism session set its reasoning effort ([#143](https://github.com/rimelabs/rime-sdk/issues/143)) ([8804fb8](https://github.com/rimelabs/rime-sdk/commit/8804fb88ea1851d82f571055dc7821ef7cd8c34f))
+* **rust:** make every public struct and enum non-exhaustive ([#150](https://github.com/rimelabs/rime-sdk/issues/150)) ([b15f085](https://github.com/rimelabs/rime-sdk/commit/b15f0857020901a580b2dc9538e77d10e9a8b509))
+
 ## [0.1.0-alpha.21](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.20...rust-v0.1.0-alpha.21) (2026-12-03)
 
 
