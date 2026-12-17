@@ -2974,7 +2974,7 @@
     "invalid": true
   },
   {
-    "name": "session delegation with a timeout out of range",
+    "name": "session delegation with a timeout below its range",
     "event": {
       "type": "session.updated",
       "session": {
@@ -2983,6 +2983,25 @@
           "type": "client",
           "client": {
             "timeout_ms": 999
+          },
+          "filler": {
+            "type": "default"
+          }
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session delegation with a timeout above its range",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "delegation": {
+          "type": "client",
+          "client": {
+            "timeout_ms": 300001
           },
           "filler": {
             "type": "default"

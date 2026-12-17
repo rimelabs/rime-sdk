@@ -1862,6 +1862,12 @@
     "valid": true
   },
   {
+    "name": "delegation completed with its answer",
+    "schema": "delegationDoneEvent",
+    "value": {"type": "session.delegation.done", "event_id": "evt-6", "delegation_id": "call_6aad71312c2946fab1210919", "status": "completed", "answer": "Ask the caller for the order number."},
+    "valid": true
+  },
+  {
     "name": "delegation completed requires its answer",
     "schema": "delegationDoneEvent",
     "value": {"type": "session.delegation.done", "event_id": "evt-2", "delegation_id": "call_6aad71312c2946fab1210919", "status": "completed"},
