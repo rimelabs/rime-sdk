@@ -49,6 +49,7 @@ export interface SessionSettings {
   barge_in_opener?: { type: "auto" | "none" } | { type: "text"; text: string };
   empty_reply?: SessionSettings["barge_in_opener"];
   voice?: string;
+  language?: string;
   instructions?: string;
   prism_response_metadata?: t.Labels;
   delegation?: {
@@ -112,6 +113,7 @@ export interface SessionView {
   silencePrompts: t.SilencePrompts | null;
   delegation: NonNullable<t.SessionInfo["delegation"]> | null;
   voice: string;
+  language: string | null;
   interruptOnSpeech: boolean | null;
   toolResultTimeoutS: number | null;
   toolContinuationTimeoutS: number | null;
@@ -665,6 +667,10 @@ function session(value: unknown): SessionView {
     delegation:
       view.delegation === undefined ? null : delegation(view.delegation),
     voice: view.voice === undefined ? "" : string(view.voice, "session.voice"),
+    language:
+      view.language === undefined
+        ? null
+        : string(view.language, "session.language"),
     interruptOnSpeech: interrupt ?? null,
     turnDetection: Object.freeze({
       eagerness,

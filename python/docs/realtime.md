@@ -157,6 +157,7 @@ Use `session.set_response_metadata` to replace reply labels.
 | --- | --- | --- |
 | `endpoint: str \| None` | No | Omitted or `None` uses `wss://prism.api.rime.ai/v1/realtime`. Overrides must be full URLs; plain `ws://` is allowed only for localhost. |
 | `voice: str \| None` | If the server has no default voice | `None` uses the server default. A supplied string must be nonblank. |
+| `language: str \| None` | No | `None` speaks English. The language Prism speaks and hears, fixed for the session; see [Choose a language](#choose-a-language). A supplied string must be nonblank. |
 | `instructions: str \| None` | No | `None` uses server defaults. A supplied string must be nonblank. |
 | `tools: Sequence[ToolDefinition]` | No | `()`. Sends an empty tool list when omitted. |
 | `context_terms: Sequence[str] \| None` | No | `None` sends none. Words speech-to-text favors; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
@@ -178,7 +179,7 @@ All arguments are keyword-only. Credentials come from `Rime(api_key=...)` or
 `RIME_API_KEY`, sent as `Authorization: Bearer <key>`. The endpoint must accept
 that handshake. TTS model, endpoint, voice, and timeout settings do not apply.
 
-Once connected, `session.info` gives the session ID, voice, model, effective
+Once connected, `session.info` gives the session ID, voice, language, model, effective
 interruption setting, turn timing, reply labels (`response_metadata`), and any
 published tool wait durations.
 `session.info.request_id` is the id Prism's logs use; include it when you report
@@ -186,6 +187,30 @@ a problem. It is `None` on servers that do not send it. An event's or error's
 `request_id` names the SDK request that caused it instead. Check
 `session.info.interrupt_on_speech` for the setting the server actually applied.
 Prism sessions always request both text and audio output.
+
+## Choose a language
+
+`language` sets the language Prism speaks and expects to hear. Prism speaks
+three:
+
+| `language` | Language | Default voice |
+| --- | --- | --- |
+| `"en"` (default) | English | `aurora` |
+| `"es"` | Spanish | `rosalie` |
+| `"de"` | German | `lina` |
+
+```python
+async with client.realtime.connect(language="es") as session:
+    print(session.info.language)  # "es"
+```
+
+Prism takes other forms of these tags, such as `"es-MX"`, and
+`session.info.language` reports the language it chose. Without `voice`, the
+session uses that language's default voice. The language is fixed once the
+session starts, so `update` has no `language` argument; open a new session to
+change it. Prism refuses a language it does not speak with `RimeRealtimeError`
+code `invalid_language`. Older Prism releases refuse `language` with
+`invalid_client_event`, and leave `session.info.language` as `None`.
 
 ## Optional turn timing
 
@@ -562,12 +587,16 @@ actual state, including output latency and queued audio.
 
 | Report | Required fields | Optional fields |
 | --- | --- | --- |
-| `PlaybackInterrupted` | `output`, `audio_end_ms` | None |
+| `PlaybackInterrupted` | `output`, `audio_end_ms` | `audio_transcript=None` |
 | `PlaybackFinished` | `response` | `played_ms=None`, `audible_tail_ms=None` |
 
 Pass either value to `await session.report_playback(report)`. An interruption
 reports the point where caller speech stopped an assistant message.
 `audio_end_ms` must be an integer from 0 through 4,294,967,295.
+`audio_transcript` holds the words the caller heard, if your player knows them;
+send only words that have played. Prism keeps them, trimmed, as the reply's text,
+and ignores them when blank or when `audio_end_ms` is 0. Older Prism releases
+refuse a report that carries the field.
 
 Finished playback means all queued audio has played or has permanently stopped.
 Optional durations must be finite and nonnegative. The SDK waits for generation
@@ -751,8 +780,9 @@ reporting does not wait for event consumption.
 Use `item_id`, `content_index`, and `audio_end_ms` to identify the reported audio.
 `kept_text` is the text retained in server history. An empty string means no words
 remain. `None` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this field can differ from the words heard during playback.
+generated. The event does not promise a later text update. Without
+`audio_transcript`, replies with tool calls retain all words, so this field can
+differ from the words heard during playback.
 
 ```python
 from rimelabs_sdk.realtime import ItemTruncated

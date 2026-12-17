@@ -404,7 +404,11 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
     if let Some(delegation) = &o.delegation {
         result["delegation"] = delegation_settings(delegation)?
     }
-    for (key, value) in [("voice", &o.voice), ("instructions", &o.instructions)] {
+    for (key, value) in [
+        ("voice", &o.voice),
+        ("language", &o.language),
+        ("instructions", &o.instructions),
+    ] {
         if let Some(s) = value {
             text(s, usize::MAX)?;
             result[key] = json!(s)

@@ -37,6 +37,7 @@ from ._settings import (
     custom_lexicon_setting,
     delegation_settings,
     greeting_setting,
+    nonblank_setting,
     reasoning_settings,
     review_settings,
     silence_prompts_setting,
@@ -185,6 +186,7 @@ class Realtime:
         endpoint: str | None = None,
         model: Literal["prism"] = "prism",
         voice: str | None = None,
+        language: str | None = None,
         instructions: str | None = None,
         tools: Sequence[ToolDefinition] = (),
         context_terms: Sequence[str] | None = None,
@@ -220,6 +222,11 @@ class Realtime:
         each one with start_turn and end_turn, and asks for replies with reply_to_turns.
         Turn settings and interrupt_on_speech=False do not apply then. This cannot change
         later in the session.
+
+        language is the BCP 47 tag of the language Prism speaks and expects to hear, for example
+        "es". Omitted, Prism uses its default, English. It cannot change later in the session.
+        Prism refuses a language it does not speak with invalid_language; older Prism releases
+        refuse the setting with invalid_client_event.
 
         Credentials use Authorization: Bearer with the Rime API key. The endpoint
         must support this handshake. Use ws:// only for a local development server.
@@ -303,14 +310,12 @@ class Realtime:
             or not all(" " <= character <= "~" for character in request_id)
         ):
             raise RimeInputError("request_id must be nonblank printable ASCII")
-        for name, value in (("voice", voice), ("instructions", instructions)):
-            if value is not None:
-                if not isinstance(value, str) or not value.strip():
-                    raise RimeInputError(f"{name} must be nonblank")
-                if name == "voice":
-                    settings["voice"] = value
-                else:
-                    settings["instructions"] = value
+        if voice is not None:
+            settings["voice"] = nonblank_setting("voice", voice)
+        if language is not None:
+            settings["language"] = nonblank_setting("language", language)
+        if instructions is not None:
+            settings["instructions"] = nonblank_setting("instructions", instructions)
 
         headers = self._client._credentials.realtime_headers()
         if request_id is not None:

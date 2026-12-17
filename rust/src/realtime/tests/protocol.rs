@@ -202,6 +202,10 @@ fn shared_protocol() {
                     c["name"]
                 );
             }
+            if let Some(expected) = c.get("expected_language") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                assert_eq!(info.language.as_deref(), expected.as_str(), "{}", c["name"]);
+            }
             if let Some(expected) = c.get("expected_context_terms") {
                 let info = event.as_ref().unwrap().info.as_ref().expect("session view");
                 let want: Option<Vec<String>> = serde_json::from_value(expected.clone()).unwrap();

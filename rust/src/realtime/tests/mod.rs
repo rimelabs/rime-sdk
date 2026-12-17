@@ -3,6 +3,7 @@ mod context_terms_and_lexicon;
 mod conversation;
 mod delegation;
 mod errors;
+mod language;
 mod lifecycle;
 mod peer;
 mod protocol;

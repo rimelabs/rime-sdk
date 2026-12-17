@@ -339,6 +339,7 @@ fn view(v: &Value) -> Result<SessionInfo, Error> {
             .filter(|value| !value.is_null())
             .map(silence_prompts)
             .transpose()?,
+        language: o.get("language").map(string).transpose()?,
         delegation: o
             .get("delegation")
             .map(delegation_settings)

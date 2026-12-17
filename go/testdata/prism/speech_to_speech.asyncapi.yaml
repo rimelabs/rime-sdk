@@ -577,6 +577,8 @@ components:
           - audio
         voice:
           type: string
+        language:
+          type: string
         instructions:
           type: string
           default: ''
@@ -823,6 +825,8 @@ components:
         modalities:
           $ref: '#/components/schemas/sessionViewModalities'
         voice:
+          type: string
+        language:
           type: string
         instructions:
           type: string
@@ -1206,6 +1210,7 @@ components:
         - const: session_already_initialized
         - const: voice_required
         - const: invalid_voice
+        - const: invalid_language
         - const: item_not_found
         - const: item_id_in_use
         - const: call_id_in_use
@@ -1463,6 +1468,8 @@ components:
           type: integer
           minimum: 0
           maximum: 4294967295
+        audio_transcript:
+          type: string
     playbackDrainedEvent:
       type: object
       additionalProperties: false

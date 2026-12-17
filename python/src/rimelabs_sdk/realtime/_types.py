@@ -539,6 +539,9 @@ class SessionInfo:
     # Prism's default, auto, when the server does not publish them.
     barge_in_opener: AddedLineSettingInfo = AddedLineSetting(type="auto")
     empty_reply: AddedLineSettingInfo = AddedLineSetting(type="auto")
+    # The language replies are spoken in, as Prism resolved the session's tag ("es-MX" is
+    # "es"); None when the server does not publish it. It does not change during the session.
+    language: str | None = None
     # How the session delegates, with Prism's defaults filled in; None when it does not.
     delegation: ClientDelegation | None = None
 
@@ -792,8 +795,9 @@ ResponseEvent: TypeAlias = (
 class ItemTruncated:
     """Playback report recorded. Retained history text can differ from audible text.
 
-    ``kept_text`` is None when unavailable, empty when no words remain. Replies
-    with tool calls retain all words. Text can be unavailable during generation.
+    ``kept_text`` is None when unavailable, empty when no words remain. Without
+    a reported transcript, replies with tool calls retain all words. Text can be
+    unavailable during generation.
     """
 
     item_id: str
@@ -849,6 +853,10 @@ class SessionEvent:
 class PlaybackInterrupted:
     output: OutputRef
     audio_end_ms: int
+    # The words the caller heard; send only words that have played. Prism keeps
+    # them, trimmed, as the reply's text, and ignores them when blank or when
+    # `audio_end_ms` is 0.
+    audio_transcript: str | None = None
     kind: Literal["interrupted"] = field(default="interrupted", init=False)
 
     def __post_init__(self):
@@ -858,6 +866,8 @@ class PlaybackInterrupted:
             or not 0 <= self.audio_end_ms <= 4294967295
         ):
             raise RimeInputError("audio_end_ms must be an unsigned 32-bit integer")
+        if self.audio_transcript is not None and not isinstance(self.audio_transcript, str):
+            raise RimeInputError("audio_transcript must be a string or None")
 
 
 @dataclass(frozen=True, kw_only=True)

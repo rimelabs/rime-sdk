@@ -162,7 +162,7 @@ export class Realtime {
         !/^[\x20-\x7e]+$/.test(requestId))
     )
       throw new RimeInputError("requestId must be nonblank printable ASCII");
-    for (const name of ["voice", "instructions"] as const) {
+    for (const name of ["voice", "language", "instructions"] as const) {
       const value = options[name];
       if (value !== undefined && value !== null) {
         if (typeof value !== "string" || !value.trim())

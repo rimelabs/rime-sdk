@@ -233,9 +233,13 @@ type RealtimeConnectOptions struct {
 	// Truncation is nil when omitted or not published by an older server.
 	Truncation                    *Truncation
 	Endpoint, Voice, Instructions string
-	Tools                         []ToolDefinition
-	InterruptOnSpeech             *bool // Nil means true.
-	TurnDetection                 TurnDetection
+	// Language is the BCP 47 tag of the language Prism speaks and expects to
+	// hear, such as "es". Empty sends none, and Prism speaks English. It cannot
+	// change later in the session. Older Prism releases refuse it.
+	Language          string
+	Tools             []ToolDefinition
+	InterruptOnSpeech *bool // Nil means true.
+	TurnDetection     TurnDetection
 	// ClientEndsTurns means Prism detects no turns: the session starts and ends
 	// each one with StartTurn and EndTurn, and asks for replies with ReplyToTurns.
 	// TurnDetection and a false InterruptOnSpeech do not apply then. This cannot
@@ -411,6 +415,10 @@ type SessionInfo struct {
 	// server does not publish them. Prism fills in Interruptible and Then.
 	Greeting       *Greeting
 	SilencePrompts *SilencePrompts
+	// Language is the language replies are spoken in, as Prism resolved the
+	// session's tag ("es-MX" is "es"); nil when the server does not publish it.
+	// It does not change during the session.
+	Language *string
 	// Delegation is how the session delegates, with Prism's defaults filled in:
 	// a *ClientDelegation, or nil when it does not delegate or delegates in a way
 	// this SDK does not know.
@@ -583,7 +591,8 @@ type DelegationEnded struct {
 }
 
 // ItemTruncated records a playback report and the text retained in history.
-// Replies with tool calls retain all words, which can differ from audible text.
+// Without a reported transcript, replies with tool calls retain all words,
+// which can differ from audible text.
 type ItemTruncated struct {
 	ItemID       string
 	ContentIndex uint64
@@ -621,6 +630,10 @@ type PlaybackReport interface{ isPlaybackReport() }
 type PlaybackInterrupted struct {
 	Output     OutputRef
 	AudioEndMS uint32
+	// AudioTranscript holds the words the caller heard, nil when unknown. Send
+	// only words that have played. Prism keeps them, trimmed, as the reply's
+	// text, and ignores them when blank or when AudioEndMS is 0.
+	AudioTranscript *string
 }
 type PlaybackFinished struct {
 	Response                ResponseRef

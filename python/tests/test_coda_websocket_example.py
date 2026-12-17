@@ -144,7 +144,7 @@ async def test_auto_end_finishes_before_next_line_and_reuses_connection(
             contexts.append(context_id)
             assert start["start"]["text"] == ""
             assert start["start"]["speaker"] == ("astra" if model == "mistv3" else "lyra")
-            assert ("codaParameters" in start["start"]) == (model == "coda")
+            assert "codaParameters" not in start["start"]
             assert json.loads(await socket.recv()) == {"contextId": context_id, "text": text}
             # The client must send end without waiting for another line or audio.
             assert json.loads(await socket.recv()) == {"contextId": context_id, "end": {}}
@@ -191,8 +191,9 @@ async def test_auto_end_finishes_before_next_line_and_reuses_connection(
 @pytest.mark.parametrize(
     ("model", "url", "voice", "lookahead"),
     [
-        ("coda", "wss://coda.api.rime.ai/ws", "lyra", 8),
-        ("mistv3", "wss://mist.api.rime.ai/ws", "astra", 0),
+        ("coda", "wss://coda.api.rime.ai/ws", "lyra", 0),
+        ("coda", "wss://coda.api.rime.ai/ws", "lyra", None),
+        ("mistv3", "wss://mist.api.rime.ai/ws", "astra", None),
     ],
 )
 async def test_model_endpoint_and_parameters_reach_connection(
@@ -223,13 +224,14 @@ async def test_model_endpoint_and_parameters_reach_connection(
         args = ["--text", "Hello.", "--no-playback", "--output-dir", str(tmp_path)]
         if model != "coda":
             args.extend(["--model", model])
-        args.extend(["--lookahead-tokens", str(lookahead)])
+        if lookahead is not None:
+            args.extend(["--lookahead-tokens", str(lookahead)])
         await asyncio.wait_for(example.main(example.arguments(args)), 5)
     start = requests[0]["start"]
     assert start["text"] == ""
     assert start["speaker"] == voice
     assert start["audioParameters"] == {"audioFormat": "audio/pcm", "samplingRate": 24000}
-    if model == "coda":
+    if lookahead is not None:
         assert start["codaParameters"] == {"textLookaheadTokens": lookahead}
     else:
         assert "codaParameters" not in start

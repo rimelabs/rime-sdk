@@ -12,10 +12,9 @@ The fixtures follow `interfaces/speech_to_speech.asyncapi.yaml` in
 to that file when they were last updated. Update this one pin when you bring in
 newer server changes. The fixture differs from that file on purpose in these ways:
 
-- **Not yet supported by the SDK.** The session's `prism_recording`,
-  `prism_effective_recording`, and `language`, and the error codes
-  `recording_not_allowed` and `invalid_language`. Decoders pass the error codes
-  through and ignore these session fields.
+- **Not yet supported by the SDK.** Recording controls: `prism_recording`,
+  `prism_effective_recording`, and `recording_not_allowed`. Decoders pass the
+  error code through and ignore the recording fields.
 - **Optional for older images.** Fields current servers always send stay
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,
@@ -33,6 +32,9 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Ahead of the pin.** `barge_in_opener`, `empty_reply`, and the `lineText`
   name (formerly `fillerText`) follow `rimelabs/rime#5067`, merged as
   `ec20b47ef0d7453af91746afea573401b8d1d14c`.
+- **Ahead of the pin.** `audio_transcript` on `conversation.item.truncate`
+  follows `rimelabs/rime#4621` (`2d4915412ce7b829580fd94e529b6001f1d1d090`).
+  The fixture takes only that field from the server changes after the pin.
 - **Ahead of the pin.** Client delegation follows `rimelabs/rime#5199`, merged
   as `0aa4c986ab005033b3ff107c2e1a35a7be83a5a7`: the session's `delegation`, its
   view, and the `session.delegation.created` and `session.delegation.done`
@@ -230,6 +232,17 @@ refuse fields they do not declare. Prism echoes both on every session view;
 decoders read an absent one as `auto`, as Prism does, and a type they do not
 recognize as `unknown`. They reject `null` and a `text` setting without text,
 and ignore other fields beside `type`.
+
+## Session language
+
+`session.update` and the session view carry `language`
+(`rimelabs/rime#4421`), a BCP 47 tag such as `es`. The SDKs send it only at
+connection and only when the caller sets it, because older Prism releases refuse
+fields they do not declare. Prism fixes the language with the first update, so
+later updates leave it out. The view reports the language Prism resolved, `es`
+for `es-MX`; decoders keep a tag they do not know, read an absent one as unset,
+and reject `null` and non-strings. Prism refuses a language it does not speak
+with `invalid_language` and names `session.language`.
 
 ## Client delegation
 

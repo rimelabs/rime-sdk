@@ -227,6 +227,11 @@ for (const item of cases) {
           item.expected_min_silence_ms !== null,
         );
       }
+      if ("expected_language" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.session.language,
+          item.expected_language,
+        );
       if ("expected_context_terms" in item)
         assert.deepEqual(
           decode(raw, "session-1").payload.session.contextTerms,

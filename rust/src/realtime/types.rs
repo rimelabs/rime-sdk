@@ -508,6 +508,7 @@ pub(crate) enum SilencePromptsUpdate {
 pub struct RealtimeConnectOptions {
     pub(crate) endpoint: String,
     pub(crate) voice: Option<String>,
+    pub(crate) language: Option<String>,
     pub(crate) instructions: Option<String>,
     pub(crate) tools: Vec<ToolDefinition>,
     pub(crate) interrupt: bool,
@@ -533,6 +534,7 @@ impl Default for RealtimeConnectOptions {
         Self {
             endpoint: "wss://prism.api.rime.ai/v1/realtime".into(),
             voice: None,
+            language: None,
             instructions: None,
             tools: vec![],
             interrupt: true,
@@ -595,6 +597,13 @@ impl RealtimeConnectOptions {
     /// Select a Prism voice.
     pub fn voice(mut self, value: impl Into<String>) -> Self {
         self.voice = Some(value.into());
+        self
+    }
+    /// Set the language Prism speaks and expects to hear, as a BCP 47 tag such
+    /// as "es". Omission uses Prism's default, English. It cannot change later
+    /// in the session. Older Prism releases refuse it.
+    pub fn language(mut self, value: impl Into<String>) -> Self {
+        self.language = Some(value.into());
         self
     }
     /// Set session instructions.
@@ -1001,6 +1010,9 @@ pub struct SessionInfo {
     /// The silence prompts Prism confirmed; None when the session has none or
     /// the server does not publish them.
     pub silence_prompts: Option<SilencePrompts>,
+    /// The language replies are spoken in, as Prism resolved the session's tag
+    /// ("es-MX" is "es"). It does not change during the session.
+    pub language: Option<String>,
     /// How the session delegates, with Prism's defaults filled in; `None` when
     /// it does not.
     pub delegation: Option<Delegation>,
@@ -1039,6 +1051,7 @@ impl SessionInfo {
             custom_lexicon: None,
             greeting: None,
             silence_prompts: None,
+            language: None,
             delegation: None,
         }
     }
@@ -1240,7 +1253,8 @@ pub enum RealtimeEvent {
         /// Reported playback time in milliseconds.
         audio_end_ms: u64,
         /// None when unavailable, including during generation; empty when no words
-        /// remain. Tool-call replies retain all words, which can differ from audible text.
+        /// remain. Without a reported transcript, tool-call replies retain all words,
+        /// which can differ from audible text.
         kept_text: Option<String>,
     },
     /// A typed or proactive turn can be submitted.
@@ -1573,6 +1587,10 @@ pub enum PlaybackReport {
         output: OutputRef,
         /// Measured played time.
         audio_end_ms: u32,
+        /// The words the caller heard; send only words that have played.
+        /// Prism keeps them, trimmed, as the reply's text, and ignores them
+        /// when blank or when `audio_end_ms` is 0.
+        audio_transcript: Option<String>,
     },
     /// Confirm that a response has fully drained from the device.
     #[non_exhaustive]
@@ -1591,7 +1609,23 @@ impl PlaybackReport {
         Self::Interrupted {
             output,
             audio_end_ms,
+            audio_transcript: None,
         }
+    }
+    /// Send the words the caller heard with an interrupted report.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the report is `Interrupted`.
+    #[must_use]
+    pub fn with_audio_transcript(mut self, words: impl Into<String>) -> Self {
+        match &mut self {
+            Self::Interrupted {
+                audio_transcript, ..
+            } => *audio_transcript = Some(words.into()),
+            _ => panic!("with_audio_transcript applies to Interrupted"),
+        }
+        self
     }
     /// Report that a response has fully drained from the device, with the
     /// measured total played time and audible tail when known.

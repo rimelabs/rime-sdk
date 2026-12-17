@@ -44,8 +44,8 @@ pub(super) struct Peer {
     updates: mpsc::Receiver<Value>,
     /// The upgrade's x-request-id.
     request_id: Arc<Mutex<Option<String>>>,
-    /// Refuse session updates with invalid_session.
-    refuse: Arc<AtomicBool>,
+    /// The error code that refuses automatically handled updates; None acknowledges them.
+    refusal: Arc<Mutex<Option<String>>>,
     /// Pass requests after the first update that violate the schema to the
     /// test, which answers them as Prism would, instead of failing it.
     pass_invalid: Arc<AtomicBool>,
@@ -124,8 +124,8 @@ impl Peer {
         let (update, updates) = mpsc::channel(16);
         let request_id = Arc::new(Mutex::new(None));
         let header = request_id.clone();
-        let refuse = Arc::new(AtomicBool::new(false));
-        let refusing = refuse.clone();
+        let refusal = Arc::new(Mutex::new(None::<String>));
+        let refusing = refusal.clone();
         let pass_invalid = Arc::new(AtomicBool::new(false));
         let passing_invalid = pass_invalid.clone();
         let task = tokio::spawn(async move {
@@ -182,7 +182,8 @@ impl Peer {
                         // Prism echoes the added lines the first update sets.
                         for name in ["barge_in_opener","empty_reply"]{if let Some(line)=v["session"].get(name){session[name]=line.clone()}}
                         let _=update.try_send(v["session"].clone());
-                        let reply=if let Some(answer)=custom_answer{answer(&v, session)}else if refusing.load(Ordering::Relaxed){json!({"type":"error","error":{"code":"invalid_session","scope":"event","owner":{"event_id":v["event_id"]}}})}else{json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":session})};
+                        let refused=refusing.lock().unwrap().clone();
+                        let reply=if let Some(answer)=custom_answer{answer(&v, session)}else if let Some(code)=refused{json!({"type":"error","error":{"code":code,"scope":"event","owner":{"event_id":v["event_id"]}}})}else{json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":session})};
                         if ws.send(Message::Text(reply.to_string().into())).await.is_err(){break}
                     }else if out.send(v).await.is_err(){break}
                  }
@@ -195,7 +196,7 @@ impl Peer {
             recv,
             updates,
             request_id,
-            refuse,
+            refusal,
             pass_invalid,
             task,
         }
@@ -204,6 +205,15 @@ impl Peer {
         self.setup_with(RealtimeConnectOptions::default()).await
     }
     pub async fn setup_with(&self, options: RealtimeConnectOptions) -> (Client, RealtimeSession) {
+        let (client, session) = self.connect_with(options).await;
+        (client, session.unwrap())
+    }
+    /// Connect to this peer and return Connect's result, such as a refusal of
+    /// the first update.
+    pub async fn connect_with(
+        &self,
+        options: RealtimeConnectOptions,
+    ) -> (Client, Result<RealtimeSession, crate::Error>) {
         let client = Client::builder()
             .api_key("test")
             .timeout(Duration::from_nanos(1))
@@ -216,12 +226,14 @@ impl Peer {
                 ready: Duration::from_secs(1),
                 request: Duration::from_secs(1),
             }))
-            .await
-            .unwrap();
+            .await;
         (client, session)
     }
     pub fn refuse_updates(&self) {
-        self.refuse.store(true, Ordering::Relaxed)
+        self.refuse_updates_with("invalid_session")
+    }
+    pub fn refuse_updates_with(&self, code: &str) {
+        *self.refusal.lock().unwrap() = Some(code.into())
     }
     pub fn pass_invalid_requests(&self) {
         self.pass_invalid.store(true, Ordering::Relaxed)

@@ -3440,5 +3440,89 @@
     },
     "expected_kind": "session.updated",
     "expected_silence_prompts": null
+  },
+  {
+    "name": "session language: the tag the session resolved to",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "language": "es"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_language": "es"
+  },
+  {
+    "name": "session language: a language this SDK has not seen",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "language": "fr"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_language": "fr"
+  },
+  {
+    "name": "session language: omitted by a server before the field",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_language": null
+  },
+  {
+    "name": "session language: null",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "language": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session language: nonstring",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "language": [
+          "es"
+        ]
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "invalid language refusal",
+    "event": {
+      "type": "error",
+      "event_id": "error-1",
+      "error": {
+        "type": "invalid_request_error",
+        "code": "invalid_language",
+        "message": "\"xx\" is not a language this deployment speaks: en, es, de",
+        "param": "session.language",
+        "event_id": "update-1",
+        "scope": "event",
+        "owner": {
+          "event_id": "update-1"
+        }
+      }
+    },
+    "expected_kind": "error",
+    "expected_fault": {
+      "code": "invalid_language",
+      "scope": "event",
+      "response_id": null,
+      "review_id": null
+    }
   }
 ]

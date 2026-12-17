@@ -185,6 +185,10 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   readonly endpoint?: string;
   readonly model?: "prism";
   readonly voice?: string | null;
+  /** The language Prism speaks and expects to hear, as a BCP 47 tag such as
+   * `"es"`. Omitted or `null` uses Prism's default, English. It cannot change
+   * later in the session. Older Prism releases refuse it. */
+  readonly language?: string | null;
   readonly instructions?: string | null;
   readonly tools?: readonly ToolDefinition[];
   /** Words and phrases speech-to-text favors in the caller's turns, such as
@@ -353,6 +357,11 @@ export interface SessionInfo {
   readonly greeting?: Greeting;
   /** Absent when the session has none or the server does not publish them. */
   readonly silencePrompts?: SilencePrompts;
+  /** The language replies are spoken in, as Prism resolved the session's tag
+   * (`"es-MX"` is `"es"`). Null when the server does not publish it. It does
+   * not change during the session. Optional on caller-created values for
+   * compatibility. */
+  readonly language?: string | null;
   /** How the session delegates, with its `type`, and Prism's timeout and
    * filler, filled in; `filler` is absent when Prism names one this SDK does
    * not know. Null when the session does not delegate. Optional on
@@ -607,7 +616,7 @@ export type ResponseEvent =
   | ToolCall
   | ResponseEnded;
 /** A playback report was recorded. Retained history text can differ from audible
- * text: replies with tool calls retain all words. */
+ * text: without a reported transcript, replies with tool calls retain all words. */
 export interface ItemTruncated {
   readonly kind: "item.truncated";
   readonly itemId: string;
@@ -657,6 +666,10 @@ export interface PlaybackInterrupted {
   readonly kind: "interrupted";
   readonly output: OutputRef;
   readonly audioEndMs: number;
+  /** The words the caller heard; send only words that have played. Prism
+   * keeps them, trimmed, as the reply's text, and ignores them when blank or
+   * when `audioEndMs` is 0. */
+  readonly audioTranscript?: string;
 }
 export interface PlaybackFinished {
   readonly kind: "finished";

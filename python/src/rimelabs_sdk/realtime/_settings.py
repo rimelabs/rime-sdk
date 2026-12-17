@@ -66,6 +66,13 @@ def silence_prompts_setting(value: t.SilencePrompts) -> JsonObject:
     return result
 
 
+def nonblank_setting(name: str, value: object) -> str:
+    """A connect-time text setting. Unlike update, connect has no empty value to clear."""
+    if not isinstance(value, str) or not value.strip():
+        raise RimeInputError(f"{name} must be nonblank")
+    return value
+
+
 def speed_setting(value: float) -> float:
     """Validate the supplied speech rate without supplying a default."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.85 <= value <= 1.3:

@@ -62,6 +62,8 @@ def test_shared_protocol_decoding(case):
             assert result.payload.session.context_terms == (
                 None if expected is None else tuple(expected)
             )
+        if "expected_language" in case:
+            assert result.payload.session.language == case["expected_language"]
         if "expected_custom_lexicon" in case:
             expected = case["expected_custom_lexicon"]
             assert result.payload.session.custom_lexicon == (

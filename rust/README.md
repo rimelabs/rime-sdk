@@ -437,7 +437,7 @@ Types you build for requests have constructors too, and optional settings have
 | `ClientDelegation` | `ClientDelegation::default()`, then `.with_timeout_ms(60_000)` and `.with_filler(..)` |
 | `Delegation` | `Delegation::Client(settings)`, or pass a `ClientDelegation` where a `Delegation` goes |
 | `HistoryItem` | `HistoryItem::message(role, text)`, `function_call(..)`, `function_result(..)`, then `.with_id(id)` |
-| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)` or `PlaybackReport::finished(response, played, tail)` |
+| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)`, then `.with_audio_transcript(words)`, or `PlaybackReport::finished(response, played, tail)` |
 
 Results you may want in tests have constructors as well: `TranscriptionUpdate::partial`,
 `delta` and `final_result`, `Transcription::new`, `WordTimestamp::new`,
@@ -481,7 +481,7 @@ received?;
 audio conversion, and cleanup. Prism defaults to
 `wss://prism.api.rime.ai/v1/realtime`. TTS model, voice, endpoint, and timeout
 settings do not apply. Use `RealtimeConnectOptions` builders to select a voice,
-instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
+language, instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
 is permitted only for localhost. Connection, admission, and request timeouts
 default to 10, 30, and 10 seconds.
 
@@ -491,6 +491,39 @@ or generated speech while a tool runs. Filler text and instructions must be
 nonblank and have at most 500 Unicode scalar values. Omit these settings to use
 server defaults. `session.info()` returns the effective settings that Prism
 published.
+
+### Choose a language
+
+`language` sets the language Prism speaks and expects to hear. Prism speaks
+three:
+
+| `language` | Language | Default voice |
+| --- | --- | --- |
+| `"en"` (default) | English | `aurora` |
+| `"es"` | Spanish | `rosalie` |
+| `"de"` | German | `lina` |
+
+```rust,no_run
+use rimelabs_sdk::{Client, Error, RealtimeConnectOptions};
+
+async fn connect_in_spanish(client: &Client) -> Result<(), Error> {
+    let session = client
+        .realtime()
+        .connect(RealtimeConnectOptions::default().language("es"))
+        .await?;
+    println!("{:?}", session.info().language); // Some("es")
+    Ok(())
+}
+```
+
+Prism takes other forms of these tags, such as `"es-MX"`, and
+`SessionInfo::language` reports the language it chose. Without a voice, the
+session uses that language's default voice. The language is fixed once the
+session starts, so `RealtimeUpdateOptions` has no `language`; open a new
+session to change it. Prism refuses a language it does not speak with an error
+whose `realtime_fault()` code is `invalid_language`. Older Prism releases refuse
+`language` with `invalid_client_event`, and leave `SessionInfo::language` as
+`None`.
 
 ### Client-ended turns
 
@@ -1030,10 +1063,17 @@ event consumption. It carries `item_id`, `content_index`, `audio_end_ms`, and
 
 `kept_text` contains the text retained in server history. `Some("")` means no words
 remain. `None` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this text can differ from the words heard during playback.
-The event can arrive after `ResponseEnded` and does not require a retained response
-reference. `TextDone` still reports generated text.
+generated. The event does not promise a later text update. Without
+`audio_transcript`, replies with tool calls retain all words, so this text can
+differ from the words heard during playback. The event can arrive after
+`ResponseEnded` and does not require a retained response reference. `TextDone` still
+reports generated text.
+
+Add the words the caller heard with
+`PlaybackReport::interrupted(output, ms).with_audio_transcript(words)`, if your
+player knows them; send only words that have played. Prism keeps them, trimmed, as
+the reply's text, and ignores them when blank or when `audio_end_ms` is 0. Older
+Prism releases refuse a report that carries the field.
 
 In your event handler:
 
