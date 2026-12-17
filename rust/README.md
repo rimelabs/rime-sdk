@@ -435,7 +435,7 @@ Types you build for requests have constructors too, and optional settings have
 | `TurnDetection`, `TurnDetectionUpdate` | `::default()`, then `.with_interrupt_min_words(2)` and similar |
 | `RealtimeTimeouts` | `RealtimeTimeouts::default().with_ready(duration)` and similar |
 | `HistoryItem` | `HistoryItem::message(role, text)`, `function_call(..)`, `function_result(..)`, then `.with_id(id)` |
-| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)` or `PlaybackReport::finished(response, played, tail)` |
+| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)`, then `.with_audio_transcript(words)`, or `PlaybackReport::finished(response, played, tail)` |
 
 Results you may want in tests have constructors as well: `TranscriptionUpdate::partial`,
 `delta` and `final_result`, `Transcription::new`, `WordTimestamp::new`,
@@ -947,10 +947,17 @@ event consumption. It carries `item_id`, `content_index`, `audio_end_ms`, and
 
 `kept_text` contains the text retained in server history. `Some("")` means no words
 remain. `None` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this text can differ from the words heard during playback.
-The event can arrive after `ResponseEnded` and does not require a retained response
-reference. `TextDone` still reports generated text.
+generated. The event does not promise a later text update. Without
+`audio_transcript`, replies with tool calls retain all words, so this text can
+differ from the words heard during playback. The event can arrive after
+`ResponseEnded` and does not require a retained response reference. `TextDone` still
+reports generated text.
+
+Add the words the caller heard with
+`PlaybackReport::interrupted(output, ms).with_audio_transcript(words)`, if your
+player knows them; send only words that have played. Prism keeps them, trimmed, as
+the reply's text, and ignores them when blank or when `audio_end_ms` is 0. Older
+Prism releases refuse a report that carries the field.
 
 In your event handler:
 
