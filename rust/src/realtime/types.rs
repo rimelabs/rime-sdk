@@ -455,6 +455,7 @@ pub(crate) enum SilencePromptsUpdate {
 pub struct RealtimeConnectOptions {
     pub(crate) endpoint: String,
     pub(crate) voice: Option<String>,
+    pub(crate) language: Option<String>,
     pub(crate) instructions: Option<String>,
     pub(crate) tools: Vec<ToolDefinition>,
     pub(crate) interrupt: bool,
@@ -479,6 +480,7 @@ impl Default for RealtimeConnectOptions {
         Self {
             endpoint: "wss://prism.api.rime.ai/v1/realtime".into(),
             voice: None,
+            language: None,
             instructions: None,
             tools: vec![],
             interrupt: true,
@@ -540,6 +542,13 @@ impl RealtimeConnectOptions {
     /// Select a Prism voice.
     pub fn voice(mut self, value: impl Into<String>) -> Self {
         self.voice = Some(value.into());
+        self
+    }
+    /// Set the language Prism speaks and expects to hear, as a BCP 47 tag such
+    /// as "es". Omission uses Prism's default, English. It cannot change later
+    /// in the session. Older Prism releases refuse it.
+    pub fn language(mut self, value: impl Into<String>) -> Self {
+        self.language = Some(value.into());
         self
     }
     /// Set session instructions.
@@ -914,6 +923,9 @@ pub struct SessionInfo {
     /// The silence prompts Prism confirmed; None when the session has none or
     /// the server does not publish them.
     pub silence_prompts: Option<SilencePrompts>,
+    /// The language replies are spoken in, as Prism resolved the session's tag
+    /// ("es-MX" is "es"). It does not change during the session.
+    pub language: Option<String>,
 }
 impl SessionInfo {
     /// Build session settings with no published values, for example in tests.
@@ -949,6 +961,7 @@ impl SessionInfo {
             custom_lexicon: None,
             greeting: None,
             silence_prompts: None,
+            language: None,
         }
     }
 }

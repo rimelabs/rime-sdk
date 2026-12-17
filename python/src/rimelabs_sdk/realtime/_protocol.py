@@ -42,6 +42,7 @@ class SessionSettings(TypedDict):
     barge_in_opener: NotRequired[t.JsonObject]
     empty_reply: NotRequired[t.JsonObject]
     voice: NotRequired[str]
+    language: NotRequired[str]
     instructions: NotRequired[str]
     prism_response_metadata: NotRequired[t.Labels]
     truncation: NotRequired[t.JsonValue]
@@ -89,6 +90,7 @@ class SessionPatch(TypedDict, total=False):
 class SessionView:
     speed: float | None = None
     reasoning_effort: t.ReasoningEffort | Literal["unknown"] | None = None
+    language: str | None = None
     version: str | None = None
     context_terms: tuple[str, ...] | None = None
     custom_lexicon: tuple[t.PronunciationEntry, ...] | None = None
@@ -526,6 +528,7 @@ def _session(value: object) -> SessionView:
     return SessionView(
         speed=speed,
         reasoning_effort=reasoning_effort,
+        language=_string(view["language"], "session.language") if "language" in view else None,
         version=_string(view["version"], "session.version") if "version" in view else None,
         context_terms=_context_terms(view["context_terms"]) if "context_terms" in view else None,
         custom_lexicon=_custom_lexicon(view["custom_lexicon"])

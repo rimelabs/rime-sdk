@@ -163,6 +163,7 @@ Use `session.setResponseMetadata` to replace reply labels.
 | --- | --- | --- |
 | `endpoint` | No | Defaults to `wss://prism.api.rime.ai/v1/realtime`. Overrides must be full URLs; plain `ws://` is allowed only for localhost. |
 | `voice` | If the server has no default voice | Omitted or `null` uses the server default. Supplied strings must be nonblank. |
+| `language` | No | Omitted or `null` speaks English. The language Prism speaks and hears, fixed for the session; see [Choose a language](#choose-a-language). Supplied strings must be nonblank. |
 | `instructions` | No | Omitted or `null` uses server defaults. Supplied strings must be nonblank. |
 | `tools` | No | `[]`. Each tool requires `name` and a JSON Schema `parameters` object. `description` defaults to `""`. |
 | `contextTerms` | No | Omitted sends none. Words speech-to-text favors; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
@@ -185,7 +186,7 @@ Credentials come from `new Rime({ apiKey: "..." })` or `RIME_API_KEY`. Prism use
 voice, and timeout settings do not apply to Realtime.
 
 After connection, `session.info` contains `sessionId`, `requestId`, `model`,
-`voice`, `interruptOnSpeech`, `turnDetection`, `responseMetadata`,
+`voice`, `language`, `interruptOnSpeech`, `turnDetection`, `responseMetadata`,
 `toolResultTimeoutS`, and `toolContinuationTimeoutS`. `requestId` is the id
 Prism's logs use; include it when you report a problem. It is `null` on servers
 that do not send it. An event's or error's `requestId` names the SDK request
@@ -197,6 +198,30 @@ field; it does not prove that no deadline exists.
 Close the session in `finally` with `await session.close()`. Closing the parent
 client closes all its TTS and Realtime operations. Both objects also support
 `Symbol.asyncDispose`. Repeated close calls are safe.
+
+## Choose a language
+
+`language` sets the language Prism speaks and expects to hear. Prism speaks
+three:
+
+| `language` | Language | Default voice |
+| --- | --- | --- |
+| `"en"` (default) | English | `aurora` |
+| `"es"` | Spanish | `rosalie` |
+| `"de"` | German | `lina` |
+
+```ts
+const session = await client.realtime.connect({ language: "es" });
+console.log(session.info.language); // "es"
+```
+
+Prism takes other forms of these tags, such as `"es-MX"`, and
+`session.info.language` reports the language it chose. Without `voice`, the
+session uses that language's default voice. The language is fixed once the
+session starts, so `update` has no `language` option; open a new session to
+change it. Prism refuses a language it does not speak with `RimeRealtimeError`
+code `invalid_language`. Older Prism releases refuse `language` with
+`invalid_client_event`, and leave `session.info.language` as `null`.
 
 ## Optional turn timing
 

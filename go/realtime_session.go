@@ -298,6 +298,10 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 		x := *v.RequestID
 		v.RequestID = &x
 	}
+	if v.Language != nil {
+		x := *v.Language
+		v.Language = &x
+	}
 	v.ResponseMetadata = maps.Clone(v.ResponseMetadata)
 	return v
 }

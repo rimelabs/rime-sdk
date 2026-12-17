@@ -29,6 +29,7 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 		MinSilenceMS      json.RawMessage `json:"expected_min_silence_ms"`
 		ContextTerms      json.RawMessage `json:"expected_context_terms"`
 		CustomLexicon     json.RawMessage `json:"expected_custom_lexicon"`
+		Language          json.RawMessage `json:"expected_language"`
 		Reason            *string         `json:"expected_reason"`
 		IdleReason        *string         `json:"expected_idle_reason"`
 		Cause             *string         `json:"expected_cause"`
@@ -90,6 +91,15 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 				}
 				if !reflect.DeepEqual(e.info.ContextTerms, want) {
 					t.Fatalf("unexpected context terms: %#v", e.info.ContextTerms)
+				}
+			}
+			if c.Language != nil {
+				var want *string
+				if err := json.Unmarshal(c.Language, &want); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(e.info.Language, want) {
+					t.Fatalf("unexpected language: %#v", e.info.Language)
 				}
 			}
 			if c.CustomLexicon != nil {

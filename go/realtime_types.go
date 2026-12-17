@@ -204,9 +204,13 @@ type RealtimeConnectOptions struct {
 	// Truncation is nil when omitted or not published by an older server.
 	Truncation                    *Truncation
 	Endpoint, Voice, Instructions string
-	Tools                         []ToolDefinition
-	InterruptOnSpeech             *bool // Nil means true.
-	TurnDetection                 TurnDetection
+	// Language is the BCP 47 tag of the language Prism speaks and expects to
+	// hear, such as "es". Empty sends none, and Prism speaks English. It cannot
+	// change later in the session. Older Prism releases refuse it.
+	Language          string
+	Tools             []ToolDefinition
+	InterruptOnSpeech *bool // Nil means true.
+	TurnDetection     TurnDetection
 	// ClientEndsTurns means Prism detects no turns: the session starts and ends
 	// each one with StartTurn and EndTurn, and asks for replies with ReplyToTurns.
 	// TurnDetection and a false InterruptOnSpeech do not apply then. This cannot
@@ -370,6 +374,10 @@ type SessionInfo struct {
 	// server does not publish them. Prism fills in Interruptible and Then.
 	Greeting       *Greeting
 	SilencePrompts *SilencePrompts
+	// Language is the language replies are spoken in, as Prism resolved the
+	// session's tag ("es-MX" is "es"); nil when the server does not publish it.
+	// It does not change during the session.
+	Language *string
 }
 
 // RealtimeFault preserves structured service fault details. Use errors.As.

@@ -2106,5 +2106,135 @@
       "audio_transcript": 42
     },
     "valid": false
+  },
+  {
+    "name": "session update names a language",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "update-1",
+      "session": {
+        "language": "es-MX"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session update refuses a null language",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "update-1",
+      "session": {
+        "language": null
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session update refuses a nonstring language",
+    "schema": "sessionUpdateEvent",
+    "value": {
+      "type": "session.update",
+      "event_id": "update-1",
+      "session": {
+        "language": [
+          "es"
+        ]
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "session view names its language",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "language": "es"
+    },
+    "valid": true
+  },
+  {
+    "name": "session view from a server before the language field",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "session view refuses a null language",
+    "schema": "sessionView",
+    "value": {
+      "id": "s",
+      "object": "realtime.session",
+      "model": "prism",
+      "modalities": [
+        "text",
+        "audio"
+      ],
+      "instructions": "",
+      "tools": [],
+      "tool_choice": "auto",
+      "input_audio_format": "pcm16",
+      "turn_detection": {
+        "interrupt_response": true,
+        "eagerness": "auto",
+        "prism_end_of_turn_timeout_ms": 5000
+      },
+      "prism_effective_interrupt_response": true,
+      "prism_tool_waits": {
+        "result_timeout_s": 90,
+        "continuation_timeout_s": 60
+      },
+      "language": null
+    },
+    "valid": false
+  },
+  {
+    "name": "invalid language error code",
+    "schema": "errorCode",
+    "value": "invalid_language",
+    "valid": true
   }
 ]

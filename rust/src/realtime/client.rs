@@ -364,7 +364,11 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
     if let Some(value) = &o.empty_reply {
         result["empty_reply"] = added_line("empty_reply", value)?
     }
-    for (key, value) in [("voice", &o.voice), ("instructions", &o.instructions)] {
+    for (key, value) in [
+        ("voice", &o.voice),
+        ("language", &o.language),
+        ("instructions", &o.instructions),
+    ] {
         if let Some(s) = value {
             text(s, usize::MAX)?;
             result[key] = json!(s)

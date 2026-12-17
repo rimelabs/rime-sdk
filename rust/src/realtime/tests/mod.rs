@@ -2,6 +2,7 @@ mod added_lines;
 mod context_terms_and_lexicon;
 mod conversation;
 mod errors;
+mod language;
 mod lifecycle;
 mod peer;
 mod protocol;
