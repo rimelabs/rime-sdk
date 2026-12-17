@@ -19,9 +19,10 @@ newer server changes. The fixture differs from that file on purpose in these way
   optional here: `server_time_ms`, the cumulative `transcript` on transcription
   deltas, the session's `request_id`, `speed`, `version`, `truncation`,
   `prism_settings_revision`, `prism_response_metadata`, `context_terms`,
-  `custom_lexicon`, `reasoning`, `barge_in_opener`, and `empty_reply`, the turn
-  detection interrupt settings, the response's `prism_settings_revision`, and
-  `end_of_turn_min_silence_ms` on `input_audio_buffer.speech_stopped`.
+  `custom_lexicon`, `reasoning`, `barge_in_opener`, `empty_reply`, and
+  `output_audio_format`, the turn detection interrupt settings, the response's
+  `prism_settings_revision`, and `end_of_turn_min_silence_ms` on
+  `input_audio_buffer.speech_stopped`.
 - **SDK rules.** Line text (fillers, review replacements and added lines) uses
   the nonblank-text rule described below. The error codes `invalid_request` and
   `session_already_initialized` remain for older servers.
@@ -40,6 +41,11 @@ newer server changes. The fixture differs from that file on purpose in these way
   view, and the `session.delegation.created` and `session.delegation.done`
   events. `rimelabs/rime#5200` (`cd6c639aba35e5d9db250735a2ed6174e6e97050`)
   changed only their descriptions.
+- **Ahead of the pin.** The audio format names, `output_audio_format`, and the
+  `response.audio.delta` pattern that allows an odd byte count follow
+  `rimelabs/rime#3562`, merged as `5509115f301851b9dd75eda08ef3bc365ea80b5f`.
+  The same canonical base64 rule on `input_audio_buffer.append` follows
+  `rimelabs/rime#5194`, merged as `00bfa4ea52f28b1da08722b7a49a60cd09f652f5`.
 
 - `speech_to_speech.asyncapi.yaml` contains message shapes and validation rules.
   It is a test fixture. Descriptive annotations and server connection settings
@@ -256,3 +262,15 @@ refuse fields they do not declare. The view fills in Prism's defaults. Decoders
 read a delegation type they do not know as no delegation, an unknown
 `session.delegation.done` status as `unknown`, and ignore unknown
 `session.delegation.*` events.
+## Audio formats
+
+`session.update` and the session view carry `input_audio_format` and
+`output_audio_format` (`rimelabs/rime#3562`): `pcm16` or its other name
+`audio/L16`, 16 kHz in and 24 kHz out, or `audio/PCMU`, 8 kHz G.711 mu-law
+both ways. Prism fixes the formats with the first update.
+
+The SDKs keep sending only `input_audio_format: "pcm16"` by default, because
+older Prism releases refuse `output_audio_format`. A mu-law session sends
+`audio/PCMU` in both fields. Decoders read `pcm16` and `audio/L16` as `pcm16`,
+`audio/PCMU` as `mulaw`, and an absent field as `pcm16`, as older servers
+imply. They reject another name: the SDK could not play that audio.

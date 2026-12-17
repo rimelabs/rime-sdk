@@ -1,4 +1,5 @@
 mod added_lines;
+mod audio_format;
 mod context_terms_and_lexicon;
 mod conversation;
 mod delegation;

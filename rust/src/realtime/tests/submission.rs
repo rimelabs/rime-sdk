@@ -32,6 +32,7 @@ fn worker() -> (
             id: "session-1".into(),
             sequence: 0,
             converter: None,
+            audio_format: RealtimeAudioFormat::Pcm16,
             timeouts: RealtimeTimeouts::default(),
             interrupt: true,
             interrupt_policies: InterruptPolicies::default(),
@@ -93,7 +94,7 @@ fn gate() -> (Gate, mpsc::Receiver<Message>, CancellationToken) {
     )
 }
 fn dispatch(worker: &mut Worker, event: Value) {
-    let event = protocol::decode(&event.to_string(), "session-1")
+    let event = protocol::decode(&event.to_string(), "session-1", RealtimeAudioFormat::Pcm16)
         .unwrap()
         .unwrap();
     worker.dispatch(event).unwrap();
@@ -332,6 +333,7 @@ async fn runner_speech_preserves_queued_drain_and_active_write() {
                 protocol::decode(
                     r#"{"type":"session.created","session":{"id":"session-1"}}"#,
                     "session-1",
+                    RealtimeAudioFormat::Pcm16,
                 )
                 .unwrap()
                 .unwrap()
@@ -339,6 +341,7 @@ async fn runner_speech_preserves_queued_drain_and_active_write() {
             )),
             response_policies: worker.response_policies.clone(),
             budgets: RealtimeTimeouts::default(),
+            audio_format: RealtimeAudioFormat::Pcm16,
             done: done.clone(),
             wake: Arc::new(Notify::new()),
             terminal,
@@ -453,9 +456,9 @@ async fn update_acknowledgment_captures_policy_before_write_confirmation() {
     worker.advance(&writes).unwrap();
     let writing = jobs.recv().await.unwrap();
     worker.dispatch(protocol::decode(&json!({"type":"session.updated","prism_request_event_id":format!("evt_{}",writing.id),
-        "session":{"id":"session-1","voice":"test","prism_effective_interrupt_response":false,"prism_settings_revision":2}}).to_string(),"session-1").unwrap().unwrap()).unwrap();
+        "session":{"id":"session-1","voice":"test","prism_effective_interrupt_response":false,"prism_settings_revision":2}}).to_string(),"session-1", RealtimeAudioFormat::Pcm16).unwrap().unwrap()).unwrap();
     assert!(!worker.pending[0].written);
-    worker.dispatch(protocol::decode(&json!({"type":"response.created","response":{"id":"before-write-confirmation","prism_settings_revision":2}}).to_string(),"session-1").unwrap().unwrap()).unwrap();
+    worker.dispatch(protocol::decode(&json!({"type":"response.created","response":{"id":"before-write-confirmation","prism_settings_revision":2}}).to_string(),"session-1", RealtimeAudioFormat::Pcm16).unwrap().unwrap()).unwrap();
     let reference = ResponseRef {
         session_id: "session-1".into(),
         response_id: "before-write-confirmation".into(),
@@ -479,6 +482,7 @@ async fn dropping_event_stream_releases_queued_and_failed_publish_policies() {
     let first = protocol::decode(
         r#"{"type":"response.created","response":{"id":"queued-first"}}"#,
         "session-1",
+        RealtimeAudioFormat::Pcm16,
     )
     .unwrap()
     .unwrap();
@@ -489,6 +493,7 @@ async fn dropping_event_stream_releases_queued_and_failed_publish_policies() {
     let next = protocol::decode(
         r#"{"type":"response.created","response":{"id":"after-drop"}}"#,
         "session-1",
+        RealtimeAudioFormat::Pcm16,
     )
     .unwrap()
     .unwrap();
@@ -520,6 +525,7 @@ async fn hold_cancelled_delivery_full_queue_and_shutdown() {
             info: Arc::new(Mutex::new(None)),
             response_policies: worker.response_policies.clone(),
             budgets: RealtimeTimeouts::default(),
+            audio_format: RealtimeAudioFormat::Pcm16,
             done: CancellationToken::new(),
             wake: wake.clone(),
             terminal,

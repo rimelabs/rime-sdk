@@ -113,6 +113,19 @@ type AddedLineSetting struct {
 	Text string `json:"text,omitempty"`
 }
 
+// RealtimeAudioFormat is the audio a Prism session takes and replies with.
+type RealtimeAudioFormat string
+
+const (
+	// RealtimeAudioPCM16: SendAudio takes PCM16 at any PCMFormat rate, which
+	// the session converts to 16 kHz mono, and replies are 24 kHz mono PCM16.
+	// The zero value means this.
+	RealtimeAudioPCM16 RealtimeAudioFormat = "pcm16"
+	// RealtimeAudioMulaw: SendAudio takes 8 kHz mono G.711 mu-law, and replies
+	// are the same. The SDK passes the bytes on as is.
+	RealtimeAudioMulaw RealtimeAudioFormat = "mulaw"
+)
+
 // PrismFiller selects none, text, or auto speech during a tool call.
 type PrismFiller struct {
 	Type         string `json:"type"`
@@ -277,6 +290,10 @@ type RealtimeConnectOptions struct {
 	// Delegation turns on delegation, such as &ClientDelegation{}. Nil sends
 	// none, since older Prism releases refuse it.
 	Delegation Delegation
+	// AudioFormat is the audio SendAudio takes and AudioDelta holds, fixed for
+	// the session. Zero means RealtimeAudioPCM16. RealtimeAudioMulaw needs a
+	// Prism release with mu-law; older releases refuse it.
+	AudioFormat RealtimeAudioFormat
 }
 
 // ReplyOptions request a proactive reply, optionally with words to say or
@@ -300,7 +317,7 @@ type ReplyRequestOptions struct {
 	Metadata map[string]string
 }
 
-// AudioChunk contains complete signed little-endian PCM16 frames, at most 192000 bytes.
+// AudioChunk contains complete frames in Format, at most 192000 bytes.
 type AudioChunk struct {
 	Data   []byte
 	Format PCMFormat
@@ -423,6 +440,10 @@ type SessionInfo struct {
 	// a *ClientDelegation, or nil when it does not delegate or delegates in a way
 	// this SDK does not know.
 	Delegation Delegation
+	// InputAudioFormat and OutputAudioFormat are the formats Prism confirmed.
+	// A server that does not publish one uses PCM16, so it reads as
+	// RealtimeAudioPCM16 then.
+	InputAudioFormat, OutputAudioFormat RealtimeAudioFormat
 }
 
 // RealtimeFault preserves structured service fault details. Use errors.As.

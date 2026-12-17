@@ -1,20 +1,31 @@
 use crate::{Error, ErrorKind};
 
-/// Headerless signed little-endian PCM16 input, fixed for an utterance.
+/// How headerless input audio codes each sample.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PcmEncoding {
+    /// Signed 16-bit little-endian samples. The default.
+    #[default]
+    Pcm16,
+    /// G.711 mu-law, one byte per sample, at 8 kHz mono. Only Prism sessions
+    /// opened with `RealtimeAudioFormat::Mulaw` take and return it.
+    Mulaw,
+}
+
+/// Headerless input audio: PCM16 by default, or 8 kHz mono mu-law for Prism.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PcmFormat {
-    /// Frames per second: 8000, 16000, 24000, or 48000.
+    /// Frames per second: 8000, 16000, 24000, or 48000; 8000 for mu-law.
     pub sample_rate: u32,
-    /// One for mono, two for interleaved stereo.
+    /// One for mono, two for interleaved stereo; one for mu-law.
     pub channels: u16,
+    /// Sample coding. Defaults to PCM16.
+    pub encoding: PcmEncoding,
 }
 impl Default for PcmFormat {
     fn default() -> Self {
-        Self {
-            sample_rate: 16_000,
-            channels: 1,
-        }
+        Self::new(16_000, 1)
     }
 }
 impl PcmFormat {
@@ -24,18 +35,43 @@ impl PcmFormat {
         Self {
             sample_rate,
             channels,
+            encoding: PcmEncoding::Pcm16,
         }
     }
-    pub(crate) fn validate(self) -> Result<(), Error> {
-        if !matches!(self.sample_rate, 8000 | 16000 | 24000 | 48000)
-            || !matches!(self.channels, 1 | 2)
-        {
-            return Err(Error::new(
-                ErrorKind::AudioFormat,
-                "use PCM16 at 8, 16, 24 or 48 kHz, with one or two channels",
-            ));
+    /// Describe 8 kHz mono G.711 mu-law, the audio a mu-law Prism session
+    /// takes and returns.
+    pub fn mulaw() -> Self {
+        Self {
+            sample_rate: 8_000,
+            channels: 1,
+            encoding: PcmEncoding::Mulaw,
         }
-        Ok(())
+    }
+    /// Bytes in one frame: one sample for each channel.
+    pub(crate) fn frame_bytes(self) -> usize {
+        let sample_bytes = match self.encoding {
+            PcmEncoding::Pcm16 => 2,
+            PcmEncoding::Mulaw => 1,
+        };
+        self.channels as usize * sample_bytes
+    }
+    pub(crate) fn validate(self) -> Result<(), Error> {
+        let (supported, rule) = match self.encoding {
+            PcmEncoding::Pcm16 => (
+                matches!(self.sample_rate, 8000 | 16000 | 24000 | 48000)
+                    && matches!(self.channels, 1 | 2),
+                "use PCM16 at 8, 16, 24 or 48 kHz, with one or two channels",
+            ),
+            PcmEncoding::Mulaw => (
+                self.sample_rate == 8000 && self.channels == 1,
+                "use mu-law at 8 kHz with one channel",
+            ),
+        };
+        if supported {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::AudioFormat, rule))
+        }
     }
 }
 
@@ -51,6 +87,11 @@ pub(crate) struct InputAudio {
 }
 impl InputAudio {
     pub fn new(format: PcmFormat) -> Self {
+        debug_assert_eq!(
+            format.encoding,
+            PcmEncoding::Pcm16,
+            "the converter reads PCM16"
+        );
         Self {
             format,
             pending: Vec::new(),

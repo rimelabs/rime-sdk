@@ -37,7 +37,7 @@ func TestRealtimeToolArgumentsPreserveNumbers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, err := decodeRealtime(raw, "s")
+		w, err := decodeRealtime(raw, "s", RealtimeAudioPCM16)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestRealtimeToolArgumentsPreserveNumbers(t *testing.T) {
 	}
 	for _, argument := range []string{`{} {}`, `{} trailing`, `null`, `[]`, `1`, `{"nested":[{"value":1e999}]}`} {
 		raw, _ := json.Marshal(rtObject{"type": "response.function_call_arguments.done", "response_id": "r", "call_id": "c", "item_id": "i", "name": "test", "arguments": argument})
-		if _, err := decodeRealtime(raw, "s"); !errors.Is(err, ErrStream) {
+		if _, err := decodeRealtime(raw, "s", RealtimeAudioPCM16); !errors.Is(err, ErrStream) {
 			t.Fatalf("accepted invalid arguments %q: %v", argument, err)
 		}
 	}

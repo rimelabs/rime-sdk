@@ -286,7 +286,7 @@ Pass these fields in `rime.TranscriptionOptions`.
 | `Language` | Spoken BCP-47 language tag from the 13-language [STT catalog](https://docs.rime.ai/docs/stt/recognition#language) (such as `"en"` or `"es"`); passed unchanged to the service. | Yes | None; no SDK automatic detection. |
 | `Mode` | `rime.TranscriptionWritten` normalizes written text; `rime.TranscriptionVerbatim` prefers spoken wording (not supported for Indonesian `"id"`). | No | `TranscriptionWritten` when empty. |
 | `ContextTerms` | `[]string` recognition hints, such as `[]string{"Rime"}`; hints do not force a match. | No | Empty slice. |
-| `InputFormat` | `rime.PCMFormat{SampleRate: 16000, Channels: 1}`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. | No | 16 kHz mono PCM16; zero fields select these defaults. |
+| `InputFormat` | `rime.PCMFormat{SampleRate: 16000, Channels: 1}`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. PCM16 only: a mu-law `Encoding` returns `ErrAudioFormat`. | No | 16 kHz mono PCM16; zero fields select these defaults. |
 | `Timeout` | `*time.Duration` overall budget, including source/consumer pauses; `nil` or a pointer to zero disables it. Negative values are invalid. | No | `nil`; independent of the client timeout. |
 
 ### Example: transcribe a recording
@@ -386,7 +386,9 @@ additions below are not breaking changes. Write code that accepts them:
 
 - Exported structs can gain fields. Use keyed struct literals, such as
   `rime.Config{APIKey: key}`; positional literals stop compiling when a field
-  is added. `go vet` reports unkeyed literals of imported structs.
+  is added. `go vet` reports unkeyed literals of imported structs. For
+  example, `PCMFormat` gained `Encoding`, so `rime.PCMFormat{16000, 1}` no
+  longer compiles; write `rime.PCMFormat{SampleRate: 16000, Channels: 1}`.
 - `RealtimeEvent`, `PlaybackReport`, `TranscriptionUpdate`, `ReviewDecision` and
   `ReviewTimeout` can gain types. Give a type switch on them a `default` case.
 - String values, such as `SpeechStopped.EndReason`, can gain values.
@@ -550,6 +552,37 @@ matching `ErrInput` for `TurnDetection` or a false `InterruptOnSpeech`, and
 `InterruptOnSpeech` is false, because speech alone interrupts nothing.
 `EndTurn` also works without this setting: it ends the turn under way and
 returns once sent, and Prism replies as usual.
+
+### Mu-law audio
+
+`RealtimeConnectOptions.AudioFormat` chooses the audio a session takes and
+replies with. It is fixed for the session.
+
+| `AudioFormat` | `SendAudio` takes | `AudioDelta` holds |
+| --- | --- | --- |
+| `rime.RealtimeAudioPCM16` | PCM16 at 8, 16, 24 or 48 kHz, mono or stereo. The SDK converts it to 16 kHz mono. The default. | 24 kHz mono PCM16. |
+| `rime.RealtimeAudioMulaw` | 8 kHz mono G.711 mu-law, sent as is in 40 ms appends. | 8 kHz mono mu-law, as Prism sent it. |
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{AudioFormat: rime.RealtimeAudioMulaw})
+if err != nil {
+	return err
+}
+defer session.Close()
+mulaw := rime.PCMFormat{SampleRate: 8000, Channels: 1, Encoding: rime.PCMMulaw}
+if err := session.SendAudio(ctx, rime.AudioChunk{Data: frame, Format: mulaw}); err != nil {
+	return err
+}
+```
+
+A chunk in the other format returns an error matching `ErrAudioFormat`, and
+nothing is sent. `session.Info().InputAudioFormat` and `OutputAudioFormat` are
+the formats Prism confirmed. A server that does not publish them reads as
+`RealtimeAudioPCM16`. Speech-to-text takes PCM16 only.
+
+Available in the next SDK release. Prism `20261216` is the first release that
+takes mu-law; older releases refuse `audio/PCMU`. The default still
+sends only `input_audio_format: "pcm16"`, so it works with every release.
 
 ### Update session settings
 
@@ -715,9 +748,11 @@ Normal closure returns `io.EOF` after the remaining queued events.
 Prism enforces its context limit for typed turns, proactive instructions, and history.
 The SDK preserves the server's refusal and does not impose a 4,000-character cap.
 Tool filler text and filler instructions contain at most 500 Unicode scalar values. Input audio
-contains complete PCM16 frames and at most 192000 bytes per chunk. Input supports
-mono or stereo at 8, 16, 24, or 48 kHz. The session sends mono 16 kHz PCM and
-receives mono 24 kHz PCM. A clear or input-format change resets conversion.
+contains complete frames and at most 192000 bytes per chunk. PCM16 input supports
+mono or stereo at 8, 16, 24, or 48 kHz. A PCM16 session sends mono 16 kHz PCM and
+receives mono 24 kHz PCM. A mu-law session sends and receives 8 kHz mono mu-law
+as is; see [Mu-law audio](#mu-law-audio). A clear or input-format change resets
+conversion.
 Use `HoldResponse(ctx, response)` when delayed work needs response metadata.
 Call `Release()` on the returned `*ResponseHold`, normally with `defer`.
 Release is idempotent and safe after session closure.

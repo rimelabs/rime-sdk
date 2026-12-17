@@ -16,9 +16,22 @@ type AudioSource func(context.Context) ([]byte, error)
 
 // PCMFormat describes raw audio without a file header.
 type PCMFormat struct {
-	SampleRate int // Frames per second: 8000, 16000, 24000 or 48000. Zero means 16000.
-	Channels   int // One (mono) or two (interleaved stereo). Zero means one.
+	// SampleRate is frames per second: 8000, 16000, 24000 or 48000 for PCM16,
+	// and 8000 for mu-law. Zero means 16000 for PCM16 and 8000 for mu-law.
+	SampleRate int
+	Channels   int // One (mono) or two (interleaved stereo, PCM16 only). Zero means one.
+	// Encoding is how samples are stored. Zero means PCMS16LE. Only a Prism
+	// session opened with RealtimeAudioMulaw takes or returns PCMMulaw.
+	Encoding PCMEncoding
 }
+
+// PCMEncoding says how raw audio stores samples.
+type PCMEncoding string
+
+const (
+	PCMS16LE PCMEncoding = "pcm_s16le" // Signed 16-bit little-endian PCM.
+	PCMMulaw PCMEncoding = "mulaw"     // G.711 mu-law, one byte per sample.
+)
 
 // TranscriptionMode selects transcript presentation.
 type TranscriptionMode string
@@ -55,7 +68,7 @@ type TranscriptionOptions struct {
 	Language       string                      // Required language tag, such as "en" or "es"; passed unchanged.
 	Mode           TranscriptionMode           // Zero means TranscriptionWritten.
 	ContextTerms   []string                    // Optional recognition hints, copied without normalization.
-	InputFormat    PCMFormat                   // Zero means mono PCM16 at 16000 frames per second.
+	InputFormat    PCMFormat                   // Zero means mono PCM16 at 16000 frames per second. PCM16 only.
 	Timeout        *time.Duration              // Overall budget from first Recv; nil or zero disables it.
 }
 
@@ -116,6 +129,9 @@ func (service *STTService) Stream(ctx context.Context, source AudioSource, optio
 	format, err := resolvePCMFormat(options.InputFormat)
 	if err != nil {
 		return nil, err
+	}
+	if format.Encoding != PCMS16LE {
+		return nil, failure(ErrAudioFormat, "speech-to-text takes PCM16 audio")
 	}
 	var budget time.Duration
 	if options.Timeout != nil {

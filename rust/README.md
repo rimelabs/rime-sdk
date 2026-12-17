@@ -264,7 +264,7 @@ Import `PcmFormat`, `TranscriptionMode`, and `TranscriptionOptions` from `rimela
 | `TranscriptionOptions::new(language)` | Spoken BCP-47 language tag from the 13-language [STT catalog](https://docs.rime.ai/docs/stt/recognition#language) (such as `"en"` or `"es"`); passed unchanged to the service. | Yes | None; no SDK automatic detection. |
 | `.mode(mode)` | `TranscriptionMode::Written` normalizes written text; `Verbatim` prefers spoken wording (not supported for Indonesian `"id"`). | No | `Written` |
 | `.context_terms(terms)` | `Vec<String>` recognition hints, such as `vec!["Rime".into()]`; hints do not force a match. | No | Empty vector. |
-| `.input_format(format)` | `PcmFormat::new(16000, 1)`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. | No | `PcmFormat::default()`: 16 kHz mono PCM16. |
+| `.input_format(format)` | `PcmFormat::new(16000, 1)`: rates `8000`, `16000`, `24000`, `48000`; channels `1` or `2`. `PcmFormat::mulaw()` is refused. | No | `PcmFormat::default()`: 16 kHz mono PCM16. |
 | `.timeout(budget)` | `Some(Duration)` overall budget, including source/consumer pauses; `None` disables it. Zero is invalid. | No | `None`; independent of the client timeout. |
 
 ### Example: transcribe a recording
@@ -429,7 +429,7 @@ Types you build for requests have constructors too, and optional settings have
 | Type | Build it with |
 | --- | --- |
 | `AudioChunk` | `AudioChunk::new(data, PcmFormat::default())` |
-| `PcmFormat` | `PcmFormat::new(24_000, 1)` or `PcmFormat::default()` |
+| `PcmFormat` | `PcmFormat::new(24_000, 1)`, `PcmFormat::default()`, or `PcmFormat::mulaw()` |
 | `PronunciationEntry` | `PronunciationEntry::new(spelling, pronunciation)` |
 | `ToolDefinition` | `ToolDefinition::new(name, description, schema)`, then `.with_prism_filler(..)` |
 | `TurnDetection`, `TurnDetectionUpdate` | `::default()`, then `.with_interrupt_min_words(2)` and similar |
@@ -668,7 +668,7 @@ their request shape, and replies to speech use session labels.
 | `hold_response` | Hold response metadata until the guard is dropped. |
 | `cancel` | Cancel a retained response. |
 | `set_response_metadata` | Replace the labels for later replies once Prism confirms. |
-| `send_audio` / `clear_audio` | Convert input PCM or clear the input buffer. |
+| `send_audio` / `clear_audio` | Send input audio or clear the input buffer. |
 | `start_turn` / `end_turn` | Start or end the user's turn; see [Client-ended turns](#client-ended-turns). |
 | `reply_to_turns` | Ask for the reply to the turns you ended, with `client_ends_turns`. |
 | `reply_to_turns_with_options` | Ask for that reply with labels for this reply. |
@@ -681,7 +681,8 @@ returns server refusals without its own 4,000-character cap. Audio chunks
 contain complete PCM16 frames and at most 192000 bytes. Input supports mono or
 stereo at 8, 16, 24, or 48 kHz. The session sends mono 16 kHz PCM and receives
 mono 24 kHz PCM. Clear audio to reset the streaming converter. A change of input
-format also resets it.
+format also resets it. A mu-law session sends and receives 8 kHz mu-law
+instead; see [Mu-law audio](#mu-law-audio).
 
 Session handles can be cloned. Dropping the last handle requests cleanup.
 Explicit `close().await` confirms cleanup. Closing the parent client stops its
@@ -952,6 +953,34 @@ Any update can change either line; a reply keeps the settings in force when it
 starts. `SessionInfo::barge_in_opener` and `SessionInfo::empty_reply` are the
 lines Prism confirmed, `Auto` from a server that does not publish them, and
 `Unknown` for a type this SDK release does not know, which cannot be sent.
+
+### Mu-law audio
+
+Available in the next SDK release. `audio_format(RealtimeAudioFormat::Mulaw)`
+opens a session that takes and returns 8 kHz mono G.711 mu-law. Prism `20261216`
+is the first release that takes `audio/PCMU`; older releases refuse it. The SDK
+sends and returns mu-law as is: send chunks in `PcmFormat::mulaw()`, and
+`AudioDelta` chunks arrive in that format. It does not convert between PCM16 and
+mu-law, so `send_audio` refuses a chunk in the other format with
+`ErrorKind::AudioFormat`. The format is fixed for the session; the default is
+`RealtimeAudioFormat::Pcm16`. `SessionInfo::input_audio_format` and
+`output_audio_format` are what Prism confirmed, `Pcm16` from a server that does
+not publish them.
+
+```rust,no_run
+use rimelabs_sdk::{
+    AudioChunk, Client, Error, PcmFormat, RealtimeAudioFormat, RealtimeConnectOptions,
+};
+
+async fn answer_call(client: &Client, caller_audio: Vec<u8>) -> Result<(), Error> {
+    let options = RealtimeConnectOptions::default().audio_format(RealtimeAudioFormat::Mulaw);
+    let session = client.realtime().connect(options).await?;
+    session
+        .send_audio(AudioChunk::new(caller_audio, PcmFormat::mulaw()))
+        .await?;
+    Ok(())
+}
+```
 
 ### Conversation runner and examples
 

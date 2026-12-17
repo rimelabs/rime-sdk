@@ -62,7 +62,7 @@ Each `ConversationOutput` implements:
 
 | Method | Contract |
 | --- | --- |
-| `write(chunk: AudioChunk): void` | Queue 24 kHz mono PCM16 without blocking. Bound the queue and throw on overflow. |
+| `write(chunk: AudioChunk): void` | Queue audio in `chunk.format` without blocking: 24 kHz mono PCM16, or 8 kHz mono mu-law in a [mu-law session](#mu-law-audio). Bound the queue and throw on overflow. |
 | `end(): void` | Accept no more audio. Let queued and device audio drain. |
 | `completion(signal: AbortSignal): Promise<number>` | Return actual played milliseconds after drain or interruption. Reject if measurement fails or the signal aborts. |
 
@@ -174,6 +174,7 @@ Use `session.setResponseMetadata` to replace reply labels.
 | `turnDetection` | No | Omitted settings use the server's turn timing defaults. |
 | `clientEndsTurns` | No | `false`. `true` makes your application start and end each user turn; see [Client-ended turns](#client-ended-turns). |
 | `delegation` | No | Omitted sends none. Lets the model ask your expert; see [Client delegation](#client-delegation). |
+| `audioFormat` | No | `"pcm16"`. `"mulaw"` sends and receives 8 kHz mono G.711 mu-law; see [Mu-law audio](#mu-law-audio). Fixed for the session. |
 | `timeouts` | No | `{ connectS: 10, readyS: 30, requestS: 10 }`. Each field is optional. Units are seconds. |
 | `model` | No | `"prism"`, the only accepted value. |
 | `requestId` | No | Sent as `x-request-id`. It must be nonblank printable ASCII, or the SDK throws `RimeInputError`. Prism replaces IDs longer than 128 characters. A gateway can replace shorter IDs too. Read `session.info.requestId` for the ID Prism actually used. |
@@ -188,7 +189,8 @@ voice, and timeout settings do not apply to Realtime.
 
 After connection, `session.info` contains `sessionId`, `requestId`, `model`,
 `voice`, `language`, `interruptOnSpeech`, `turnDetection`, `responseMetadata`,
-`toolResultTimeoutS`, and `toolContinuationTimeoutS`. `requestId` is the id
+`inputAudioFormat`, `outputAudioFormat`, `toolResultTimeoutS`, and
+`toolContinuationTimeoutS`. `requestId` is the id
 Prism's logs use; include it when you report a problem. It is `null` on servers
 that do not send it. An event's or error's `requestId` names the SDK request
 that caused it instead.
@@ -474,17 +476,45 @@ await session.sendAudio({
 ```
 
 Supported `sampleRate` values are `8000`, `16000`, `24000`, and `48000`.
-Channels can be `1` or `2`; `encoding` can only be `"pcm_s16le"`. Each field in
-`format` is optional. Chunks must contain complete sample frames and at most
-192,000 bytes. The SDK downmixes and resamples to 16 kHz mono, retaining state
-across calls. A format change or acknowledged `clearAudio()` resets that state.
+Channels can be `1` or `2`; `encoding` is `"pcm_s16le"`, or `"mulaw"` in a
+[mu-law session](#mu-law-audio). Each field in `format` is optional. Chunks
+must contain complete sample frames and at most 192,000 bytes. The SDK
+downmixes and resamples PCM16 to 16 kHz mono, retaining state across calls. A
+format change or acknowledged `clearAudio()` resets that state.
 
 Await each send and bound your capture queue. Keep audio flowing, including
 silence and while the assistant speaks or tools run. Prism detects and commits
 speech; there is no manual commit method. Echo cancellation belongs to your app.
 
-Received `audio.delta` events carry 24 kHz mono PCM16. The outgoing chunk limit
-does not apply to received audio.
+Received `audio.delta` events carry 24 kHz mono PCM16, or 8 kHz mono mu-law in
+a mu-law session; `chunk.format` says which. The outgoing chunk limit does not
+apply to received audio.
+
+## Mu-law audio
+
+Available in the next SDK release. Prism `20261216` is the first release that
+takes mu-law; older releases refuse it, so the SDK asks for it only when you
+set `audioFormat: "mulaw"`.
+
+A mu-law session takes and sends 8 kHz mono G.711 mu-law, the usual telephone
+audio. The SDK sends your bytes and returns Prism's as is, with no conversion.
+Each chunk you send needs the format below; any other chunk throws
+`RimeAudioFormatError` before anything is sent, as a mu-law chunk does in a
+PCM16 session. Each `audio.delta` chunk has the same format and can hold an
+odd number of bytes.
+
+```ts
+const session = await client.realtime.connect({ audioFormat: "mulaw" });
+await session.sendAudio({
+  data: mulawBytes,
+  format: { sampleRate: 8000, channels: 1, encoding: "mulaw" },
+});
+console.log(session.info.outputAudioFormat); // "mulaw"
+```
+
+`session.info.inputAudioFormat` and `session.info.outputAudioFormat` are the
+formats Prism confirmed, `"pcm16"` or `"mulaw"`. A server that does not publish
+them reads as `"pcm16"`.
 
 ## Handle tools
 

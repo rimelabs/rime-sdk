@@ -1,5 +1,5 @@
 use super::peer::{event, Peer};
-use crate::realtime::{client, protocol};
+use crate::realtime::{client, protocol, RealtimeAudioFormat};
 use crate::{
     HistoryItem, HistoryRole, RealtimeConnectOptions, RealtimeEvent, RealtimeUpdateOptions,
     ReplyOptions, Review, ReviewDecision, ReviewTimeout, TurnDetection, TurnDetectionUpdate,
@@ -83,6 +83,7 @@ fn new_received_values_preserve_absence_and_reject_malformed_fields() {
         }})
         .to_string(),
         "session-1",
+        RealtimeAudioFormat::Pcm16,
     )
     .unwrap()
     .unwrap();
@@ -96,11 +97,15 @@ fn new_received_values_preserve_absence_and_reject_malformed_fields() {
         info.review.unwrap().on_timeout,
         ReviewTimeout::Say("Wait.".into())
     );
-    let old = protocol::decode(r#"{"type":"session.created","session":{"id":"s"}}"#, "")
-        .unwrap()
-        .unwrap()
-        .info
-        .unwrap();
+    let old = protocol::decode(
+        r#"{"type":"session.created","session":{"id":"s"}}"#,
+        "",
+        RealtimeAudioFormat::Pcm16,
+    )
+    .unwrap()
+    .unwrap()
+    .info
+    .unwrap();
     assert!(old.version.is_none() && old.speed.is_none() && old.review.is_none());
     for (key, value) in [
         ("version", json!(null)),
@@ -112,7 +117,8 @@ fn new_received_values_preserve_absence_and_reject_malformed_fields() {
         assert!(
             protocol::decode(
                 &json!({"type":"session.updated","session":session}).to_string(),
-                "s"
+                "s",
+                RealtimeAudioFormat::Pcm16
             )
             .is_err(),
             "{key}"
@@ -127,7 +133,8 @@ fn new_received_values_preserve_absence_and_reject_malformed_fields() {
     ] {
         assert!(protocol::decode(
             &json!({"type":"prism.typed_input.ready","server_time_ms":bad}).to_string(),
-            "s"
+            "s",
+            RealtimeAudioFormat::Pcm16
         )
         .is_err());
     }
@@ -147,6 +154,7 @@ fn speed_bounds_apply_to_connect_updates_and_received_settings() {
         let wire = protocol::decode(
             &json!({"type":"session.updated","session":{"id":"s","speed":value}}).to_string(),
             "s",
+            RealtimeAudioFormat::Pcm16,
         )
         .unwrap()
         .unwrap();
@@ -167,7 +175,8 @@ fn speed_bounds_apply_to_connect_updates_and_received_settings() {
         );
         assert!(protocol::decode(
             &json!({"type":"session.updated","session":{"id":"s","speed":value}}).to_string(),
-            "s"
+            "s",
+            RealtimeAudioFormat::Pcm16
         )
         .is_err());
     }
@@ -289,7 +298,8 @@ fn received_turn_settings_reject_out_of_range_values() {
             protocol::decode(
                 &json!({"type":"session.updated","session":{"id":"s","turn_detection":detection}})
                     .to_string(),
-                "s"
+                "s",
+                RealtimeAudioFormat::Pcm16
             )
             .is_err(),
             "{field}"

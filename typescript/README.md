@@ -37,6 +37,8 @@ a default message. The SDK does not retry the connection automatically.
 With `RIME_API_KEY` set, the SDK connects to
 `wss://prism.api.rime.ai/v1/realtime` and uses the server's default voice.
 Pass `endpoint` or `voice` to select another deployment or voice.
+For telephone audio, `audioFormat: "mulaw"` sends and returns 8 kHz mu-law; see the
+[Prism guide](https://github.com/rimelabs/rime-sdk/blob/main/typescript/docs/realtime.md#mu-law-audio).
 
 Record a short question and export it as `question.wav`, using **16 kHz, mono, signed 16-bit PCM WAV**.
 Save the following as `prism.mjs` beside that file. It sends the recording at capture speed,

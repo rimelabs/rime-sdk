@@ -28,11 +28,12 @@ from .._errors import (
     RimeUnavailableError,
 )
 from ..tts._lexicon import PronunciationEntry
-from ._protocol import SessionSettings, truncation_settings
+from ._protocol import AUDIO_WIRE, SessionSettings, truncation_settings
 from ._protocol import response_metadata as _response_metadata
 from ._session import RealtimeSession
 from ._settings import (
     added_line_setting,
+    audio_format_setting,
     context_terms_setting,
     custom_lexicon_setting,
     delegation_settings,
@@ -51,6 +52,7 @@ from ._types import (
     Greeting,
     JsonValue,
     Labels,
+    RealtimeAudioFormat,
     RealtimeTimeouts,
     ReasoningEffort,
     Review,
@@ -196,6 +198,7 @@ class Realtime:
         interrupt_on_speech: bool = True,
         turn_detection: TurnDetection | None = None,
         client_ends_turns: bool = False,
+        audio_format: RealtimeAudioFormat = "pcm16",
         speed: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         review: Review | None = None,
@@ -241,6 +244,9 @@ class Realtime:
         off, and empty_reply what a spoken reply says when the model wrote nothing and called no
         tool. Omitted, each stays out of the request, since older Prism releases refuse them, and
         Prism uses its own line. session.update can change either.
+        audio_format fixes the session's audio both ways. pcm16 takes PCM16 of any PCMFormat
+        and returns 24 kHz PCM16. mulaw takes and returns 8 kHz mono mu-law unchanged; it
+        needs a Prism release with mu-law support, since older ones refuse it.
         """
         self._client._check_loop()
         self._client._check_open()
@@ -262,12 +268,16 @@ class Realtime:
         if model != "prism":
             raise RimeInputError("The realtime model must be prism")
         detection: dict[str, JsonValue] = {"interrupt_response": interrupt_on_speech}
+        audio_format = audio_format_setting(audio_format)
+        audio = AUDIO_WIRE[audio_format]
         settings: SessionSettings = {
             "modalities": ["text", "audio"],
-            "input_audio_format": "pcm16",
+            "input_audio_format": audio.name,
             "turn_detection": detection,
             "tools": tool_settings(tools),
         }
+        if audio.sends_output_format:
+            settings["output_audio_format"] = audio.name
         if context_terms is not None:
             settings["context_terms"] = context_terms_setting(context_terms)
         if custom_lexicon is not None:
@@ -342,7 +352,9 @@ class Realtime:
                     raise RimeUnavailableError("Realtime endpoint is unavailable") from None
                 except (InvalidHandshake, InvalidURI, ValueError):
                     raise RimeUnavailableError("Realtime handshake failed") from None
-                session = RealtimeSession(socket, timeouts, review=review, greeting=greeting)
+                session = RealtimeSession(
+                    socket, timeouts, review=review, greeting=greeting, audio_format=audio_format
+                )
                 self._sessions.add(session)
                 await session._initialize(settings)
                 self._client._check_open()

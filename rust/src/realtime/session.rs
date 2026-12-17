@@ -137,6 +137,8 @@ pub struct RealtimeSession {
     info: Arc<Mutex<Option<SessionInfo>>>,
     response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
     budgets: RealtimeTimeouts,
+    /// Fixed at connection: the chunks `send_audio` takes.
+    audio_format: RealtimeAudioFormat,
     done: CancellationToken,
     wake: Arc<Notify>,
     terminal: Arc<Mutex<Option<Error>>>,
@@ -366,6 +368,8 @@ struct Worker {
     id: String,
     sequence: u64,
     converter: Option<(crate::PcmFormat, InputAudio)>,
+    /// Fixed at connection: how input audio is sent and reply audio decoded.
+    audio_format: RealtimeAudioFormat,
     timeouts: RealtimeTimeouts,
     interrupt: bool,
     interrupt_policies: InterruptPolicies,
@@ -383,6 +387,7 @@ pub(super) async fn connect(
     settings: Value,
 ) -> Result<RealtimeSession, Error> {
     let budgets = options.timeouts;
+    let audio_format = options.audio_format;
     let stop = inner.cancellation.child_token();
     let lease = Arc::new(Lease(stop.clone()));
     let done = CancellationToken::new();
@@ -418,6 +423,7 @@ pub(super) async fn connect(
             id: String::new(),
             sequence: 0,
             converter: None,
+            audio_format,
             timeouts: options.timeouts,
             interrupt: options.interrupt && !options.client_ends_turns,
             interrupt_policies: InterruptPolicies::default(),
@@ -473,6 +479,7 @@ pub(super) async fn connect(
         info,
         response_policies,
         budgets,
+        audio_format,
         done,
         wake,
         terminal,
@@ -841,20 +848,18 @@ impl RealtimeSession {
             ))
         }
     }
-    /// Convert and submit a bounded chunk of complete PCM16 frames.
+    /// Submit a bounded chunk of complete frames: PCM16, which the SDK
+    /// converts, or mu-law in a mu-law session, sent as is.
     /// Dropping this future before submission sends nothing. Dropping it during
     /// socket submission closes the session without replaying the audio.
     pub async fn send_audio(&self, audio: AudioChunk) -> Result<(), Error> {
         audio.format.validate()?;
-        if audio.data.len() > 192000
-            || !audio
-                .data
-                .len()
-                .is_multiple_of(audio.format.channels as usize * 2)
+        self.audio_format.check_input(audio.format)?;
+        if audio.data.len() > 192000 || !audio.data.len().is_multiple_of(audio.format.frame_bytes())
         {
             return Err(Error::new(
                 ErrorKind::AudioFormat,
-                "audio must have complete PCM16 frames and at most 192000 bytes",
+                "audio must have complete frames and at most 192000 bytes",
             ));
         }
         let mut c = Command::new(Kind::Audio, json!({}));

@@ -58,6 +58,15 @@ type RealtimeSession struct {
 	// uninterruptibleGreeting is true when the caller's speech must not cut the
 	// greeting: Prism keeps speaking it, so playback must too.
 	uninterruptibleGreeting bool
+	// audioFormat is the connect option, fixed for the session.
+	audioFormat RealtimeAudioFormat
+}
+
+// audio says how this session sends and reads audio. Connect refused any
+// format without a codec.
+func (s *RealtimeSession) audio() rtAudioCodec {
+	codec, _ := s.audioFormat.codec()
+	return codec
 }
 
 // ResponseHold retains response metadata. Call Release when the owner is done.
@@ -636,15 +645,19 @@ func (s *RealtimeSession) requireClientTurns() error {
 	return nil
 }
 
-// SendAudio converts and submits PCM16 input. Cancellation before submission sends
+// SendAudio submits input in the session's AudioFormat: PCM16 is converted to
+// 16 kHz mono and mu-law is sent as is. Cancellation before submission sends
 // nothing. Cancellation during socket submission closes the session without replay.
 func (s *RealtimeSession) SendAudio(ctx context.Context, chunk AudioChunk) error {
 	format, e := resolvePCMFormat(chunk.Format)
 	if e != nil {
 		return e
 	}
-	if len(chunk.Data) > 192000 || len(chunk.Data)%(2*format.Channels) != 0 {
-		return failure(ErrAudioFormat, "audio must have complete PCM16 frames and at most 192000 bytes")
+	if input := s.audio().input; format.Encoding != input {
+		return failure(ErrAudioFormat, "this session takes "+string(input)+" audio")
+	}
+	if len(chunk.Data) > 192000 || len(chunk.Data)%format.frameBytes() != 0 {
+		return failure(ErrAudioFormat, "audio must have complete frames and at most 192000 bytes")
 	}
 	chunk.Format = format
 	chunk.Data = append([]byte(nil), chunk.Data...)
@@ -822,7 +835,7 @@ func (s *RealtimeSession) run(address, key, requestID string, settings rtObject)
 				terminal = read.err
 				return
 			}
-			event, e := decodeRealtime(read.data, w.sessionID)
+			event, e := decodeRealtime(read.data, w.sessionID, s.audioFormat)
 			if e != nil {
 				terminal = e
 				return
@@ -1124,27 +1137,33 @@ func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 	w.sequence++
 	c.id = fmt.Sprintf("evt_%d", w.sequence)
 	if c.kind == "audio" {
-		previous := w.converter
-		if previous == nil || previous.format != c.audio.Format {
-			previous = newPCMInput(c.audio.Format)
+		// Mu-law chunks are Prism's 8 kHz mono already; only PCM16 is converted.
+		wireAudio := c.audio.Data
+		if c.audio.Format.Encoding == PCMS16LE {
+			previous := w.converter
+			if previous == nil || previous.format != c.audio.Format {
+				previous = newPCMInput(c.audio.Format)
+			}
+			next := *previous
+			next.pending = append([]byte(nil), previous.pending...)
+			var converted []byte
+			e := next.feed(c.ctx, c.audio.Data, func(b []byte) error { converted = append(converted, b...); return nil })
+			if e != nil {
+				return false, e
+			}
+			wireAudio = converted
+			c.converter = &next
 		}
-		next := *previous
-		next.pending = append([]byte(nil), previous.pending...)
-		var converted []byte
-		e := next.feed(c.ctx, c.audio.Data, func(b []byte) error { converted = append(converted, b...); return nil })
-		if e != nil {
-			return false, e
-		}
-		for len(converted) > 0 {
-			n := min(1280, len(converted))
-			b, e := rtEncode(c.id, wire, rtObject{"audio": base64.StdEncoding.EncodeToString(converted[:n])})
+		appendBytes := w.s.audio().appendBytes
+		for len(wireAudio) > 0 {
+			n := min(appendBytes, len(wireAudio))
+			b, e := rtEncode(c.id, wire, rtObject{"audio": base64.StdEncoding.EncodeToString(wireAudio[:n])})
 			if e != nil {
 				return false, e
 			}
 			c.frames = append(c.frames, b)
-			converted = converted[n:]
+			wireAudio = wireAudio[n:]
 		}
-		c.converter = &next
 	} else {
 		b, e := rtEncode(c.id, wire, c.body)
 		if e != nil {

@@ -4,11 +4,12 @@ import copy
 import json
 from collections import deque
 from collections.abc import Sequence
+from typing import cast
 
 from .._errors import RimeInputError, RimeResourceLimitError
 from ..tts._lexicon import PronunciationEntry, snapshot
 from . import _types as t
-from ._protocol import _LexiconEntry, _Tool
+from ._protocol import AUDIO_WIRE, _LexiconEntry, _Tool
 from ._types import JsonObject, PrismFiller, ToolDefinition
 
 
@@ -71,6 +72,13 @@ def nonblank_setting(name: str, value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise RimeInputError(f"{name} must be nonblank")
     return value
+
+
+def audio_format_setting(value: object) -> t.RealtimeAudioFormat:
+    """Check a session audio format before connecting."""
+    if not isinstance(value, str) or value not in AUDIO_WIRE:
+        raise RimeInputError("audio_format must be pcm16 or mulaw")
+    return cast(t.RealtimeAudioFormat, value)
 
 
 def speed_setting(value: float) -> float:

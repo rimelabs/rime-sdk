@@ -41,7 +41,8 @@ async with Rime() as client:
 
 The input adapter implements `ConversationSource`. Its async `read()` returns
 one `AudioChunk`, with an optional format, or `None` at EOF. An omitted format
-uses 16 kHz mono PCM16. The runner awaits each
+uses 16 kHz mono PCM16; a [mu-law session](#mu-law-audio) needs 8 kHz mono
+mu-law instead. The runner awaits each
 `session.send_audio` call before reading again. It uses the session's existing
 PCM conversion and transport backpressure. Input continues during output playback.
 
@@ -57,7 +58,7 @@ Each `ConversationOutput` implements:
 
 | Method | Contract |
 | --- | --- |
-| `write(chunk: AudioChunk) -> None` | Queue 24 kHz mono PCM16 without blocking. Bound the queue and raise on overflow. |
+| `write(chunk: AudioChunk) -> None` | Queue the reply's audio without blocking: 24 kHz mono PCM16, or 8 kHz mono mu-law in a [mu-law session](#mu-law-audio). Bound the queue and raise on overflow. |
 | `end() -> None` | Accept no more audio. Let queued and device audio drain. |
 | `await completion() -> float` | Return actual played milliseconds after drain or interruption. Raise if the device cannot measure playback. |
 
@@ -167,6 +168,7 @@ Use `session.set_response_metadata` to replace reply labels.
 | `interrupt_on_speech: bool` | No | `True`. Requests interruption when the server confirms user speech. |
 | `turn_detection: TurnDetection \| None` | No | Omitted settings use the server's turn timing defaults. |
 | `client_ends_turns: bool` | No | `False`. `True` makes your application start and end each user turn; see [Client-ended turns](#client-ended-turns). |
+| `audio_format: RealtimeAudioFormat` | No | `"pcm16"`. `"mulaw"` sends and returns 8 kHz mono mu-law for the whole session; see [Mu-law audio](#mu-law-audio). |
 | `timeouts: RealtimeTimeouts` | No | Connection 10 s, readiness 30 s, request 10 s. |
 | `model` | No | `"prism"`, the only accepted value. |
 | `request_id: str \| None` | No | Sent as `x-request-id`. It must be nonblank printable ASCII, or the SDK raises `RimeInputError`. Prism replaces IDs longer than 128 characters. A gateway can replace shorter IDs too. Read `session.info.request_id` for the ID Prism actually used. |
@@ -384,15 +386,43 @@ await session.send_audio(
 
 Only `AudioChunk.data` is required. Its default format is 16 kHz mono signed
 little-endian PCM16. `PCMFormat` accepts 8, 16, 24, or 48 kHz and one or two
-channels; `encoding` must be `"pcm_s16le"`.
+channels with `encoding="pcm_s16le"`, the default. `encoding="mulaw"` is for
+[mu-law sessions](#mu-law-audio) only.
 
 Input chunks can contain at most 192,000 bytes per `send_audio` call. The SDK
 downmixes and resamples to 16 kHz mono, retaining conversion state across calls.
 A format change or acknowledged `clear_audio()` resets that state. Await each
 send and bound your capture queue so a slow connection cannot grow it forever.
 
-Received `AudioDelta.audio` contains 24 kHz mono PCM16. The outgoing chunk limit
-does not apply to received audio.
+In a PCM16 session, received `AudioDelta.audio` contains 24 kHz mono PCM16. The
+outgoing chunk limit does not apply to received audio.
+
+## Mu-law audio
+
+Available in the next SDK release. Prism `20261216` is the first release that
+takes mu-law; older releases refuse it.
+
+```python
+from rimelabs_sdk import realtime as r
+
+MULAW = r.PCMFormat(sample_rate=8000, encoding="mulaw")
+
+async with client.realtime.connect(audio_format="mulaw") as session:
+    await session.send_audio(r.AudioChunk(data=mulaw_bytes, format=MULAW))
+```
+
+`audio_format="mulaw"` makes the session take and return 8 kHz mono G.711
+mu-law, the audio of a phone call. The SDK sends and returns the bytes as they
+are, without conversion. `send_audio` takes only chunks in the `MULAW` format
+above and sends them in 40 ms appends. Each `AudioDelta.audio` has that format
+too, and can hold any number of bytes. The format is fixed for the session. A
+chunk in the other format raises `RimeAudioFormatError` before anything is
+sent, in either kind of session.
+
+`session.info.input_audio_format` and `session.info.output_audio_format` are
+the formats Prism confirmed. A server that does not publish them reads as
+`"pcm16"`. The default, `"pcm16"`, sends the same request as earlier SDK
+releases.
 
 ## Handle tools
 

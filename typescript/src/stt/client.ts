@@ -10,7 +10,7 @@ import {
   RimeTimeoutError,
 } from "../errors.js";
 import { scope } from "../cancellation.js";
-import { resolvePCMFormat } from "../pcm.js";
+import { sttInputFormat } from "./audio.js";
 import {
   transport,
   requireSchema,
@@ -115,7 +115,7 @@ export class STT {
       );
     const mode = options.mode ?? "written";
     const terms = options.contextTerms ?? [];
-    const format = resolvePCMFormat(options.inputFormat);
+    const format = sttInputFormat(options.inputFormat);
     const target = policy.target;
     const stream = new TranscriptStream(
       {
