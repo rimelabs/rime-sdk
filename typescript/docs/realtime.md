@@ -465,9 +465,9 @@ apply to received audio.
 
 ## Mu-law audio
 
-Available in the next SDK release, with a Prism release that takes mu-law.
-Older releases refuse it, so the SDK asks for it only when you set
-`audioFormat: "mulaw"`.
+Available in the next SDK release. Prism `20261216` is the first release that
+takes mu-law; older releases refuse it, so the SDK asks for it only when you
+set `audioFormat: "mulaw"`.
 
 A mu-law session takes and sends 8 kHz mono G.711 mu-law, the usual telephone
 audio. The SDK sends your bytes and returns Prism's as is, with no conversion.

@@ -372,8 +372,8 @@ outgoing chunk limit does not apply to received audio.
 
 ## Mu-law audio
 
-Available in the next SDK release, with a Prism release that takes mu-law.
-Older releases refuse it.
+Available in the next SDK release. Prism `20261216` is the first release that
+takes mu-law; older releases refuse it.
 
 ```python
 from rimelabs_sdk import realtime as r

@@ -841,14 +841,15 @@ lines Prism confirmed, `Auto` from a server that does not publish them, and
 ### Mu-law audio
 
 Available in the next SDK release. `audio_format(RealtimeAudioFormat::Mulaw)`
-opens a session that takes and returns 8 kHz mono G.711 mu-law. It needs a
-Prism release that takes `audio/PCMU`; older releases refuse it. The SDK sends
-and returns mu-law as is: send chunks in `PcmFormat::mulaw()`, and `AudioDelta`
-chunks arrive in that format. It does not convert between PCM16 and mu-law, so
-`send_audio` refuses a chunk in the other format with `ErrorKind::AudioFormat`.
-The format is fixed for the session; the default is `RealtimeAudioFormat::Pcm16`.
-`SessionInfo::input_audio_format` and `output_audio_format` are what Prism
-confirmed, `Pcm16` from a server that does not publish them.
+opens a session that takes and returns 8 kHz mono G.711 mu-law. Prism `20261216`
+is the first release that takes `audio/PCMU`; older releases refuse it. The SDK
+sends and returns mu-law as is: send chunks in `PcmFormat::mulaw()`, and
+`AudioDelta` chunks arrive in that format. It does not convert between PCM16 and
+mu-law, so `send_audio` refuses a chunk in the other format with
+`ErrorKind::AudioFormat`. The format is fixed for the session; the default is
+`RealtimeAudioFormat::Pcm16`. `SessionInfo::input_audio_format` and
+`output_audio_format` are what Prism confirmed, `Pcm16` from a server that does
+not publish them.
 
 ```rust,no_run
 use rimelabs_sdk::{

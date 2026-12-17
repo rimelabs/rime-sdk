@@ -551,8 +551,8 @@ nothing is sent. `session.Info().InputAudioFormat` and `OutputAudioFormat` are
 the formats Prism confirmed. A server that does not publish them reads as
 `RealtimeAudioPCM16`. Speech-to-text takes PCM16 only.
 
-Available in the next SDK release, with a Prism release that takes mu-law.
-Older releases refuse `audio/PCMU`. The default still
+Available in the next SDK release. Prism `20261216` is the first release that
+takes mu-law; older releases refuse `audio/PCMU`. The default still
 sends only `input_audio_format: "pcm16"`, so it works with every release.
 
 ### Update session settings
