@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0-alpha.36](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.35...python-v0.1.0-alpha.36) (2026-12-17)
+
+
+### Documentation
+
+* drop the stale next-release notes and say where the delegation conflict code is ([#170](https://github.com/rimelabs/rime-sdk/issues/170)) ([ad151b2](https://github.com/rimelabs/rime-sdk/commit/ad151b2cb2d510e39568328de4439edd4dffa566))
+
 ## [0.1.0-alpha.35](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.34...python-v0.1.0-alpha.35) (2026-12-17)
 
 
