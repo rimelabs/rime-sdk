@@ -356,6 +356,18 @@ function lineText(value: unknown, name: string): string {
   return value;
 }
 
+/** The first field of a caller's object that is set but not allowed, such as
+ * a misspelled `timeout_ms`; JavaScript callers get no compile-time check, and
+ * a dropped field would silently leave Prism's default in place. */
+function unexpectedField(
+  value: object,
+  allowed: readonly string[],
+): string | undefined {
+  return Object.entries(value).find(
+    ([key, item]) => item !== undefined && !allowed.includes(key),
+  )?.[0];
+}
+
 /** A checked copy of a delegation filler. */
 export function delegationFiller(value: DelegationFiller): DelegationFiller {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -365,16 +377,17 @@ export function delegationFiller(value: DelegationFiller): DelegationFiller {
     throw new RimeInputError(
       "Delegation filler type must be default, text, or none",
     );
-  if (kind === "text")
-    return {
-      type: "text",
-      text: lineText(value.text, "Delegation filler text"),
-    };
-  if (value.text !== undefined)
+  const extra = unexpectedField(
+    value,
+    kind === "text" ? ["type", "text"] : ["type"],
+  );
+  if (extra !== undefined)
     throw new RimeInputError(
-      "Delegation filler text is only allowed for type text",
+      `Delegation filler of type ${kind} does not take ${extra}`,
     );
-  return { type: kind };
+  return kind === "text"
+    ? { type: "text", text: lineText(value.text, "Delegation filler text") }
+    : { type: kind };
 }
 
 /** Encode delegation for one update. Omitted fields stay out, so Prism keeps
@@ -386,6 +399,11 @@ export function delegationSettings(
     throw new RimeInputError("delegation must be a ClientDelegation object");
   if (value.type !== undefined && value.type !== "client")
     throw new RimeInputError("Delegation type must be client");
+  const extra = unexpectedField(value, ["type", "timeoutMs", "filler"]);
+  if (extra !== undefined)
+    throw new RimeInputError(
+      `Delegation does not take ${extra}; it takes type, timeoutMs and filler`,
+    );
   const result: NonNullable<SessionSettings["delegation"]> = {
     type: "client",
   };
