@@ -2392,5 +2392,41 @@
     "schema": "inputAudioBufferAppendEvent",
     "value": { "type": "input_audio_buffer.append", "audio": "/x==" },
     "valid": false
+  },
+  {
+    "name": "audio delta can end in a two-byte tail",
+    "schema": "responseAudioDeltaEvent",
+    "value": { "type": "response.audio.delta", "event_id": "evt", "response_id": "reply-1", "item_id": "message-1", "output_index": 0, "content_index": 0, "delta": "AAE=" },
+    "valid": true
+  },
+  {
+    "name": "audio delta rejects nonzero unused bits in a two-byte tail",
+    "schema": "responseAudioDeltaEvent",
+    "value": { "type": "response.audio.delta", "event_id": "evt", "response_id": "reply-1", "item_id": "message-1", "output_index": 0, "content_index": 0, "delta": "AAF=" },
+    "valid": false
+  },
+  {
+    "name": "audio delta rejects a tail without its padding",
+    "schema": "responseAudioDeltaEvent",
+    "value": { "type": "response.audio.delta", "event_id": "evt", "response_id": "reply-1", "item_id": "message-1", "output_index": 0, "content_index": 0, "delta": "/w=" },
+    "valid": false
+  },
+  {
+    "name": "append can end in a two-byte tail",
+    "schema": "inputAudioBufferAppendEvent",
+    "value": { "type": "input_audio_buffer.append", "audio": "AAE=" },
+    "valid": true
+  },
+  {
+    "name": "append rejects nonzero unused bits in a two-byte tail",
+    "schema": "inputAudioBufferAppendEvent",
+    "value": { "type": "input_audio_buffer.append", "audio": "AAF=" },
+    "valid": false
+  },
+  {
+    "name": "append rejects a tail without its padding",
+    "schema": "inputAudioBufferAppendEvent",
+    "value": { "type": "input_audio_buffer.append", "audio": "/w=" },
+    "valid": false
   }
 ]
