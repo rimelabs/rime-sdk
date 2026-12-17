@@ -437,7 +437,9 @@ Handshake errors include the HTTP status, the server request ID when supplied,
 and a short server explanation when available. Missing or invalid error bodies
 use a default message. The SDK does not retry the connection automatically.
 
-Prism is available from `v0.1.0-alpha.11`.
+Prism is available from `v0.1.0-alpha.11`. Session language, mu-law audio,
+client delegation, and `AudioTranscript` on an interrupted playback report
+require `v0.1.0-alpha.25`.
 
 When you upgrade from alpha.11, check `errors.Is(err, rime.ErrRealtime)` for
 service faults. Connection and protocol failures still use `ErrStream`.
@@ -580,9 +582,9 @@ nothing is sent. `session.Info().InputAudioFormat` and `OutputAudioFormat` are
 the formats Prism confirmed. A server that does not publish them reads as
 `RealtimeAudioPCM16`. Speech-to-text takes PCM16 only.
 
-Available in the next SDK release. Prism `20261216` is the first release that
-takes mu-law; older releases refuse `audio/PCMU`. The default still
-sends only `input_audio_format: "pcm16"`, so it works with every release.
+Prism `20261216` is the first release that takes mu-law; older releases refuse
+`audio/PCMU`. The default still sends only `input_audio_format: "pcm16"`, so it
+works with every release.
 
 ### Update session settings
 
@@ -798,9 +800,9 @@ fields are ignored; unknown enum values become `unknown`.
 
 ### Client delegation
 
-Available in the next SDK release. Prism `20261216` is the first release that
-takes it; older releases refuse the setting, so the SDK sends it only when
-`Delegation` is not `nil`.
+Prism `20261216` is the first release that takes client delegation; older
+releases refuse the setting, so the SDK sends it only when `Delegation` is not
+`nil`.
 
 With client delegation, Prism offers the model a tool of its own,
 `call_expert`, for requests that need more than it knows. Your code asks your
