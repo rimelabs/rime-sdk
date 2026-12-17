@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.1.0-alpha.35](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.34...python-v0.1.0-alpha.35) (2026-12-17)
+
+
+### Features
+
+* add Prism client delegation across SDKs ([#158](https://github.com/rimelabs/rime-sdk/issues/158)) ([960636d](https://github.com/rimelabs/rime-sdk/commit/960636d1aaedfc51b1e3bc54ae4567012b0c84b8))
+* add Prism session language across SDKs ([#157](https://github.com/rimelabs/rime-sdk/issues/157)) ([8e83440](https://github.com/rimelabs/rime-sdk/commit/8e83440af93321ca23ea7a6383dcbbad4a0db5a6))
+* send the words the caller heard with an interrupted playback report ([#145](https://github.com/rimelabs/rime-sdk/issues/145)) ([72d3e6c](https://github.com/rimelabs/rime-sdk/commit/72d3e6c604ca52c52c6f3b107357d1526fbfbc1d))
+* take and send G.711 mu-law in Prism sessions across SDKs ([#159](https://github.com/rimelabs/rime-sdk/issues/159)) ([9aa90f9](https://github.com/rimelabs/rime-sdk/commit/9aa90f9c24109c4d50f11098c0ad004abf8f7edd))
+
+
+### Bug Fixes
+
+* **deps:** bump rime-api from 0.4.0 to 0.6.0 in every SDK ([#164](https://github.com/rimelabs/rime-sdk/issues/164)) ([587713f](https://github.com/rimelabs/rime-sdk/commit/587713f030ea6919698d15e652924ce54850d13e))
+* refuse misspelled delegation fields in TypeScript and correct the delegation docs ([#168](https://github.com/rimelabs/rime-sdk/issues/168)) ([dbd5860](https://github.com/rimelabs/rime-sdk/commit/dbd5860a7e211f80eb7c4d1cc8f1425fb1b52d77))
+* refuse mu-law in speech-to-text before checking its rate, and correct the mu-law docs ([#169](https://github.com/rimelabs/rime-sdk/issues/169)) ([390089c](https://github.com/rimelabs/rime-sdk/commit/390089cc91ea4bdf519f316841ffa1ef893dcf59))
+
+
+### Documentation
+
+* describe the history Prism lists while a reply runs ([#144](https://github.com/rimelabs/rime-sdk/issues/144)) ([b1d718d](https://github.com/rimelabs/rime-sdk/commit/b1d718dd37cc23c5c94b7d71072ef9473ea26c0a))
+* **examples:** use Coda's server default lookahead in coda_ws ([#163](https://github.com/rimelabs/rime-sdk/issues/163)) ([307d259](https://github.com/rimelabs/rime-sdk/commit/307d259ed213533626f6505a48f5c0075f5e374e))
+* require the new SDK releases in the examples and drop stale release notes ([#161](https://github.com/rimelabs/rime-sdk/issues/161)) ([71b9024](https://github.com/rimelabs/rime-sdk/commit/71b9024e61f879286f104dec6639c03b6a75861f))
+
 ## [0.1.0-alpha.34](https://github.com/rimelabs/rime-sdk/compare/python-v0.1.0-alpha.33...python-v0.1.0-alpha.34) (2026-12-16)
 
 

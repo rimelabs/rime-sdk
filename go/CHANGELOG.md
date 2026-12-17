@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.0-alpha.25](https://github.com/rimelabs/rime-sdk/compare/go/v0.1.0-alpha.24...go/v0.1.0-alpha.25) (2026-12-17)
+
+
+### Features
+
+* add Prism client delegation across SDKs ([#158](https://github.com/rimelabs/rime-sdk/issues/158)) ([960636d](https://github.com/rimelabs/rime-sdk/commit/960636d1aaedfc51b1e3bc54ae4567012b0c84b8))
+* add Prism session language across SDKs ([#157](https://github.com/rimelabs/rime-sdk/issues/157)) ([8e83440](https://github.com/rimelabs/rime-sdk/commit/8e83440af93321ca23ea7a6383dcbbad4a0db5a6))
+* send the words the caller heard with an interrupted playback report ([#145](https://github.com/rimelabs/rime-sdk/issues/145)) ([72d3e6c](https://github.com/rimelabs/rime-sdk/commit/72d3e6c604ca52c52c6f3b107357d1526fbfbc1d))
+* take and send G.711 mu-law in Prism sessions across SDKs ([#159](https://github.com/rimelabs/rime-sdk/issues/159)) ([9aa90f9](https://github.com/rimelabs/rime-sdk/commit/9aa90f9c24109c4d50f11098c0ad004abf8f7edd))
+
+
+### Bug Fixes
+
+* **deps:** bump github.com/coder/websocket from 1.8.14 to 1.8.16 in /go ([#104](https://github.com/rimelabs/rime-sdk/issues/104)) ([412c188](https://github.com/rimelabs/rime-sdk/commit/412c1887caa6adb260908499409b2df88ec2b3ec))
+* **deps:** bump github.com/dlclark/regexp2 from 1.11.5 to 1.12.0 in /go ([#107](https://github.com/rimelabs/rime-sdk/issues/107)) ([536e5a2](https://github.com/rimelabs/rime-sdk/commit/536e5a2de33dd33190c2929e153e682f928dae5c))
+* **deps:** bump github.com/santhosh-tekuri/jsonschema/v6 in /go ([#106](https://github.com/rimelabs/rime-sdk/issues/106)) ([547786b](https://github.com/rimelabs/rime-sdk/commit/547786be15956f3bb3b437d33b07589c91e1884e))
+* **deps:** bump google.golang.org/grpc from 1.79.3 to 1.85.0 in /go ([#120](https://github.com/rimelabs/rime-sdk/issues/120)) ([56865b4](https://github.com/rimelabs/rime-sdk/commit/56865b41c77180206b53786eb2cf207f8975be7a))
+* **deps:** bump rime-api from 0.4.0 to 0.6.0 in every SDK ([#164](https://github.com/rimelabs/rime-sdk/issues/164)) ([587713f](https://github.com/rimelabs/rime-sdk/commit/587713f030ea6919698d15e652924ce54850d13e))
+* refuse misspelled delegation fields in TypeScript and correct the delegation docs ([#168](https://github.com/rimelabs/rime-sdk/issues/168)) ([dbd5860](https://github.com/rimelabs/rime-sdk/commit/dbd5860a7e211f80eb7c4d1cc8f1425fb1b52d77))
+* refuse mu-law in speech-to-text before checking its rate, and correct the mu-law docs ([#169](https://github.com/rimelabs/rime-sdk/issues/169)) ([390089c](https://github.com/rimelabs/rime-sdk/commit/390089cc91ea4bdf519f316841ffa1ef893dcf59))
+
 ## [0.1.0-alpha.24](https://github.com/rimelabs/rime-sdk/compare/go/v0.1.0-alpha.23...go/v0.1.0-alpha.24) (2026-12-16)
 
 
