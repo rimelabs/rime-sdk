@@ -145,7 +145,7 @@ async def synthesize(connection, chunks, options, destination):
         "text": "",
         "audioParameters": {"audioFormat": "audio/pcm", "samplingRate": RATE},
     }
-    if options.model == "coda":
+    if options.model == "coda" and options.lookahead_tokens is not None:
         start["codaParameters"] = {"textLookaheadTokens": options.lookahead_tokens}
     message = json.dumps({"contextId": context_id, "start": start})
     if len(message.encode()) > 64 * 1024:
@@ -215,7 +215,7 @@ async def main(options):
                 raise ValueError(f"Unsupported language. Available: {ready.get('languages')}")
             print(f"Connected: {options.url} | voice={options.voice}")
             print(f"Input: streaming text | model={options.model}")
-            if options.model == "coda":
+            if options.model == "coda" and options.lookahead_tokens is not None:
                 print(f"Lookahead: {options.lookahead_tokens} tokens")
             if options.text:
                 await synthesize(
@@ -291,8 +291,8 @@ def arguments(argv=None):
     parser.add_argument(
         "--lookahead-tokens",
         type=int,
-        default=0,
-        help="Coda only: leading text tokens to prefill for streaming input (default: 0)",
+        help="Coda only: leading model tokens to prefill before generation; "
+        "0 starts on the first chunk (default: the server default)",
     )
     parser.add_argument(
         "--chunk-delay",
@@ -313,7 +313,7 @@ def arguments(argv=None):
         parser.error("--chunk-delay must be non-negative")
     if result.text and not any(text.strip() for text in result.text):
         parser.error("--text must include non-whitespace text")
-    if result.lookahead_tokens < 0:
+    if result.lookahead_tokens is not None and result.lookahead_tokens < 0:
         parser.error("--lookahead-tokens must be non-negative")
     if result.model != "coda" and result.lookahead_tokens:
         parser.error("--lookahead-tokens is supported only for Coda")
