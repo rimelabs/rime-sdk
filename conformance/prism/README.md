@@ -224,3 +224,14 @@ refuse fields they do not declare. Prism echoes both on every session view;
 decoders read an absent one as `auto`, as Prism does, and a type they do not
 recognize as `unknown`. They reject `null` and a `text` setting without text,
 and ignore other fields beside `type`.
+
+## Session language
+
+`session.update` and the session view carry `language`
+(`rimelabs/rime#4421`), a BCP 47 tag such as `es`. The SDKs send it only at
+connection and only when the caller sets it, because older Prism releases refuse
+fields they do not declare. Prism fixes the language with the first update, so
+later updates leave it out. The view reports the language Prism resolved, `es`
+for `es-MX`; decoders keep a tag they do not know, read an absent one as unset,
+and reject `null` and non-strings. Prism refuses a language it does not speak
+with `invalid_language` and names `session.language`.
