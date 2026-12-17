@@ -47,8 +47,8 @@ The input adapter implements `ConversationSource`.
 with an optional format, or `null` at EOF. An omitted format uses 16 kHz mono
 PCM16. Abort must reject and release a pending
 read. The runner awaits each `session.sendAudio` call before reading again. It
-uses the session's existing PCM conversion and transport backpressure. Input
-continues during output playback.
+uses the session's PCM16 conversion, which a mu-law session skips, and its
+transport backpressure. Input continues during output playback.
 
 The playback adapter implements `ConversationPlayback`:
 

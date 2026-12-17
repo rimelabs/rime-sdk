@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -208,9 +209,12 @@ func TestTranscriptionRefusesMulaw(t *testing.T) {
 		t.Error("read a refused source")
 		return nil, io.EOF
 	}
-	for _, format := range []PCMFormat{rtMulaw8kMono, {Encoding: PCMMulaw}} {
-		if _, err := client.STT.Stream(context.Background(), source, TranscriptionOptions{Language: "en", InputFormat: format}); !errors.Is(err, ErrAudioFormat) {
-			t.Fatalf("speech-to-text accepted %#v: %v", format, err)
+	// Mu-law at another rate gets the same answer, not mu-law's own rule, which
+	// would point to a format speech-to-text then refuses.
+	for _, format := range []PCMFormat{rtMulaw8kMono, {Encoding: PCMMulaw}, {SampleRate: 16000, Encoding: PCMMulaw}} {
+		_, err := client.STT.Stream(context.Background(), source, TranscriptionOptions{Language: "en", InputFormat: format})
+		if !errors.Is(err, ErrAudioFormat) || !strings.Contains(err.Error(), "speech-to-text takes PCM16") {
+			t.Fatalf("speech-to-text with %#v: %v", format, err)
 		}
 	}
 	if calls := service.calls.Load(); calls != 0 {

@@ -126,12 +126,14 @@ func (service *STTService) Stream(ctx context.Context, source AudioSource, optio
 	if err != nil {
 		return nil, err
 	}
+	// Refuse mu-law before the format's own checks: their mu-law rule, 8 kHz
+	// mono, would point to a format speech-to-text refuses as well.
+	if options.InputFormat.Encoding == PCMMulaw {
+		return nil, failure(ErrAudioFormat, "speech-to-text takes PCM16 audio")
+	}
 	format, err := resolvePCMFormat(options.InputFormat)
 	if err != nil {
 		return nil, err
-	}
-	if format.Encoding != PCMS16LE {
-		return nil, failure(ErrAudioFormat, "speech-to-text takes PCM16 audio")
 	}
 	var budget time.Duration
 	if options.Timeout != nil {

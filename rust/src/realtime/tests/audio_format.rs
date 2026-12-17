@@ -56,6 +56,22 @@ async fn a_mulaw_session_asks_prism_for_mulaw_both_ways() {
 }
 
 #[tokio::test]
+async fn a_mulaw_session_still_reads_mulaw_after_a_labels_update() {
+    let mut p = Peer::new().await;
+    let (client, s) = p.setup_with(mulaw()).await;
+    p.update().await;
+    // Prism publishes the formats in every session view, not only the first.
+    s.set_response_metadata(serde_json::from_value(json!({"step": "2"})).unwrap())
+        .await
+        .unwrap();
+    p.update().await;
+    let info = s.info();
+    assert_eq!(info.input_audio_format, RealtimeAudioFormat::Mulaw);
+    assert_eq!(info.output_audio_format, RealtimeAudioFormat::Mulaw);
+    client.close().await;
+}
+
+#[tokio::test]
 async fn a_pcm16_session_sends_what_it_sent_before() {
     for options in [
         RealtimeConnectOptions::default(),
@@ -203,15 +219,24 @@ async fn mulaw_other_than_8_khz_mono_is_refused_before_anything_is_sent() {
 #[tokio::test]
 async fn speech_to_text_refuses_mulaw_input() {
     let client = Client::builder().api_key("test").build().unwrap();
-    let source = futures_util::stream::empty::<Result<Bytes, Error>>();
-    // The refusal comes before a stream exists, so nothing can reach the service.
-    let error = client
-        .stt()
-        .stream(
-            source,
-            TranscriptionOptions::new("en").input_format(PcmFormat::mulaw()),
-        )
-        .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::AudioFormat);
+    let mut wide = PcmFormat::mulaw();
+    wide.sample_rate = 16_000;
+    // Mu-law at another rate gets the same answer, not mu-law's own rule, which
+    // would point to a format speech-to-text then refuses.
+    for format in [PcmFormat::mulaw(), wide] {
+        // The refusal comes before a stream exists, so nothing can reach the service.
+        let error = client
+            .stt()
+            .stream(
+                futures_util::stream::empty::<Result<Bytes, Error>>(),
+                TranscriptionOptions::new("en").input_format(format),
+            )
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AudioFormat);
+        assert!(
+            error.to_string().contains("speech-to-text takes PCM16"),
+            "{error}"
+        );
+    }
     client.close().await;
 }

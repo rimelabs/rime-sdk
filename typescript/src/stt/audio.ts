@@ -4,10 +4,11 @@ import { InputConverter, resolvePCMFormat, type PCMFormat } from "../pcm.js";
 /** The PCM16 format a stream's audio is in. Speech-to-text takes no mu-law,
  * which only Prism sessions do. */
 export function sttInputFormat(input?: PCMFormat): Required<PCMFormat> {
-  const format = resolvePCMFormat(input);
-  if (format.encoding !== "pcm_s16le")
+  // Refuse mu-law before the format's own checks: their mu-law rule, 8 kHz
+  // mono, would point to a format speech-to-text refuses as well.
+  if (input?.encoding === "mulaw")
     throw new RimeAudioFormatError("Speech-to-text takes PCM16 audio only");
-  return format;
+  return resolvePCMFormat(input);
 }
 
 // Bound conversion work and temporary allocations for large source chunks.
