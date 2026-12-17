@@ -492,9 +492,8 @@ apply to received audio.
 
 ## Mu-law audio
 
-Available in the next SDK release. Prism `20261216` is the first release that
-takes mu-law; older releases refuse it, so the SDK asks for it only when you
-set `audioFormat: "mulaw"`.
+Prism `20261216` is the first release that takes mu-law; older releases refuse
+it, so the SDK asks for it only when you set `audioFormat: "mulaw"`.
 
 A mu-law session takes and sends 8 kHz mono G.711 mu-law, the usual telephone
 audio. The SDK sends your bytes and returns Prism's as is, with no conversion.
@@ -570,9 +569,8 @@ session; changing it is rejected. Do not rerun a tool because delivery failed.
 
 ## Client delegation
 
-Available in the next SDK release. Prism `20261216` is the first release that
-takes it; older releases refuse the setting, so the SDK sends it only when you
-set it.
+Prism `20261216` is the first release that takes client delegation; older
+releases refuse the setting, so the SDK sends it only when you set it.
 
 With client delegation, Prism offers the model a tool of its own,
 `call_expert`, for requests that need more than it knows. Your code asks your
@@ -618,7 +616,7 @@ for await (const { payload } of session.events) {
 
 Prism waits `timeoutMs` for each answer, 120,000 ms by default, from 1,000 to
 300,000. After it the delegation ends `failed`, no reply reports it, and Prism
-refuses later advice with `RimeRealtimeError` code `conflict`.
+refuses later advice with a `RimeRealtimeError` whose `fault.code` is `conflict`.
 `filler` sets what the caller hears when a reply calls `call_expert` before
 saying anything: `{ type: "default" }`, the model's trained line such as "Let
 me check on that."; `{ type: "text", text }` with your line, under the tool

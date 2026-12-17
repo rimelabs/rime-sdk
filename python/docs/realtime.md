@@ -401,8 +401,8 @@ outgoing chunk limit does not apply to received audio.
 
 ## Mu-law audio
 
-Available in the next SDK release. Prism `20261216` is the first release that
-takes mu-law; older releases refuse it.
+Prism `20261216` is the first release that takes mu-law; older releases
+refuse it.
 
 ```python
 from rimelabs_sdk import realtime as r
@@ -487,9 +487,8 @@ does not prove that the server has no deadline.
 
 ## Client delegation
 
-Available in the next SDK release. Prism `20261216` is the first release that
-takes it; older releases refuse the setting, so the SDK sends it only when you
-set it.
+Prism `20261216` is the first release that takes client delegation; older
+releases refuse the setting, so the SDK sends it only when you set it.
 
 With client delegation, Prism offers the model a tool of its own,
 `call_expert`, for requests that need more than it knows. Your code asks your
@@ -538,7 +537,7 @@ async with client.realtime.connect(delegation=ClientDelegation(timeout_ms=60_000
 
 Prism waits `timeout_ms` for each answer, 120,000 ms by default, from 1,000 to
 300,000. After it the delegation ends `failed`, no reply reports it, and Prism
-refuses later advice with `RimeRealtimeError` code `conflict`.
+refuses later advice with a `RimeRealtimeError` whose `fault.code` is `conflict`.
 `DelegationFiller` sets what the caller hears when a reply calls `call_expert`
 before saying anything: `default`, the model's trained line such as "Let me
 check on that."; `text` with your line; or `none`. `session.info.delegation`

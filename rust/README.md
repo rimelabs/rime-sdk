@@ -19,7 +19,7 @@ Add these dependencies to `Cargo.toml`. Tokio's `fs` and `io-util` features,
 
 ```toml
 [dependencies]
-rimelabs-sdk = "0.1.0-alpha.22"
+rimelabs-sdk = "0.1.0-alpha.23"
 bytes = "1"
 futures-util = "0.3"
 serde_json = "1"
@@ -28,7 +28,9 @@ tokio-util = { version = "0.7", features = ["rt"] }
 ```
 
 Prism requires `0.1.0-alpha.9` or later. Its greeting, silence prompts, `say`,
-barge-in opener, and empty reply settings require `0.1.0-alpha.22`.
+barge-in opener, and empty reply settings require `0.1.0-alpha.22`. Its session
+language, mu-law audio, client delegation, and `with_audio_transcript` require
+`0.1.0-alpha.23`.
 Append-fragment STT requires `0.1.0-alpha.8` or later. The dependencies above
 cover all of these.
 
@@ -791,9 +793,8 @@ session with shorter context. Use the history deletion method to remove items be
 
 ### Client delegation
 
-Available in the next SDK release. Prism `20261216` is the first release that
-takes it; older releases refuse the setting, so the SDK sends it only when you
-set it.
+Prism `20261216` is the first release that takes client delegation; older
+releases refuse the setting, so the SDK sends it only when you set it.
 
 With client delegation, Prism offers the model a tool of its own,
 `call_expert`, for requests that need more than it knows. Your code asks your
@@ -957,9 +958,9 @@ lines Prism confirmed, `Auto` from a server that does not publish them, and
 
 ### Mu-law audio
 
-Available in the next SDK release. `audio_format(RealtimeAudioFormat::Mulaw)`
-opens a session that takes and returns 8 kHz mono G.711 mu-law. Prism `20261216`
-is the first release that takes `audio/PCMU`; older releases refuse it. The SDK
+`audio_format(RealtimeAudioFormat::Mulaw)` opens a session that takes and
+returns 8 kHz mono G.711 mu-law. Prism `20261216` is the first release that
+takes `audio/PCMU`; older releases refuse it. The SDK
 sends and returns mu-law as is: send chunks in `PcmFormat::mulaw()`, and
 `AudioDelta` chunks arrive in that format. It does not convert between PCM16 and
 mu-law, so `send_audio` refuses a chunk in the other format with
