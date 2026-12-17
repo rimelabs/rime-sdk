@@ -169,10 +169,7 @@ fn cut<O: ConversationOutput>(
             ));
         }
         o.cut = true;
-        let report = PlaybackReport::Interrupted {
-            output: o.reference.clone(),
-            audio_end_ms: played as u32,
-        };
+        let report = PlaybackReport::interrupted(o.reference.clone(), played as u32);
         let session = session.clone();
         launch(tasks, async move {
             match session.report_playback(report).await {

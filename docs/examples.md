@@ -96,16 +96,18 @@ to the first received audio byte. This timing excludes speaker buffering.
 For Coda, compare initial text lookahead with the same text and voice:
 
 ```sh
-# Streaming input: empty start, one text message, then immediate end.
+# Server default lookahead. Empty start, one text message, then immediate end.
 uv run --directory python/examples --locked -m tts.coda_ws \
   --text "Your appointment is confirmed for tomorrow at ten."
-# Same streaming input with additional initial text context.
+# Same streaming input, starting generation on the first chunk.
 uv run --directory python/examples --locked -m tts.coda_ws \
-  --lookahead-tokens 8 --text "Your appointment is confirmed for tomorrow at ten."
+  --lookahead-tokens 0 --text "Your appointment is confirmed for tomorrow at ten."
 ```
 
-`--lookahead-tokens` applies only to Coda and defaults to zero. More lookahead can trade
-first-audio latency for additional text context. Compare saved WAVs for speech
+`--lookahead-tokens` applies only to Coda. It counts model tokens, which are subword
+units, not words. Without it, the example sends no value and the server default
+applies, which is 8 tokens. More lookahead can trade first-audio latency for
+additional text context. Compare saved WAVs for speech
 quality and live playback for delivery gaps, and repeat samples because model
 generation can vary between requests.
 
