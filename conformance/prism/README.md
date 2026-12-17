@@ -32,6 +32,9 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Ahead of the pin.** `barge_in_opener`, `empty_reply`, and the `lineText`
   name (formerly `fillerText`) follow `rimelabs/rime#5067`, merged as
   `ec20b47ef0d7453af91746afea573401b8d1d14c`.
+- **Ahead of the pin.** `audio_transcript` on `conversation.item.truncate`
+  follows `rimelabs/rime#4621` (`2d4915412ce7b829580fd94e529b6001f1d1d090`).
+  The fixture takes only that field from the server changes after the pin.
 
 - `speech_to_speech.asyncapi.yaml` contains message shapes and validation rules.
   It is a test fixture. Descriptive annotations and server connection settings

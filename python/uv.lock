@@ -771,15 +771,15 @@ wheels = [
 
 [[package]]
 name = "rime-api"
-version = "0.4.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "googleapis-common-protos" },
     { name = "protobuf" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/64/83/744175410cb0bbcc3a67cbb1655dd55ef7a77d411aa8eea367834366b546/rime_api-0.4.0.tar.gz", hash = "sha256:ffd20f8c07d2c017c0f818838888e4fefa80c1d0332bd41d2e6f1afa9c339da2", size = 33586, upload-time = "2026-10-10T06:07:46.798Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/83/b8464588e573c24569bbf9362a7b5ea4d872078ad1c78432d6ae6d20d205/rime_api-0.6.0.tar.gz", hash = "sha256:590807901d1d951b89463971284d5724f22cd42901c03cc689cdfd013fe6885a", size = 41559, upload-time = "2026-12-16T18:18:07.494Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/ba/3d9aa0cc37a73afd4dc0fa5db41ddc151eef90c8e43eb6b60617ed093a48/rime_api-0.4.0-py3-none-any.whl", hash = "sha256:0f4b899424d97b36d69a56ee12f3051cc4d18e1f605250fc3e50aa81a2cbabc4", size = 43524, upload-time = "2026-10-10T06:07:45.865Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/90/44a2e9251f437c1850114ea25a142e3d09bec26c248e3dbaa187c0c68aa1/rime_api-0.6.0-py3-none-any.whl", hash = "sha256:a64b00ac980bac7d2035c4a4132acc4e6a14ed9af3bc60ca52e2c0462b52dbe6", size = 52061, upload-time = "2026-12-16T18:18:06.457Z" },
 ]
 
 [[package]]
@@ -829,7 +829,7 @@ requires-dist = [
     { name = "audioop-lts", marker = "python_full_version >= '3.13'", specifier = ">=0.2,<1" },
     { name = "grpcio", specifier = ">=1.74,<2" },
     { name = "httpx", specifier = ">=0.28,<1" },
-    { name = "rime-api", specifier = "==0.4.0" },
+    { name = "rime-api", specifier = "==0.6.0" },
     { name = "websockets", specifier = ">=15,<17" },
 ]
 
