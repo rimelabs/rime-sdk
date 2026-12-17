@@ -756,8 +756,9 @@ session with shorter context. Use the history deletion method to remove items be
 
 ### Client delegation
 
-Available in the next SDK release, with a Prism release that takes it. Older
-releases refuse the setting, so the SDK sends it only when you set it.
+Available in the next SDK release. Prism `20261216` is the first release that
+takes it; older releases refuse the setting, so the SDK sends it only when you
+set it.
 
 With client delegation, Prism offers the model a tool of its own,
 `call_expert`, for requests that need more than it knows. Your code asks your

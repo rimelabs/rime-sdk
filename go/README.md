@@ -734,9 +734,9 @@ fields are ignored; unknown enum values become `unknown`.
 
 ### Client delegation
 
-Available in the next SDK release, with a Prism release that takes it. Older
-releases refuse the setting, so the SDK sends it only when `Delegation` is not
-`nil`.
+Available in the next SDK release. Prism `20261216` is the first release that
+takes it; older releases refuse the setting, so the SDK sends it only when
+`Delegation` is not `nil`.
 
 With client delegation, Prism offers the model a tool of its own,
 `call_expert`, for requests that need more than it knows. Your code asks your
