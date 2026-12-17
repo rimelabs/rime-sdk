@@ -56,6 +56,22 @@ async fn a_mulaw_session_asks_prism_for_mulaw_both_ways() {
 }
 
 #[tokio::test]
+async fn a_mulaw_session_still_reads_mulaw_after_a_labels_update() {
+    let mut p = Peer::new().await;
+    let (client, s) = p.setup_with(mulaw()).await;
+    p.update().await;
+    // Prism publishes the formats in every session view, not only the first.
+    s.set_response_metadata(serde_json::from_value(json!({"step": "2"})).unwrap())
+        .await
+        .unwrap();
+    p.update().await;
+    let info = s.info();
+    assert_eq!(info.input_audio_format, RealtimeAudioFormat::Mulaw);
+    assert_eq!(info.output_audio_format, RealtimeAudioFormat::Mulaw);
+    client.close().await;
+}
+
+#[tokio::test]
 async fn a_pcm16_session_sends_what_it_sent_before() {
     for options in [
         RealtimeConnectOptions::default(),

@@ -177,12 +177,11 @@ impl Peer {
                     if v["type"]=="session.update" && (!initialized || v["session"].get("prism_response_metadata").is_some()) {
                         let custom_answer=if initialized {None} else {first_update};
                         initialized=true;
+                        // Prism keeps the added lines and audio formats the first
+                        // update sets and publishes them in every later view.
+                        for name in ["barge_in_opener","empty_reply","input_audio_format","output_audio_format"]{if let Some(value)=v["session"].get(name){initial_session[name]=value.clone()}}
                         let mut session=initial_session.clone();
                         if let Some(labels)=v["session"].get("prism_response_metadata"){session["prism_response_metadata"]=labels.clone()}
-                        // Prism echoes the added lines the first update sets.
-                        for name in ["barge_in_opener","empty_reply"]{if let Some(line)=v["session"].get(name){session[name]=line.clone()}}
-                        // Prism echoes the audio formats the first update sets.
-                        for name in ["input_audio_format","output_audio_format"]{if let Some(format)=v["session"].get(name){session[name]=format.clone()}}
                         let _=update.try_send(v["session"].clone());
                         let refused=refusing.lock().unwrap().clone();
                         let reply=if let Some(answer)=custom_answer{answer(&v, session)}else if let Some(code)=refused{json!({"type":"error","error":{"code":code,"scope":"event","owner":{"event_id":v["event_id"]}}})}else{json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":session})};
