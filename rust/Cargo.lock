@@ -1267,9 +1267,9 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rimelabs-api"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78fe6b29636e05340a71b6dc53615c551f98a04c7f3be850cbfaa66a18b2a4ef"
+checksum = "7af4792c6b66aa33d8124c49f774e2f5010a66d7e7db6d33429e3e96ddca59cf"
 dependencies = [
  "pbjson",
  "pbjson-types",
