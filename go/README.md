@@ -877,7 +877,9 @@ Deletion hides items from subsequent replies and keeps the conversation record.
 Deleting a call or its result hides both. An active reply keeps its original
 context. A deleted active call still needs a result and continuation through the
 existing tool APIs. Deleting an already deleted item succeeds; an unknown ID fails.
-History excludes replies still running and their inputs until those replies end.
+While a reply runs, history lists the user's words it answers, in the reply's
+place, from the reply's start. From the reply's first tool call, history also
+lists its words so far and each call sent. The words can change until it ends.
 Requests work without typed-turn readiness. A canceled submitted request can still
 take effect; the SDK tracks its acknowledgment and does not replay it.
 
@@ -914,9 +916,15 @@ event consumption. It carries `ItemID`, `ContentIndex`, `AudioEndMS`, and
 `KeptText` points to the text retained in server history. An empty string means
 no words remain. A nil pointer means unavailable, including older servers and
 replies still being generated. The event does not promise a later text update.
-Replies with tool calls retain all words, so this text can differ from the words
-heard during playback. The event can arrive after `ResponseEnded` and does not
-require a retained response reference. `TextDone` still reports generated text.
+Without `AudioTranscript`, replies with tool calls retain all words, so this text
+can differ from the words heard during playback. The event can arrive after
+`ResponseEnded` and does not require a retained response reference. `TextDone`
+still reports generated text.
+
+Set `AudioTranscript` on `PlaybackInterrupted` to the words the caller heard, if
+your player knows them; send only words that have played. Prism keeps them,
+trimmed, as the reply's text, and ignores them when blank or when `AudioEndMS`
+is 0. Older Prism releases refuse a report that carries the field.
 
 In your event handler:
 
