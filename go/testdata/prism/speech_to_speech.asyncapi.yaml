@@ -55,6 +55,10 @@ channels:
         $ref: '#/components/messages/sessionIdleTimeout'
       typedInputReady:
         $ref: '#/components/messages/typedInputReady'
+      delegationCreated:
+        $ref: '#/components/messages/delegationCreated'
+      delegationDone:
+        $ref: '#/components/messages/delegationDone'
       inputAudioBufferCleared:
         $ref: '#/components/messages/inputAudioBufferCleared'
       inputAudioBufferSpeechStarted:
@@ -130,6 +134,8 @@ operations:
       - $ref: '#/channels/realtime/messages/sessionUpdated'
       - $ref: '#/channels/realtime/messages/sessionIdleTimeout'
       - $ref: '#/channels/realtime/messages/typedInputReady'
+      - $ref: '#/channels/realtime/messages/delegationCreated'
+      - $ref: '#/channels/realtime/messages/delegationDone'
       - $ref: '#/channels/realtime/messages/inputAudioBufferCleared'
       - $ref: '#/channels/realtime/messages/inputAudioBufferSpeechStarted'
       - $ref: '#/channels/realtime/messages/inputAudioBufferSpeechStopped'
@@ -237,6 +243,16 @@ components:
       title: Typed input would be accepted
       payload:
         $ref: '#/components/schemas/typedInputReadyEvent'
+    delegationCreated:
+      name: session.delegation.created
+      title: A call was delegated
+      payload:
+        $ref: '#/components/schemas/delegationCreatedEvent'
+    delegationDone:
+      name: session.delegation.done
+      title: A delegation ended
+      payload:
+        $ref: '#/components/schemas/delegationDoneEvent'
     inputAudioBufferCleared:
       name: input_audio_buffer.cleared
       title: Input buffer cleared
@@ -619,6 +635,8 @@ components:
           oneOf:
           - $ref: '#/components/schemas/silencePromptSettings'
           - type: 'null'
+        delegation:
+          $ref: '#/components/schemas/delegationSettings'
 
     spokenText:
       type: string
@@ -679,6 +697,46 @@ components:
         then:
           enum: [wait, end]
           default: wait
+
+    delegationSettings:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          oneOf:
+            - const: client
+        client:
+          type: object
+          additionalProperties: false
+          properties:
+            timeout_ms:
+              type: integer
+              minimum: 1000
+              maximum: 300000
+              default: 120000
+        filler:
+          oneOf:
+            - type: object
+              required: [type]
+              additionalProperties: false
+              properties:
+                type:
+                  const: default
+            - type: object
+              required: [type, text]
+              additionalProperties: false
+              properties:
+                type:
+                  const: text
+                text:
+                  $ref: '#/components/schemas/lineText'
+            - type: object
+              required: [type]
+              additionalProperties: false
+              properties:
+                type:
+                  const: none
 
     pronunciationEntry:
       type: object
@@ -830,6 +888,14 @@ components:
           - $ref: '#/components/schemas/silencePromptSettings'
           - type: object
             required: [then]
+        delegation:
+          allOf:
+            - $ref: '#/components/schemas/delegationSettings'
+            - type: object
+              required: [type, client, filler]
+              properties:
+                client:
+                  required: [timeout_ms]
         version:
           type: string
 
@@ -1493,6 +1559,55 @@ components:
           properties:
             type:
               const: prism.typed_input.ready
+
+    delegationCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/serverEvent'
+        - type: object
+          required: [type, delegation, response_id]
+          properties:
+            type:
+              const: session.delegation.created
+            delegation:
+              type: object
+              additionalProperties: false
+              required: [id, type]
+              properties:
+                id:
+                  type: string
+                type:
+                  const: delegation
+            response_id:
+              type: string
+            expert:
+              type: string
+
+    delegationDoneEvent:
+      allOf:
+        - $ref: '#/components/schemas/serverEvent'
+        - type: object
+          required: [type, delegation_id, status]
+          properties:
+            type:
+              const: session.delegation.done
+            delegation_id:
+              type: string
+            status:
+              oneOf:
+                - const: completed
+                - const: failed
+                - const: cancelled
+            answer:
+              type: string
+          if:
+            properties:
+              status:
+                const: completed
+          then:
+            required: [answer]
+          else:
+            not:
+              required: [answer]
 
     inputAudioBufferClearedEvent:
       allOf:

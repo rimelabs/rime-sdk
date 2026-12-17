@@ -1790,6 +1790,114 @@
     "valid": false
   },
   {
+    "name": "session update turns client delegation on",
+    "schema": "sessionUpdateEvent",
+    "value": {"type": "session.update", "event_id": "update-11", "session": {"delegation": {"type": "client"}}},
+    "valid": true
+  },
+  {
+    "name": "session update sets a delegation timeout and a filler",
+    "schema": "sessionUpdateEvent",
+    "value": {"type": "session.update", "event_id": "update-12", "session": {"delegation": {"type": "client", "client": {"timeout_ms": 60000}, "filler": {"type": "text", "text": "One moment."}}}},
+    "valid": true
+  },
+  {
+    "name": "session update rejects delegation without a type",
+    "schema": "sessionUpdateEvent",
+    "value": {"type": "session.update", "event_id": "update-13", "session": {"delegation": {"client": {"timeout_ms": 60000}}}},
+    "valid": false
+  },
+  {
+    "name": "session update rejects null delegation",
+    "schema": "sessionUpdateEvent",
+    "value": {"type": "session.update", "event_id": "update-14", "session": {"delegation": null}},
+    "valid": false
+  },
+  {
+    "name": "delegation timeout below its range",
+    "schema": "delegationSettings",
+    "value": {"type": "client", "client": {"timeout_ms": 999}},
+    "valid": false
+  },
+  {
+    "name": "delegation timeout above its range",
+    "schema": "delegationSettings",
+    "value": {"type": "client", "client": {"timeout_ms": 300001}},
+    "valid": false
+  },
+  {
+    "name": "delegation filler auto is not a delegation filler",
+    "schema": "delegationSettings",
+    "value": {"type": "client", "filler": {"type": "auto"}},
+    "valid": false
+  },
+  {
+    "name": "delegation text filler requires text",
+    "schema": "delegationSettings",
+    "value": {"type": "client", "filler": {"type": "text"}},
+    "valid": false
+  },
+  {
+    "name": "delegation default filler",
+    "schema": "delegationSettings",
+    "value": {"type": "client", "filler": {"type": "default"}},
+    "valid": true
+  },
+  {
+    "name": "delegation silent filler",
+    "schema": "delegationSettings",
+    "value": {"type": "client", "filler": {"type": "none"}},
+    "valid": true
+  },
+  {
+    "name": "delegation answer as a tool result",
+    "schema": "conversationItemCreateEvent",
+    "value": {"type": "conversation.item.create", "event_id": "advice-1", "item": {"type": "function_call_output", "call_id": "call_6aad71312c2946fab1210919", "output": "{\"answer\": \"Ask the caller for the order number.\"}"}},
+    "valid": true
+  },
+  {
+    "name": "delegation created",
+    "schema": "delegationCreatedEvent",
+    "value": {"type": "session.delegation.created", "event_id": "evt-1", "delegation": {"id": "call_6aad71312c2946fab1210919", "type": "delegation"}, "response_id": "resp-1", "expert": "expert-1"},
+    "valid": true
+  },
+  {
+    "name": "delegation completed requires its answer",
+    "schema": "delegationDoneEvent",
+    "value": {"type": "session.delegation.done", "event_id": "evt-2", "delegation_id": "call_6aad71312c2946fab1210919", "status": "completed"},
+    "valid": false
+  },
+  {
+    "name": "cancelled delegation",
+    "schema": "delegationDoneEvent",
+    "value": {"type": "session.delegation.done", "event_id": "evt-4", "delegation_id": "call_6aad71312c2946fab1210919", "status": "cancelled"},
+    "valid": true
+  },
+  {
+    "name": "cancelled delegation has no answer",
+    "schema": "delegationDoneEvent",
+    "value": {"type": "session.delegation.done", "event_id": "evt-5", "delegation_id": "call_6aad71312c2946fab1210919", "status": "cancelled", "answer": "Ask."},
+    "valid": false
+  },
+  {
+    "name": "failed delegation has no answer",
+    "schema": "delegationDoneEvent",
+    "value": {"type": "session.delegation.done", "event_id": "evt-3", "delegation_id": "call_6aad71312c2946fab1210919", "status": "failed", "answer": "Ask."},
+    "valid": false
+  },
+  {
+    "name": "session view delegation fills in its timeout and filler",
+    "schema": "sessionView/properties/delegation",
+    "value": {"type": "client", "client": {"timeout_ms": 120000}, "filler": {"type": "default"}},
+    "valid": true
+  },
+  {
+    "name": "session view delegation without its filler",
+    "schema": "sessionView/properties/delegation",
+    "value": {"type": "client", "client": {"timeout_ms": 120000}},
+    "valid": false
+  },
+  {
     "name": "greeting with text",
     "schema": "clientSessionSettings/properties/greeting",
     "value": {

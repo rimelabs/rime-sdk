@@ -380,6 +380,50 @@ class SilencePrompts:
 
 
 @dataclass(frozen=True, kw_only=True)
+class DelegationFiller:
+    """What Prism says when a reply calls ``call_expert`` before saying anything.
+
+    ``default`` says the model's trained line in the session's language, such as "Let
+    me check on that.", ``text`` says a fixed line, and ``none`` says nothing. Text
+    follows PrismFiller's rule: nonblank, at most 500 characters, valid UTF-8.
+    """
+
+    type: Literal["default", "text", "none"]
+    text: str | None = None
+
+    def __post_init__(self):
+        if self.type not in ("default", "text", "none"):
+            raise RimeInputError("Delegation filler type must be default, text, or none")
+        if self.type == "text":
+            if self.text is None:
+                raise RimeInputError("Delegation text filler requires text")
+            check_line_text(self.text, "Delegation filler text")
+        elif self.text is not None:
+            raise RimeInputError("Delegation filler text is only allowed for type text")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ClientDelegation:
+    """Client delegation: Prism offers the model ``call_expert``, and your code answers.
+
+    Each call arrives as ``DelegationStarted``. Ask your expert, then send its advice
+    with ``RealtimeSession.answer_delegation`` within ``timeout_ms``. None keeps a
+    setting: on the first update, Prism's default of 120,000 ms and the ``default``
+    filler. Only the first update can turn delegation on.
+    """
+
+    timeout_ms: int | None = None
+    filler: DelegationFiller | None = None
+
+    def __post_init__(self):
+        value = self.timeout_ms
+        if value is not None and (type(value) is not int or not 1000 <= value <= 300000):
+            raise RimeInputError("Delegation timeout must be an integer from 1000 to 300000 ms")
+        if self.filler is not None and not isinstance(self.filler, DelegationFiller):
+            raise RimeInputError("Delegation filler must be a DelegationFiller value")
+
+
+@dataclass(frozen=True, kw_only=True)
 class ToolDefinition:
     name: str
     parameters: JsonObject
@@ -438,6 +482,14 @@ class ToolCallRef:
 
 
 @dataclass(frozen=True, kw_only=True)
+class DelegationRef:
+    """A call to ``call_expert`` that Prism handed to your code."""
+
+    session_id: str
+    delegation_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class OutputRef:
     response: ResponseRef
     item_id: str
@@ -490,6 +542,8 @@ class SessionInfo:
     # The language replies are spoken in, as Prism resolved the session's tag ("es-MX" is
     # "es"); None when the server does not publish it. It does not change during the session.
     language: str | None = None
+    # How the session delegates, with Prism's defaults filled in; None when it does not.
+    delegation: ClientDelegation | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -754,11 +808,44 @@ class ItemTruncated:
 
 
 @dataclass(frozen=True, kw_only=True)
+class DelegationStarted:
+    """The model called ``call_expert``. Ask your expert and answer the delegation.
+
+    The call is in no reply's output and opens no tool round. ``expert`` is the expert
+    the model named, if any. Prism says the advice itself once it arrives.
+    """
+
+    delegation: DelegationRef
+    response: ResponseRef
+    expert: str | None = None
+    kind: Literal["delegation.started"] = field(default="delegation.started", init=False)
+
+
+@dataclass(frozen=True, kw_only=True)
+class DelegationEnded:
+    """How a delegation ended. ``answer`` is the advice, only when ``completed``.
+
+    ``failed``: the expert had no advice, or none came within the timeout; Prism then
+    refuses later advice with ``conflict``. ``cancelled``: you deleted the call while it
+    waited; stop asking your expert, as Prism refuses later advice with ``conflict``.
+    ``unknown``: a status this SDK does not know.
+    """
+
+    delegation: DelegationRef
+    status: Literal["completed", "failed", "cancelled", "unknown"]
+    answer: str | None = None
+    kind: Literal["delegation.ended"] = field(default="delegation.ended", init=False)
+
+
+DelegationEvent: TypeAlias = DelegationStarted | DelegationEnded
+
+
+@dataclass(frozen=True, kw_only=True)
 class SessionEvent:
     session_id: str
     event_id: str
     request_id: str | None
-    payload: InputEvent | ResponseEvent | ItemTruncated | FaultEvent
+    payload: InputEvent | ResponseEvent | ItemTruncated | FaultEvent | DelegationEvent
     server_time_ms: int | None = None
 
 

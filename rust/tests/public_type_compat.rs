@@ -6,9 +6,10 @@
 //! assignment to public fields, patterns with `..`, and wildcard match arms.
 
 use rimelabs_sdk::realtime::{
-    AddedLineSetting, AudioChunk, HistoryItem, HistoryRole, OutputRef, PlaybackReport, PrismFiller,
-    RealtimeConnectOptions, RealtimeTimeouts, RealtimeUpdateOptions, ReviewDecision,
-    ReviewSettings, ReviewTimeout, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
+    AddedLineSetting, AudioChunk, ClientDelegation, Delegation, DelegationFiller, HistoryItem,
+    HistoryRole, OutputRef, PlaybackReport, PrismFiller, RealtimeConnectOptions, RealtimeTimeouts,
+    RealtimeUpdateOptions, ReviewDecision, ReviewSettings, ReviewTimeout, ToolDefinition,
+    Truncation, TurnDetection, TurnDetectionUpdate,
 };
 use rimelabs_sdk::stt::{
     Transcription, TranscriptionMode, TranscriptionOutputContract, TranscriptionUpdate,
@@ -68,6 +69,34 @@ fn request_types_build_with_constructors_and_setters() {
         .barge_in_opener(AddedLineSetting::Auto)
         .empty_reply(opener);
     assert_eq!(AddedLineSetting::default(), AddedLineSetting::Auto);
+
+    let mut delegation = ClientDelegation::default()
+        .with_timeout_ms(60_000)
+        .with_filler(DelegationFiller::Text("One moment.".into()));
+    delegation.filler = Some(DelegationFiller::Default);
+    assert_eq!(delegation.timeout_ms, Some(60_000));
+    let _ = RealtimeConnectOptions::default().delegation(delegation.clone());
+    let _ = RealtimeUpdateOptions::default().delegation(delegation.clone());
+    let delegation = Delegation::from(delegation);
+    assert_eq!(describe_delegation(&delegation), Some(60_000));
+    let _ = RealtimeConnectOptions::default().delegation(delegation.clone());
+    let _ = RealtimeUpdateOptions::default().delegation(delegation);
+}
+
+fn describe_delegation(delegation: &Delegation) -> Option<u32> {
+    match delegation {
+        Delegation::Client(settings) => settings.timeout_ms,
+        _ => None,
+    }
+}
+
+fn describe_filler(filler: &DelegationFiller) -> &str {
+    match filler {
+        DelegationFiller::Default => "default",
+        DelegationFiller::Text(line) => line,
+        DelegationFiller::None => "none",
+        _ => "other",
+    }
 }
 
 fn describe_added_line(setting: &AddedLineSetting) -> String {
@@ -151,4 +180,5 @@ fn results_build_for_tests_and_match_with_rest_patterns() {
         _ => "other",
     };
     assert_eq!((mode, contract), ("written", "revised"));
+    assert_eq!(describe_filler(&DelegationFiller::None), "none");
 }

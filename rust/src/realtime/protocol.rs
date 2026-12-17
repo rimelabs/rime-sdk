@@ -240,6 +240,39 @@ fn silence_prompts(value: &Value) -> Result<SilencePrompts, Error> {
         then,
     })
 }
+/// The session's delegation; `None` for a type this SDK does not know.
+fn delegation_settings(value: &Value) -> Result<Option<Delegation>, Error> {
+    let malformed = || invalid("session.delegation");
+    object(value).map_err(|_| malformed())?;
+    if string(&value["type"]).map_err(|_| malformed())? != "client" {
+        return Ok(None);
+    }
+    object(&value["client"]).map_err(|_| malformed())?;
+    let timeout_ms = integer(&value["client"]["timeout_ms"])
+        .ok()
+        .and_then(|ms| u32::try_from(ms).ok())
+        .ok_or_else(|| invalid("session.delegation.client.timeout_ms"))?;
+    let filler = &value["filler"];
+    object(filler).map_err(|_| malformed())?;
+    let text = optional(&filler["text"]).map_err(|_| malformed())?;
+    let filler = match (
+        string(&filler["type"]).map_err(|_| malformed())?.as_str(),
+        text,
+    ) {
+        ("default", None) => Some(DelegationFiller::Default),
+        ("none", None) => Some(DelegationFiller::None),
+        ("text", Some(line)) => Some(DelegationFiller::Text(line)),
+        ("default" | "none" | "text", _) => return Err(malformed()),
+        _ => None,
+    };
+    let delegation = Delegation::Client(ClientDelegation {
+        timeout_ms: Some(timeout_ms),
+        filler,
+    });
+    // The same limits the SDK checks before sending.
+    super::client::delegation_settings(&delegation).map_err(|_| malformed())?;
+    Ok(Some(delegation))
+}
 fn view(v: &Value) -> Result<SessionInfo, Error> {
     let o = object(v)?;
     let mut s = SessionInfo {
@@ -307,6 +340,11 @@ fn view(v: &Value) -> Result<SessionInfo, Error> {
             .map(silence_prompts)
             .transpose()?,
         language: o.get("language").map(string).transpose()?,
+        delegation: o
+            .get("delegation")
+            .map(delegation_settings)
+            .transpose()?
+            .flatten(),
     };
     if let Some(v) = o.get("voice") {
         s.voice = string(v)?
@@ -450,6 +488,15 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
         Ok(ResponseRef {
             session_id: session_id.into(),
             response_id: id(v)?,
+        })
+    };
+    let delegation = |v: &Value| -> Result<DelegationRef, Error> {
+        if session_id.is_empty() {
+            return Err(invalid("event before session.created"));
+        }
+        Ok(DelegationRef {
+            session_id: session_id.into(),
+            delegation_id: id(v)?,
         })
     };
     use RealtimeEvent::*;
@@ -675,6 +722,23 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                 item_id: id(&v["item_id"])?,
                 name: string(&v["name"])?,
                 arguments: object(&args)?.clone(),
+            })
+        }
+        "session.delegation.created" => {
+            object(&v["delegation"])?;
+            w.kind = "delegation.started".into();
+            w.payload = Some(DelegationStarted {
+                delegation: delegation(&v["delegation"]["id"])?,
+                response: reference(&v["response_id"])?,
+                expert: optional(&v["expert"])?,
+            })
+        }
+        "session.delegation.done" => {
+            w.kind = "delegation.ended".into();
+            w.payload = Some(DelegationEnded {
+                delegation: delegation(&v["delegation_id"])?,
+                status: enumeration(string(&v["status"])?, &["completed", "failed", "cancelled"]),
+                answer: optional(&v["answer"])?,
             })
         }
         "response.output_item.added"

@@ -21,6 +21,10 @@ import {
   type ResponseEnded,
   type TurnDetection,
   type TurnDetectionInfo,
+  type ClientDelegation,
+  type DelegationFiller,
+  type DelegationRef,
+  type DelegationEvent,
 } from "../../dist/index.js";
 
 const previousFault: RealtimeFault = {
@@ -187,6 +191,24 @@ async function useSession(session: RealtimeSession) {
       );
       await session.continueReply(payload.call);
     }
+    if (payload.kind === "delegation.started") {
+      const delegation: DelegationRef = payload.delegation;
+      const expert: string | null = payload.expert;
+      void expert;
+      await session.answerDelegation(
+        delegation,
+        JSON.stringify({ answer: "Ask for the order number." }),
+      );
+      // @ts-expect-error A delegation is not a tool call.
+      await session.continueReply(payload.delegation);
+    }
+    if (payload.kind === "delegation.ended") {
+      const ended: DelegationEvent = payload;
+      const status: "completed" | "failed" | "cancelled" | "unknown" =
+        payload.status;
+      const answer: string | null = payload.answer;
+      void [ended, status, answer];
+    }
     // @ts-expect-error Not every event contains audio.
     void payload.audio;
   }
@@ -270,6 +292,38 @@ const prismOptions: RealtimeConnectOptions = {
   },
 };
 void prismOptions;
+// Client delegation: every setting is optional, and the confirmed view always
+// carries its timeout.
+const delegationFillers: DelegationFiller[] = [
+  { type: "default" },
+  { type: "text", text: "One moment." },
+  { type: "none" },
+  // @ts-expect-error A text filler requires text.
+  { type: "text" },
+  // @ts-expect-error Only a text filler takes text.
+  { type: "none", text: "Hi" },
+  // @ts-expect-error Delegation has no auto filler.
+  { type: "auto" },
+];
+const delegations: ClientDelegation[] = delegationFillers.map((filler) => ({
+  timeoutMs: 60000,
+  filler,
+}));
+const delegating: RealtimeConnectOptions = { delegation: delegations[0] };
+void [delegating, client.realtime.connect({ delegation: {} })];
+client.realtime.connect({ delegation: { type: "client", timeoutMs: 60000 } });
+// @ts-expect-error Delegation kinds form a closed set.
+client.realtime.connect({ delegation: { type: "other" } });
+async function useDelegation(session: RealtimeSession) {
+  const info = await session.update({ delegation: { timeoutMs: 30000 } });
+  if (info.delegation?.type === "client") {
+    const timeoutMs: number = info.delegation.timeoutMs;
+    const filler: DelegationFiller | undefined = info.delegation.filler;
+    void [timeoutMs, filler];
+  }
+}
+void useDelegation;
+
 const badReview: RealtimeConnectOptions = {
   review: {
     // @ts-expect-error A replacement requires text.

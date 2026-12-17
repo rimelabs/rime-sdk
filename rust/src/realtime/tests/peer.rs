@@ -20,6 +20,22 @@ use tokio_tungstenite::{
     },
 };
 
+/// Prism's answer to the first session.update: the event to send, given the
+/// update and the session view the peer would confirm.
+pub(super) type FirstUpdateAnswer = fn(&Value, Value) -> Value;
+
+/// How the peer starts a session. Default: confirm the first update as sent.
+#[derive(Default)]
+struct Setup {
+    /// Stop reading requests after the first update.
+    pause: bool,
+    interrupt: Option<bool>,
+    version: Option<String>,
+    /// Fields the first session.updated also publishes.
+    fields: Option<Value>,
+    first_update: Option<FirstUpdateAnswer>,
+}
+
 pub(super) struct Peer {
     pub endpoint: String,
     send: mpsc::Sender<Value>,
@@ -47,13 +63,25 @@ impl Peer {
     }
     #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
     pub async fn with_paused_reads(pause: bool) -> Self {
-        Self::configured(pause, None, None, None).await
+        Self::configured(Setup {
+            pause,
+            ..Setup::default()
+        })
+        .await
     }
     pub async fn with_initial_interruption(interrupt: bool) -> Self {
-        Self::configured(false, Some(interrupt), None, None).await
+        Self::configured(Setup {
+            interrupt: Some(interrupt),
+            ..Setup::default()
+        })
+        .await
     }
     pub async fn with_version_on_creation(version: &str) -> Self {
-        Self::configured(false, None, Some(version.into()), None).await
+        Self::configured(Setup {
+            version: Some(version.into()),
+            ..Setup::default()
+        })
+        .await
     }
     /// Echoes turn_detection null on the first update, as Prism does.
     pub async fn with_client_ended_turns() -> Self {
@@ -64,14 +92,29 @@ impl Peer {
     }
     /// A peer whose first session.updated also publishes `fields`.
     pub async fn with_initial_session(fields: Value) -> Self {
-        Self::configured(false, None, None, Some(fields)).await
+        Self::configured(Setup {
+            fields: Some(fields),
+            ..Setup::default()
+        })
+        .await
+    }
+    /// Answers the first update as `answer` says, for settings the peer does not model.
+    pub async fn with_first_update(answer: FirstUpdateAnswer) -> Self {
+        Self::configured(Setup {
+            first_update: Some(answer),
+            ..Setup::default()
+        })
+        .await
     }
     #[allow(clippy::result_large_err)] // The WebSocket library fixes this callback type.
     async fn configured(
-        pause: bool,
-        interrupt: Option<bool>,
-        version: Option<String>,
-        fields: Option<Value>,
+        Setup {
+            pause,
+            interrupt,
+            version,
+            fields,
+            first_update,
+        }: Setup,
     ) -> Self {
         super::schema::prepare();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -132,6 +175,7 @@ impl Peer {
                         super::schema::validate_request(&v);
                     }
                     if v["type"]=="session.update" && (!initialized || v["session"].get("prism_response_metadata").is_some()) {
+                        let custom_answer=if initialized {None} else {first_update};
                         initialized=true;
                         let mut session=initial_session.clone();
                         if let Some(labels)=v["session"].get("prism_response_metadata"){session["prism_response_metadata"]=labels.clone()}
@@ -139,7 +183,7 @@ impl Peer {
                         for name in ["barge_in_opener","empty_reply"]{if let Some(line)=v["session"].get(name){session[name]=line.clone()}}
                         let _=update.try_send(v["session"].clone());
                         let refused=refusing.lock().unwrap().clone();
-                        let reply=if let Some(code)=refused{json!({"type":"error","error":{"code":code,"scope":"event","owner":{"event_id":v["event_id"]}}})}else{json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":session})};
+                        let reply=if let Some(answer)=custom_answer{answer(&v, session)}else if let Some(code)=refused{json!({"type":"error","error":{"code":code,"scope":"event","owner":{"event_id":v["event_id"]}}})}else{json!({"type":"session.updated","prism_request_event_id":v["event_id"],"session":session})};
                         if ws.send(Message::Text(reply.to_string().into())).await.is_err(){break}
                     }else if out.send(v).await.is_err(){break}
                  }

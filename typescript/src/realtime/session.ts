@@ -23,6 +23,7 @@ import {
   addedLineSetting,
   contextTermsSetting,
   customLexiconSetting,
+  delegationSettings,
   toolSettings,
   turnSettings,
   reasoningSettings,
@@ -30,6 +31,7 @@ import {
   silencePromptSettings,
 } from "./settings.js";
 import { Reviews } from "./review.js";
+import { Delegations } from "./delegation.js";
 
 const NOT_READY = new Set([
   "typed_turn_busy",
@@ -134,6 +136,7 @@ export class RealtimeSession {
   private readonly audioLock = new Mutex();
   private readonly truncateLock = new Mutex();
   private readonly toolLock = new Mutex();
+  private readonly delegations = new Delegations();
   private readonly pending = new Map<string, Pending>();
   private readonly responses = new Map<string, ResponseState>();
   private readonly responseHolds = new Set<ResponseHold>();
@@ -585,7 +588,9 @@ export class RealtimeSession {
   /** Apply supplied settings and wait for acknowledgment. Tools, context terms
    * and the custom lexicon each replace the complete list. Replies already
    * started keep their original settings. Cancellation after submission does
-   * not undo an accepted update. */
+   * not undo an accepted update. A delegation changes the timeout and filler
+   * of later calls; Prism refuses one when the session was opened without
+   * delegation. */
   async update(options: t.RealtimeUpdateOptions = {}): Promise<t.SessionInfo> {
     if (
       this.info.clientEndsTurns &&
@@ -630,6 +635,8 @@ export class RealtimeSession {
       );
     if (options.emptyReply !== undefined)
       settings.empty_reply = addedLineSetting(options.emptyReply, "emptyReply");
+    if (options.delegation !== undefined)
+      settings.delegation = delegationSettings(options.delegation);
     if (options.interruptOnSpeech !== undefined) {
       if (typeof options.interruptOnSpeech !== "boolean")
         throw new RimeInputError("interruptOnSpeech must be a boolean");
@@ -790,38 +797,89 @@ export class RealtimeSession {
   ): Promise<void> {
     const ref = { ...call };
     this.response(ref);
+    return this.submitCallOutput(output, options, async () => {
+      const state = this.response(ref);
+      const digest = await this.sendCallOutput(
+        ref.callId,
+        output,
+        state.calls.get(ref.callId) ?? null,
+      );
+      if (digest !== null) {
+        state.calls.set(ref.callId, digest);
+        state.changed.set();
+      }
+    });
+  }
+  /** Send your expert's advice for a delegation; resolves when Prism takes it.
+   * `output` is the advice as text, `{"answer": "..."}`, or
+   * `{"status": "failed"}` when the expert has none. It goes as the call's
+   * tool result. The same answer again sends nothing; a different one rejects
+   * with `RimeInputError`. Prism refuses advice after the delegation timed out
+   * with `conflict`. */
+  async answerDelegation(
+    delegation: t.DelegationRef,
+    output: string,
+    options: t.RealtimeOperationOptions = {},
+  ): Promise<void> {
+    const ref = { ...delegation };
+    this.knownDelegation(ref);
+    return this.submitCallOutput(output, options, async () => {
+      this.knownDelegation(ref);
+      // The acknowledgment records the answer: see dispatch.
+      await this.sendCallOutput(
+        ref.delegationId,
+        output,
+        this.delegations.answerDigest(ref.delegationId),
+      );
+    });
+  }
+  private knownDelegation(ref: t.DelegationRef): void {
+    this.check();
+    if (typeof ref.delegationId !== "string")
+      throw new RimeInputError("Invalid delegation reference");
+    if (ref.sessionId !== this.info.sessionId)
+      throw new RimeInputError("Reference belongs to another session");
+    if (!this.delegations.knows(ref.delegationId))
+      throw new RimeInputError("Unknown or expired delegation reference");
+  }
+  /** Tool results and delegation answers share one path: one at a time under
+   * the tool lock, tracked so that a result already sent still gets its
+   * acknowledgment matched after the caller stops waiting. */
+  private async submitCallOutput(
+    output: string,
+    options: t.RealtimeOperationOptions,
+    work: () => Promise<void>,
+  ): Promise<void> {
     if (typeof output !== "string")
       throw new RimeInputError("Tool output must be a string");
     return this.operation(options, async (signal) => {
       this.capacity();
       const task = this.track(
-        this.locked(this.toolLock, this.lifetime.signal, async () => {
-          const state = this.response(ref);
-          const digest = createHash("sha256").update(output).digest("hex");
-          const recorded = state.calls.get(ref.callId);
-          if (recorded !== null) {
-            if (recorded !== digest)
-              throw new RimeInputError("A recorded tool result cannot change");
-            return;
-          }
-          await this.request(
-            p.requests.toolResult,
-            {
-              item: {
-                type: "function_call_output",
-                call_id: ref.callId,
-                output,
-              },
-            },
-            this.lifetime.signal,
-            ref.callId,
-          );
-          state.calls.set(ref.callId, digest);
-          state.changed.set();
-        }),
+        this.locked(this.toolLock, this.lifetime.signal, work),
       );
       await abortable(task, signal);
     });
+  }
+  /** Send a call's result once. Resolves to the result's digest, or null when
+   * Prism already took this result; a different result cannot replace it. */
+  private async sendCallOutput(
+    callId: string,
+    output: string,
+    recorded: string | null,
+  ): Promise<string | null> {
+    const digest = createHash("sha256").update(output).digest("hex");
+    if (recorded !== null) {
+      if (recorded !== digest)
+        throw new RimeInputError("A recorded tool result cannot change");
+      return null;
+    }
+    await this.request(
+      p.requests.toolResult,
+      { item: { type: "function_call_output", call_id: callId, output } },
+      this.lifetime.signal,
+      callId,
+    );
+    return digest;
   }
   async continueReply(
     parent: t.ResponseRef,
@@ -1228,6 +1286,7 @@ export class RealtimeSession {
           emptyReply: view.emptyReply,
           contextTerms: view.contextTerms,
           customLexicon: view.customLexicon,
+          delegation: view.delegation,
         });
         this.interruptionPolicies.record(
           view.settingsRevision,
@@ -1250,13 +1309,15 @@ export class RealtimeSession {
       }
       case "tool.result.created": {
         const pending = this.pending.get(echo ?? "");
-        if (pending?.toolOutputDigest !== undefined)
+        if (pending?.toolOutputDigest !== undefined) {
+          this.delegations.answered(payload.callId, pending.toolOutputDigest);
           for (const response of this.responses.values()) {
             if (response.calls.get(payload.callId) === null) {
               response.calls.set(payload.callId, pending.toolOutputDigest);
               response.changed.set();
             }
           }
+        }
         this.pruneResponses();
         this.settle(echo, payload);
         return;
@@ -1368,6 +1429,12 @@ export class RealtimeSession {
         this.pruneResponses();
         break;
       }
+      case "delegation.started":
+        this.delegations.start(payload.delegation.delegationId);
+        break;
+      case "delegation.ended":
+        this.delegations.end(payload.delegation.delegationId);
+        break;
       case "message.started": {
         const state = this.wireResponse(payload.output.response.responseId);
         if (state.outputs.size >= LIMIT)

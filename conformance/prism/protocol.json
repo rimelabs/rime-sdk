@@ -2871,6 +2871,282 @@
     "invalid": true
   },
   {
+    "name": "session delegation on update",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "delegation": {
+          "type": "client",
+          "client": {
+            "timeout_ms": 60000
+          },
+          "filler": {
+            "type": "text",
+            "text": "One moment."
+          }
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_delegation_settings": {
+      "type": "client",
+      "client": {
+        "timeout_ms": 60000
+      },
+      "filler": {
+        "type": "text",
+        "text": "One moment."
+      }
+    }
+  },
+  {
+    "name": "session delegation on creation with the default filler",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "delegation": {
+          "type": "client",
+          "client": {
+            "timeout_ms": 120000
+          },
+          "filler": {
+            "type": "default"
+          }
+        }
+      }
+    },
+    "expected_kind": "session.created",
+    "expected_delegation_settings": {
+      "type": "client",
+      "client": {
+        "timeout_ms": 120000
+      },
+      "filler": {
+        "type": "default"
+      }
+    }
+  },
+  {
+    "name": "session delegation omitted by sessions without it and older servers",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_delegation_settings": null
+  },
+  {
+    "name": "session delegation of a type the SDK does not know",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "delegation": {
+          "type": "carrier_pigeon",
+          "filler": {
+            "type": "default"
+          }
+        }
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_delegation_settings": null
+  },
+  {
+    "name": "session delegation without its timeout",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "delegation": {
+          "type": "client",
+          "client": {},
+          "filler": {
+            "type": "default"
+          }
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session delegation with a timeout out of range",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "delegation": {
+          "type": "client",
+          "client": {
+            "timeout_ms": 999
+          },
+          "filler": {
+            "type": "default"
+          }
+        }
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "null session delegation",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "delegation": null
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "delegation created",
+    "event": {
+      "type": "session.delegation.created",
+      "event_id": "evt_2c6f0a9d4b17e853",
+      "server_time_ms": 1792857632811,
+      "delegation": {
+        "id": "call_6aad71312c2946fab1210919",
+        "type": "delegation"
+      },
+      "response_id": "resp_be7733af32c0a1ff",
+      "expert": "expert-1"
+    },
+    "expected_kind": "delegation.started",
+    "expected_delegation": {
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "response_id": "resp_be7733af32c0a1ff",
+      "expert": "expert-1"
+    }
+  },
+  {
+    "name": "delegation created without an expert",
+    "event": {
+      "type": "session.delegation.created",
+      "delegation": {
+        "id": "call_6aad71312c2946fab1210919",
+        "type": "delegation"
+      },
+      "response_id": "resp_be7733af32c0a1ff"
+    },
+    "expected_kind": "delegation.started",
+    "expected_delegation": {
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "response_id": "resp_be7733af32c0a1ff",
+      "expert": null
+    }
+  },
+  {
+    "name": "delegation created without an id",
+    "event": {
+      "type": "session.delegation.created",
+      "delegation": {
+        "type": "delegation"
+      },
+      "response_id": "resp_be7733af32c0a1ff"
+    },
+    "invalid": true
+  },
+  {
+    "name": "delegation created without its reply",
+    "event": {
+      "type": "session.delegation.created",
+      "delegation": {
+        "id": "call_6aad71312c2946fab1210919",
+        "type": "delegation"
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "delegation completed",
+    "event": {
+      "type": "session.delegation.done",
+      "event_id": "evt_8e1b4d7f20a9c365",
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "completed",
+      "answer": "Ask the caller for the order number, then look it up."
+    },
+    "expected_kind": "delegation.ended",
+    "expected_delegation": {
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "completed",
+      "answer": "Ask the caller for the order number, then look it up."
+    }
+  },
+  {
+    "name": "delegation failed",
+    "event": {
+      "type": "session.delegation.done",
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "failed"
+    },
+    "expected_kind": "delegation.ended",
+    "expected_delegation": {
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "failed",
+      "answer": null
+    }
+  },
+  {
+    "name": "delegation cancelled",
+    "event": {
+      "type": "session.delegation.done",
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "cancelled"
+    },
+    "expected_kind": "delegation.ended",
+    "expected_delegation": {
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "cancelled",
+      "answer": null
+    }
+  },
+  {
+    "name": "delegation ended with a status the SDK does not know",
+    "event": {
+      "type": "session.delegation.done",
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "handed_off"
+    },
+    "expected_kind": "delegation.ended",
+    "expected_delegation": {
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "unknown",
+      "answer": null
+    }
+  },
+  {
+    "name": "delegation ended without a status",
+    "event": {
+      "type": "session.delegation.done",
+      "delegation_id": "call_6aad71312c2946fab1210919"
+    },
+    "invalid": true
+  },
+  {
+    "name": "delegation ended with a nonstring answer",
+    "event": {
+      "type": "session.delegation.done",
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "completed",
+      "answer": 7
+    },
+    "invalid": true
+  },
+  {
+    "name": "unknown delegation event",
+    "event": {
+      "type": "session.delegation.progress",
+      "delegation_id": "call_6aad71312c2946fab1210919"
+    },
+    "expected_kind": "ignored"
+  },
+  {
     "name": "session idle timeout after silence prompts",
     "event": {
       "type": "session.idle_timeout",

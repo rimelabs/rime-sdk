@@ -13,6 +13,7 @@ import {
   addedLineSetting,
   contextTermsSetting,
   customLexiconSetting,
+  delegationSettings,
   toolSettings,
   turnSettings,
   reasoningSettings,
@@ -130,6 +131,8 @@ export class Realtime {
       settings.greeting = greetingSettings(options.greeting);
     if (options.silencePrompts !== undefined)
       settings.silence_prompts = silencePromptSettings(options.silencePrompts);
+    if (options.delegation !== undefined)
+      settings.delegation = delegationSettings(options.delegation);
     if (options.turnDetection !== undefined)
       Object.assign(detection, turnSettings(options.turnDetection, true));
     if (

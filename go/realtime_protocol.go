@@ -115,6 +115,9 @@ func (decoder *rtDecoder) integer(v any) uint64 {
 // maxMinSilenceMS is the longest end_of_turn_min_silence_ms Prism accepts.
 const maxMinSilenceMS = 5000
 
+// Prism waits from 1 through 300 seconds for a delegation's answer.
+const minDelegationTimeoutMS, maxDelegationTimeoutMS = 1000, 300000
+
 // minSilence reads an optional end_of_turn_min_silence_ms within Prism's limit.
 func (decoder *rtDecoder) minSilence(o rtObject) *uint64 {
 	v, present := o["end_of_turn_min_silence_ms"]
@@ -357,6 +360,9 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 	if v := o["silence_prompts"]; v != nil {
 		s.SilencePrompts = decoder.silencePrompts(v)
 	}
+	if v, ok := o["delegation"]; ok {
+		s.Delegation = decoder.delegation(v)
+	}
 	if v, ok := o["prism_effective_interrupt_response"]; ok {
 		b, ok := v.(bool)
 		if !ok {
@@ -420,6 +426,35 @@ func (decoder *rtDecoder) view(v any) SessionInfo {
 	}
 	s.SettingsRevision = decoder.revision(o)
 	return s
+}
+
+// delegation reads the session's delegation; nil for a type this SDK does not
+// know. The view always fills in the timeout and filler.
+func (decoder *rtDecoder) delegation(v any) Delegation {
+	view := decoder.object(v)
+	if decoder.string(view["type"]) != "client" {
+		return nil
+	}
+	timeout := decoder.integer(decoder.object(view["client"])["timeout_ms"])
+	if timeout < minDelegationTimeoutMS || timeout > maxDelegationTimeoutMS {
+		decoder.bad("session.delegation.client.timeout_ms")
+	}
+	delegation := &ClientDelegation{TimeoutMS: int(timeout)}
+	filler := decoder.object(view["filler"])
+	switch kind := decoder.string(filler["type"]); kind {
+	case "default", "none":
+		if _, present := filler["text"]; present {
+			decoder.bad("session.delegation.filler.text")
+		}
+		delegation.Filler = &DelegationFiller{Type: kind}
+	case "text":
+		text := decoder.string(filler["text"])
+		if rtLineText(text) != nil {
+			decoder.bad("session.delegation.filler.text")
+		}
+		delegation.Filler = &DelegationFiller{Type: kind, Text: text}
+	}
+	return delegation
 }
 func (decoder *rtDecoder) revision(o rtObject) *uint64 {
 	if v, ok := o["prism_settings_revision"]; ok {
@@ -486,6 +521,12 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 			decoder.bad("event before session.created")
 		}
 		return ResponseRef{sessionID, decoder.id(v)}
+	}
+	delegationRef := func(v any) DelegationRef {
+		if sessionID == "" {
+			decoder.bad("event before session.created")
+		}
+		return DelegationRef{sessionID, decoder.id(v)}
 	}
 	switch k {
 	case "prism.review.requested":
@@ -702,6 +743,20 @@ func decodeRealtime(raw []byte, sessionID string) (w *rtWire, err error) {
 				decoder.bad("audio.delta")
 			}
 			w.payload = AudioDelta{out, AudioChunk{b, PCMFormat{24000, 1}}}
+		}
+	case "session.delegation.created":
+		w.kind = "delegation.started"
+		w.payload = DelegationStarted{
+			Delegation: delegationRef(decoder.object(o["delegation"])["id"]),
+			Response:   ref(o["response_id"]),
+			Expert:     decoder.optional(o["expert"]),
+		}
+	case "session.delegation.done":
+		w.kind = "delegation.ended"
+		w.payload = DelegationEnded{
+			Delegation: delegationRef(o["delegation_id"]),
+			Status:     rtEnum(decoder.string(o["status"]), "completed", "failed", "cancelled"),
+			Answer:     decoder.optional(o["answer"]),
 		}
 	case "error":
 		w.kind = "error"

@@ -22,9 +22,9 @@ func rtText(s string, limit int) error {
 	return nil
 }
 
-// rtLineText checks text Prism says or has the model follow: a filler, a
-// review timeout line or an added line. Prism holds the same rule and has the
-// final say.
+// rtLineText checks text Prism says or has the model follow: a tool or
+// delegation filler, a review timeout line or an added line. Prism holds the
+// same rule and has the final say.
 func rtLineText(s string) error { return rtText(s, 500) }
 
 func rtInputText(s string) error {
@@ -169,6 +169,51 @@ func rtTools(tools []ToolDefinition) ([]any, error) {
 		ts = append(ts, v)
 	}
 	return ts, nil
+}
+
+// rtDelegationSettings encodes the delegation one update sets; nil when it sets
+// none. Unset settings stay out, so Prism keeps them.
+func rtDelegationSettings(delegation Delegation) (rtObject, error) {
+	switch d := delegation.(type) {
+	case nil:
+		return nil, nil
+	case *ClientDelegation:
+		if d == nil {
+			return nil, nil
+		}
+		return rtClientDelegation(*d)
+	default:
+		// A caller's type that embeds Delegation also satisfies it.
+		return nil, failure(ErrInput, "delegation must be a *ClientDelegation")
+	}
+}
+
+func rtClientDelegation(delegation ClientDelegation) (rtObject, error) {
+	settings := rtObject{"type": "client"}
+	if n := delegation.TimeoutMS; n != 0 {
+		if n < minDelegationTimeoutMS || n > maxDelegationTimeoutMS {
+			return nil, failure(ErrInput, "delegation timeout must be from 1000 through 300000 ms")
+		}
+		settings["client"] = rtObject{"timeout_ms": n}
+	}
+	if f := delegation.Filler; f != nil {
+		filler := rtObject{"type": f.Type}
+		switch f.Type {
+		case "default", "none":
+			if f.Text != "" {
+				return nil, failure(ErrInput, "delegation filler text is only for type text")
+			}
+		case "text":
+			if err := rtLineText(f.Text); err != nil {
+				return nil, err
+			}
+			filler["text"] = f.Text
+		default:
+			return nil, failure(ErrInput, "delegation filler type must be default, text, or none")
+		}
+		settings["filler"] = filler
+	}
+	return settings, nil
 }
 
 // rtContextTerms copies the terms in order. Prism refuses an update that breaks
@@ -367,6 +412,11 @@ func rtPatch(o RealtimeUpdateOptions) (rtObject, error) {
 	if err := rtAddedLines(settings, o.BargeInOpener, o.EmptyReply); err != nil {
 		return nil, err
 	}
+	if delegation, err := rtDelegationSettings(o.Delegation); err != nil {
+		return nil, err
+	} else if delegation != nil {
+		settings["delegation"] = delegation
+	}
 	detection := rtObject{}
 	if o.InterruptOnSpeech != nil {
 		detection["interrupt_response"] = *o.InterruptOnSpeech
@@ -555,6 +605,11 @@ func rtSettings(o RealtimeConnectOptions) (string, rtObject, RealtimeTimeouts, e
 	}
 	if err := rtAddedLines(settings, o.BargeInOpener, o.EmptyReply); err != nil {
 		return "", nil, t, err
+	}
+	if delegation, err := rtDelegationSettings(o.Delegation); err != nil {
+		return "", nil, t, err
+	} else if delegation != nil {
+		settings["delegation"] = delegation
 	}
 	for k, v := range map[string]string{"voice": o.Voice, "language": o.Language, "instructions": o.Instructions} {
 		if v != "" {

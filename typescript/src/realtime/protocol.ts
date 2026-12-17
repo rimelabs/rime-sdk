@@ -4,7 +4,7 @@ import { RimeInputError, RimeStreamError } from "../errors.js";
 import { normalizeFault } from "./faults.js";
 import * as t from "./types.js";
 import { listedItem } from "./history.js";
-import { isReasoningEffort } from "./settings.js";
+import { delegationFiller, isReasoningEffort } from "./settings.js";
 import type { PronunciationEntry } from "../tts/lexicon.js";
 
 export interface TurnSettings {
@@ -52,6 +52,11 @@ export interface SessionSettings {
   language?: string;
   instructions?: string;
   prism_response_metadata?: t.Labels;
+  delegation?: {
+    type: "client";
+    client?: { timeout_ms: number };
+    filler?: t.DelegationFiller;
+  };
 }
 /** A copy of the client's labels for every reply: keys to strings. */
 export function responseMetadata(value: unknown): t.Labels {
@@ -88,6 +93,7 @@ export interface SessionPatch {
   barge_in_opener?: SessionSettings["barge_in_opener"];
   empty_reply?: SessionSettings["empty_reply"];
   turn_detection?: Partial<TurnSettings>;
+  delegation?: SessionSettings["delegation"];
 }
 export interface SessionView {
   speed?: number;
@@ -105,6 +111,7 @@ export interface SessionView {
   customLexicon: readonly PronunciationEntry[] | null;
   greeting: t.Greeting | null;
   silencePrompts: t.SilencePrompts | null;
+  delegation: NonNullable<t.SessionInfo["delegation"]> | null;
   voice: string;
   language: string | null;
   interruptOnSpeech: boolean | null;
@@ -176,7 +183,8 @@ export type ServerPayload =
   | t.AudioDone
   | t.ToolCall
   | t.FaultEvent<t.NormalizedRealtimeFault>
-  | SessionIdleTimeout;
+  | SessionIdleTimeout
+  | t.DelegationEvent;
 export interface ServerEvent {
   serverTimeMs?: number;
   eventId: string;
@@ -501,6 +509,40 @@ function receivedSilencePrompts(value: unknown): t.SilencePrompts {
       : { then: then === "wait" || then === "end" ? then : "unknown" }),
   });
 }
+/** The session's delegation; null for a type this SDK does not know. */
+function delegation(value: unknown): SessionView["delegation"] {
+  const view = object(value, "session.delegation");
+  if (string(view.type, "session.delegation.type") !== "client") return null;
+  const client = object(view.client, "session.delegation.client");
+  const timeoutMs = receivedNumber(
+    client.timeout_ms,
+    "session.delegation.client.timeout_ms",
+    1000,
+    300000,
+  );
+  const filler = object(view.filler, "session.delegation.filler");
+  const fillerType = string(filler.type, "session.delegation.filler.type");
+  if (
+    fillerType !== "default" &&
+    fillerType !== "text" &&
+    fillerType !== "none"
+  )
+    return Object.freeze({ type: "client", timeoutMs });
+  let known: t.DelegationFiller;
+  try {
+    known = delegationFiller({
+      type: fillerType,
+      text: filler.text ?? undefined,
+    } as t.DelegationFiller);
+  } catch {
+    return invalid("session.delegation.filler");
+  }
+  return Object.freeze({
+    type: "client",
+    timeoutMs,
+    filler: Object.freeze(known),
+  });
+}
 function session(value: unknown): SessionView {
   const view = object(value, "session");
   // turn_detection null: the client ends every turn, and there is no detection to report.
@@ -622,6 +664,8 @@ function session(value: unknown): SessionView {
       view.silence_prompts === undefined || view.silence_prompts === null
         ? null
         : receivedSilencePrompts(view.silence_prompts),
+    delegation:
+      view.delegation === undefined ? null : delegation(view.delegation),
     voice: view.voice === undefined ? "" : string(view.voice, "session.voice"),
     language:
       view.language === undefined
@@ -1040,6 +1084,40 @@ function decodeValue(
         text: string(event.text, "text"),
       };
       break;
+    case "session.delegation.created": {
+      const delegation = object(event.delegation, "delegation");
+      const response = ref(event.response_id);
+      payload = {
+        kind: "delegation.started",
+        delegation: Object.freeze({
+          sessionId: response.sessionId,
+          delegationId: id(delegation.id, "delegation.id"),
+        }),
+        response,
+        expert: optionalString(event.expert, "expert"),
+      };
+      break;
+    }
+    case "session.delegation.done": {
+      if (sessionId === null)
+        throw new RimeStreamError("Event arrived before session.created");
+      const status = string(event.status, "status");
+      payload = {
+        kind: "delegation.ended",
+        delegation: Object.freeze({
+          sessionId,
+          delegationId: id(event.delegation_id, "delegation_id"),
+        }),
+        status:
+          status === "completed" ||
+          status === "failed" ||
+          status === "cancelled"
+            ? status
+            : "unknown",
+        answer: optionalString(event.answer, "answer"),
+      };
+      break;
+    }
     case "error":
       payload = { kind: "error", error: fault(event.error) };
       break;

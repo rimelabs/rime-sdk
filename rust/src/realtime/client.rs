@@ -17,6 +17,10 @@ pub(super) fn text(value: &str, limit: usize) -> Result<(), Error> {
         Ok(())
     }
 }
+/// Filler speech: a tool's text or instructions, or a delegation's line.
+fn filler_text(value: &str) -> Result<(), Error> {
+    text(value, 500)
+}
 pub(super) fn request_metadata(labels: &Labels, reserved: &[(&str, &str)]) -> Result<Value, Error> {
     if labels.keys().any(|key| key.starts_with("prism_")) {
         return Err(Error::new(
@@ -44,13 +48,13 @@ fn tool_settings(definitions: &[ToolDefinition]) -> Result<Vec<Value>, Error> {
             v["prism_filler"] = match f {
                 PrismFiller::None => json!({"type":"none"}),
                 PrismFiller::Text(s) => {
-                    text(s, 500)?;
+                    filler_text(s)?;
                     json!({"type":"text","text":s})
                 }
                 PrismFiller::Auto(s) => {
                     let mut v = json!({"type":"auto"});
                     if let Some(s) = s {
-                        text(s, 500)?;
+                        filler_text(s)?;
                         v["instructions"] = json!(s)
                     }
                     v
@@ -193,6 +197,36 @@ pub(super) fn silence_prompts(value: &SilencePrompts) -> Value {
     }
     result
 }
+/// The delegation for one update: its type plus only the settings the caller
+/// set, so Prism keeps the others.
+pub(super) fn delegation_settings(value: &Delegation) -> Result<Value, Error> {
+    match value {
+        Delegation::Client(client) => client_delegation_settings(client),
+    }
+}
+fn client_delegation_settings(value: &ClientDelegation) -> Result<Value, Error> {
+    let mut result = json!({"type": "client"});
+    if let Some(timeout_ms) = value.timeout_ms {
+        if !DELEGATION_TIMEOUT_MS_LIMITS.contains(&timeout_ms) {
+            return Err(Error::new(
+                ErrorKind::Input,
+                "delegation timeout must be from 1000 through 300000 ms",
+            ));
+        }
+        result["client"] = json!({"timeout_ms": timeout_ms});
+    }
+    if let Some(filler) = &value.filler {
+        result["filler"] = match filler {
+            DelegationFiller::Default => json!({"type": "default"}),
+            DelegationFiller::Text(line) => {
+                filler_text(line)?;
+                json!({"type": "text", "text": line})
+            }
+            DelegationFiller::None => json!({"type": "none"}),
+        };
+    }
+    Ok(result)
+}
 pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
     let mut result = json!({});
     if let Some(value) = o.speed {
@@ -226,6 +260,9 @@ pub(super) fn patch(o: RealtimeUpdateOptions) -> Result<Value, Error> {
         // Null is the only way to turn the prompts off.
         Some(SilencePromptsUpdate::Off) => result["silence_prompts"] = Value::Null,
         None => {}
+    }
+    if let Some(delegation) = &o.delegation {
+        result["delegation"] = delegation_settings(delegation)?
     }
     let mut detection = json!({});
     if let Some(value) = o.interrupt {
@@ -363,6 +400,9 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
     }
     if let Some(value) = &o.empty_reply {
         result["empty_reply"] = added_line("empty_reply", value)?
+    }
+    if let Some(delegation) = &o.delegation {
+        result["delegation"] = delegation_settings(delegation)?
     }
     for (key, value) in [
         ("voice", &o.voice),

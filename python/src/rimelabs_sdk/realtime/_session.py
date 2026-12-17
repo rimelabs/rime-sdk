@@ -34,6 +34,7 @@ from .._errors import (
 from .._pcm import InputConverter
 from . import _protocol as p
 from . import _types as t
+from ._delegation import Delegations
 from ._history import history_id, item_settings
 from ._review import Reviews
 from ._settings import (
@@ -41,6 +42,7 @@ from ._settings import (
     added_line_setting,
     context_terms_setting,
     custom_lexicon_setting,
+    delegation_settings,
     reasoning_settings,
     silence_prompts_setting,
     speed_setting,
@@ -182,6 +184,7 @@ class RealtimeSession:
         self._clear_lock = asyncio.Lock()
         self._truncate_lock = asyncio.Lock()
         self._tool_lock = asyncio.Lock()
+        self._delegations = Delegations()
         self._pending: dict[str, _Pending] = {}
         self._responses: OrderedDict[str, _Response] = OrderedDict()
         self._completed_response_ids: OrderedDict[str, None] = OrderedDict()
@@ -539,14 +542,17 @@ class RealtimeSession:
         truncation: t.Truncation | None = None,
         reasoning_effort: t.ReasoningEffort | None = None,
         silence_prompts: t.SilencePrompts | Literal["off"] | None = None,
+        delegation: t.ClientDelegation | None = None,
     ) -> t.SessionInfo:
         """Apply supplied settings and wait for the server acknowledgment.
 
         None keeps a setting. Empty instructions, tools, context terms, or custom
         lexicon clear it. A supplied list replaces the whole list. Different silence
         prompts start over from the first, the same ones change nothing, and "off" turns
-        them off. Replies already started keep their settings. Cancellation after
-        submission does not undo an accepted update.
+        them off. A delegation changes the timeout and filler of later calls; Prism
+        refuses one when the session was opened without delegation. Replies already
+        started keep their settings. Cancellation after submission does not undo an
+        accepted update.
         """
         self._check()
         if self.info.client_ends_turns and (
@@ -582,6 +588,8 @@ class RealtimeSession:
             settings["silence_prompts"] = None
         elif silence_prompts is not None:
             settings["silence_prompts"] = silence_prompts_setting(silence_prompts)
+        if delegation is not None:
+            settings["delegation"] = delegation_settings(delegation)
         if turn_detection is not None:
             if isinstance(turn_detection, t.TurnDetection):
                 raise RimeInputError("Use TurnDetectionUpdate for mutable interruption settings")
@@ -691,38 +699,77 @@ class RealtimeSession:
 
     async def submit_tool_result(self, call: t.ToolCallRef, output: str) -> None:
         self._response(call)
-        if len(self._tasks) >= _LIMIT:
-            raise RimeResourceLimitError("Too many pending realtime operations")
-        task = asyncio.create_task(self._submit_tool_result(call, output))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-        await asyncio.shield(task)
+        await self._shielded(self._submit_tool_result(call, output))
 
     async def _submit_tool_result(self, call: t.ToolCallRef, output: str) -> None:
         async with self._tool_lock:
             response = self._response(call)
-            if not isinstance(output, str):
-                raise RimeInputError("Tool output must be a string")
-            digest = hashlib.sha256(output.encode()).hexdigest()
-            recorded = response.calls[call.call_id]
-            if recorded is not None:
-                if recorded != digest:
-                    raise RimeInputError("A recorded tool result cannot change")
-                return
-            await self._request(
-                p.TOOL_RESULT,
-                {
-                    "item": {
-                        "type": "function_call_output",
-                        "call_id": call.call_id,
-                        "output": output,
-                    }
-                },
-                call.call_id,
+            digest = await self._send_call_output(
+                call.call_id, output, response.calls[call.call_id]
             )
-            response.calls[call.call_id] = digest
-            response.changed.set()
+            if digest is not None:
+                response.calls[call.call_id] = digest
+                response.changed.set()
+
+    async def answer_delegation(self, delegation: t.DelegationRef, output: str) -> None:
+        """Send your expert's advice for a delegation; return when Prism takes it.
+
+        ``output`` is the advice as text, ``{"answer": "..."}``, or ``{"status": "failed"}``
+        when the expert has none. It goes as the call's tool result. The same answer
+        again sends nothing; a different one raises RimeInputError. Prism refuses advice
+        after the delegation timed out with ``conflict``.
+        """
+        self._delegation(delegation)
+        await self._shielded(self._answer_delegation(delegation, output))
+
+    async def _answer_delegation(self, delegation: t.DelegationRef, output: str) -> None:
+        async with self._tool_lock:
+            self._delegation(delegation)
+            # The acknowledgment records the answer: see _dispatch.
+            await self._send_call_output(
+                delegation.delegation_id,
+                output,
+                self._delegations.answer_digest(delegation.delegation_id),
+            )
+
+    def _delegation(self, ref: t.DelegationRef) -> None:
+        self._check()
+        if ref.session_id != self.info.session_id:
+            raise RimeInputError("Reference belongs to another session")
+        if not self._delegations.knows(ref.delegation_id):
+            raise RimeInputError("Unknown or expired delegation reference")
+
+    async def _send_call_output(
+        self, call_id: str, output: str, recorded: str | None
+    ) -> str | None:
+        """Send a call's result once, as tool results and delegation answers both go.
+
+        Returns the result's digest, or None when Prism already took this result.
+        """
+        if not isinstance(output, str):
+            raise RimeInputError("Tool output must be a string")
+        digest = hashlib.sha256(output.encode()).hexdigest()
+        if recorded is not None:
+            if recorded != digest:
+                raise RimeInputError("A recorded tool result cannot change")
+            return None
+        await self._request(
+            p.TOOL_RESULT,
+            {"item": {"type": "function_call_output", "call_id": call_id, "output": output}},
+            call_id,
+        )
+        return digest
+
+    async def _shielded(self, operation: Any) -> None:
+        """Run an operation that must finish its request even if the caller is cancelled."""
+        if len(self._tasks) >= _LIMIT:
+            operation.close()
+            raise RimeResourceLimitError("Too many pending realtime operations")
+        task = asyncio.create_task(operation)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        await asyncio.shield(task)
 
     async def continue_reply(
         self, parent: t.ResponseRef, *, metadata: t.Labels | None = None
@@ -1072,6 +1119,7 @@ class RealtimeSession:
                 custom_lexicon=view.custom_lexicon,
                 greeting=view.greeting,
                 silence_prompts=view.silence_prompts,
+                delegation=view.delegation,
             )
             self._interruption_policies.record(
                 view.settings_revision, self._info.interrupt_on_speech
@@ -1090,6 +1138,8 @@ class RealtimeSession:
         if isinstance(payload, p.ToolResultCreated):
             pending = self._pending.get(echo or "")
             if pending and pending.tool_output_digest is not None:
+                if self._delegations.knows(payload.call_id):
+                    self._delegations.answered(payload.call_id, pending.tool_output_digest)
                 for response in self._responses.values():
                     if (
                         payload.call_id in response.calls
@@ -1215,6 +1265,10 @@ class RealtimeSession:
                 raise RimeResourceLimitError("Too many protected realtime responses")
             state.calls[call_id] = None
             self._prune_responses()
+        elif isinstance(payload, t.DelegationStarted):
+            self._delegations.start(payload.delegation.delegation_id)
+        elif isinstance(payload, t.DelegationEnded):
+            self._delegations.end(payload.delegation.delegation_id)
         elif isinstance(payload, t.InputCommitted):
             self._settle(self._pending_commit(), payload)
         elif isinstance(payload, t.MessageStarted):
@@ -1247,7 +1301,11 @@ class RealtimeSession:
 
     def _publish(
         self,
-        payload: t.InputEvent | t.ResponseEvent | t.ItemTruncated | t.FaultEvent,
+        payload: t.InputEvent
+        | t.ResponseEvent
+        | t.ItemTruncated
+        | t.FaultEvent
+        | t.DelegationEvent,
         *,
         event_id: str = "",
         request_id: str | None = None,

@@ -29,7 +29,14 @@ type realtimePeer struct {
 	// Pass requests after the first update that violate the schema to the
 	// test, which answers them as Prism would, instead of failing it.
 	passInvalid atomic.Bool
+	// serve, when set, answers the requests a Prism feature handles before the
+	// handling above applies; it returns false for the rest.
+	serve rtServe
 }
+
+// rtServe answers one request, sending events with send, and reports whether
+// it handled the request.
+type rtServe func(request rtObject, send func(rtObject) error) bool
 
 func newRealtimePeer(t *testing.T) *realtimePeer { return newRealtimePeerWithPause(t, false) }
 func newRealtimePeerWithPause(t *testing.T, pause bool) *realtimePeer {
@@ -39,6 +46,12 @@ func newRealtimePeerWithSession(t *testing.T, pause bool, initial rtObject) *rea
 	return newRealtimePeerWithViews(t, pause, rtObject{"id": "session-1"}, initial)
 }
 func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObject) *realtimePeer {
+	return newRealtimePeerServing(t, pause, created, initial, nil)
+}
+
+// newRealtimePeerServing lets serve answer requests a Prism feature handles,
+// such as its updates, and handles the rest as newRealtimePeerWithViews does.
+func newRealtimePeerServing(t *testing.T, pause bool, created, initial rtObject, serve rtServe) *realtimePeer {
 	if initial == nil {
 		initial = rtObject{"id": "session-1", "voice": "test"}
 	}
@@ -46,7 +59,7 @@ func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObjec
 		t.Fatal(err)
 	}
 	resume := make(chan struct{})
-	p := &realtimePeer{t: t, conn: make(chan *websocket.Conn, 1), requests: make(chan rtObject, 512), updates: make(chan rtObject, 16)}
+	p := &realtimePeer{t: t, conn: make(chan *websocket.Conn, 1), requests: make(chan rtObject, 512), updates: make(chan rtObject, 16), serve: serve}
 	p.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test" {
 			t.Error("missing bearer credentials")
@@ -80,6 +93,9 @@ func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObjec
 			if err := rtValidateRequest(v); err != nil && !(initialized && p.passInvalid.Load()) {
 				t.Errorf("request %v violates Prism schema: %v", v["type"], err)
 				return
+			}
+			if p.serve != nil && p.serve(v, send) {
+				continue
 			}
 			settings, _ := v["session"].(map[string]any)
 			_, labelsUpdate := settings["prism_response_metadata"]

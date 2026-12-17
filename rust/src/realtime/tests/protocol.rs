@@ -85,6 +85,9 @@ fn added_line(expected: &Value) -> crate::realtime::AddedLineSetting {
 
 #[test]
 fn shared_protocol() {
+    use crate::realtime::{
+        ClientDelegation, Delegation, DelegationFiller, DelegationRef, RealtimeEvent,
+    };
     let cases: Value =
         serde_json::from_str(include_str!("../../../testdata/prism/protocol.json")).unwrap();
     for c in cases.as_array().unwrap() {
@@ -230,6 +233,60 @@ fn shared_protocol() {
             if let Some(expected) = c.get("expected_empty_reply") {
                 let info = event.as_ref().unwrap().info.as_ref().expect("session view");
                 assert_eq!(info.empty_reply, added_line(expected), "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_delegation_settings") {
+                let info = event.as_ref().unwrap().info.as_ref().expect("session view");
+                let want = (!expected.is_null()).then(|| {
+                    assert_eq!(expected["type"], "client", "{}", c["name"]);
+                    let filler = match (
+                        expected["filler"]["type"].as_str().unwrap(),
+                        expected["filler"]["text"].as_str(),
+                    ) {
+                        ("default", None) => DelegationFiller::Default,
+                        ("none", None) => DelegationFiller::None,
+                        ("text", Some(text)) => DelegationFiller::Text(text.into()),
+                        other => panic!("unexpected filler {other:?}"),
+                    };
+                    Delegation::Client(
+                        ClientDelegation::default()
+                            .with_timeout_ms(
+                                expected["client"]["timeout_ms"].as_u64().unwrap() as u32
+                            )
+                            .with_filler(filler),
+                    )
+                });
+                assert_eq!(info.delegation, want, "{}", c["name"]);
+            }
+            if let Some(expected) = c.get("expected_delegation") {
+                let want_ref = DelegationRef {
+                    session_id: "session-1".into(),
+                    delegation_id: expected["delegation_id"].as_str().unwrap().into(),
+                };
+                match &event.as_ref().unwrap().payload {
+                    Some(RealtimeEvent::DelegationStarted {
+                        delegation,
+                        response,
+                        expert,
+                    }) => {
+                        assert_eq!(delegation, &want_ref, "{}", c["name"]);
+                        assert_eq!(response.session_id(), "session-1");
+                        assert_eq!(
+                            response.response_id(),
+                            expected["response_id"].as_str().unwrap()
+                        );
+                        assert_eq!(expert.as_deref(), expected["expert"].as_str());
+                    }
+                    Some(RealtimeEvent::DelegationEnded {
+                        delegation,
+                        status,
+                        answer,
+                    }) => {
+                        assert_eq!(delegation, &want_ref, "{}", c["name"]);
+                        assert_eq!(status, expected["status"].as_str().unwrap());
+                        assert_eq!(answer.as_deref(), expected["answer"].as_str());
+                    }
+                    _ => panic!("missing delegation: {}", c["name"]),
+                }
             }
             if let Some(expected) = c.get("expected_reason") {
                 let Some(crate::realtime::RealtimeEvent::ResponseEnded { reason, .. }) =

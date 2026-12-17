@@ -51,6 +51,7 @@ class SessionSettings(TypedDict):
     prism_review: NotRequired[t.JsonObject]
     greeting: NotRequired[t.JsonObject]
     silence_prompts: NotRequired[t.JsonObject]
+    delegation: NotRequired[t.JsonObject]
 
 
 def response_metadata(value: object) -> t.Labels:
@@ -84,10 +85,12 @@ class SessionPatch(TypedDict, total=False):
     reasoning: dict[str, t.JsonValue]
     # None turns the silence prompts off.
     silence_prompts: t.JsonObject | None
+    delegation: t.JsonObject
 
 
 @dataclass(frozen=True, kw_only=True)
 class SessionView:
+    delegation: t.ClientDelegation | None = None
     speed: float | None = None
     reasoning_effort: t.ReasoningEffort | Literal["unknown"] | None = None
     language: str | None = None
@@ -192,6 +195,8 @@ ServerPayload: TypeAlias = (
     | t.FaultEvent
     | SessionIdleTimeout
     | t.ReviewRequest
+    | t.DelegationStarted
+    | t.DelegationEnded
 )
 
 
@@ -472,6 +477,30 @@ def _added_line(view: dict[str, object], name: str) -> t.AddedLineSettingInfo:
     return "unknown"
 
 
+def _delegation(value: object) -> t.ClientDelegation | None:
+    """The session's delegation; None for a type this SDK does not know."""
+    view = _object(value, "session.delegation")
+    kind = _string(view.get("type"), "session.delegation.type")
+    if kind != "client":
+        return None
+    client = _object(view.get("client"), "session.delegation.client")
+    timeout_ms = _optional_integer(client, "timeout_ms", 1000, 300000)
+    if timeout_ms is None:
+        _invalid("session.delegation.client.timeout_ms")
+    filler_view = _object(view.get("filler"), "session.delegation.filler")
+    filler_type = _string(filler_view.get("type"), "session.delegation.filler.type")
+    filler = None
+    if filler_type in ("default", "text", "none"):
+        try:
+            filler = t.DelegationFiller(
+                type=cast(Literal["default", "text", "none"], filler_type),
+                text=_optional_string(filler_view.get("text"), "session.delegation.filler.text"),
+            )
+        except RimeInputError:
+            _invalid("session.delegation.filler")
+    return t.ClientDelegation(timeout_ms=timeout_ms, filler=filler)
+
+
 def _session(value: object) -> SessionView:
     view = _object(value, "session")
     # turn_detection null: the client ends every turn, and there is no detection to report.
@@ -526,6 +555,7 @@ def _session(value: object) -> SessionView:
             cast(t.ReasoningEffort, effort) if effort in t.REASONING_EFFORTS else "unknown"
         )
     return SessionView(
+        delegation=_delegation(view["delegation"]) if "delegation" in view else None,
         speed=speed,
         reasoning_effort=reasoning_effort,
         language=_string(view["language"], "session.language") if "language" in view else None,
@@ -901,6 +931,32 @@ def _decode_value(value: object, session_id: str | None) -> ServerEvent | None:
             payload = t.AudioDelta(output=output, audio=_audio(event.get("delta")))
         else:
             payload = t.AudioDone(output=output)
+    elif kind == "session.delegation.created":
+        delegation = _object(event.get("delegation"), "delegation")
+        response_ref = ref(event.get("response_id"))
+        payload = t.DelegationStarted(
+            delegation=t.DelegationRef(
+                session_id=response_ref.session_id,
+                delegation_id=_id(delegation.get("id"), "delegation.id"),
+            ),
+            response=response_ref,
+            expert=_optional_string(event.get("expert"), "expert"),
+        )
+    elif kind == "session.delegation.done":
+        if session_id is None:
+            raise RimeStreamError("Event arrived before session.created")
+        status = _string(event.get("status"), "status")
+        payload = t.DelegationEnded(
+            delegation=t.DelegationRef(
+                session_id=session_id,
+                delegation_id=_id(event.get("delegation_id"), "delegation_id"),
+            ),
+            status=cast(
+                Literal["completed", "failed", "cancelled", "unknown"],
+                status if status in ("completed", "failed", "cancelled") else "unknown",
+            ),
+            answer=_optional_string(event.get("answer"), "answer"),
+        )
     elif kind == "error":
         payload = t.FaultEvent(error=_fault(event.get("error")))
     else:

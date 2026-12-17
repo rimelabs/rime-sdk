@@ -35,6 +35,7 @@ from ._settings import (
     added_line_setting,
     context_terms_setting,
     custom_lexicon_setting,
+    delegation_settings,
     greeting_setting,
     nonblank_setting,
     reasoning_settings,
@@ -46,6 +47,7 @@ from ._settings import (
 )
 from ._types import (
     AddedLineSetting,
+    ClientDelegation,
     Greeting,
     JsonValue,
     Labels,
@@ -203,13 +205,18 @@ class Realtime:
         truncation: Truncation | None = None,
         greeting: Greeting | None = None,
         silence_prompts: SilencePrompts | None = None,
+        delegation: ClientDelegation | None = None,
     ) -> AsyncIterator[RealtimeSession]:
         """Open and initialize a session on the public Prism endpoint.
 
         Override endpoint with a full /v1/realtime WebSocket URL for another deployment.
         Omitted turn timing settings use the server defaults. Omitted context terms,
-        custom lexicon, greeting, and silence prompts stay out of the request, since
-        older Prism releases refuse them.
+        custom lexicon, greeting, silence prompts, and delegation stay out of the request,
+        since older Prism releases refuse them.
+
+        With delegation, Prism offers the model call_expert and hands each call to
+        your code as DelegationStarted; answer it with answer_delegation. Only this
+        first update can turn delegation on.
 
         With client_ends_turns, Prism detects no turns: the session starts and ends
         each one with start_turn and end_turn, and asks for replies with reply_to_turns.
@@ -275,6 +282,8 @@ class Realtime:
             settings["speed"] = speed_setting(speed)
         if reasoning_effort is not None:
             settings["reasoning"] = reasoning_settings(reasoning_effort)
+        if delegation is not None:
+            settings["delegation"] = delegation_settings(delegation)
         if review is not None:
             if not isinstance(review, Review):
                 raise RimeInputError("review must be a Review value")

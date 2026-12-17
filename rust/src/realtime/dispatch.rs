@@ -49,11 +49,18 @@ impl Worker {
                 if e.target != c.target {
                     return Err(failure("tool acknowledgment names another call"));
                 }
-                self.responses
-                    .get_mut(&c.reference.as_ref().expect("reference").response_id)
-                    .expect("tool response")
-                    .calls
-                    .insert(c.target.clone(), c.digest);
+                match c.answers.as_ref().expect("answered call") {
+                    AnsweredCall::Tool(call) => {
+                        self.responses
+                            .get_mut(&call.response.response_id)
+                            .expect("tool response")
+                            .calls
+                            .insert(c.target.clone(), c.digest);
+                    }
+                    AnsweredCall::Delegation(delegation) => self
+                        .delegations
+                        .answered(&delegation.delegation_id, c.digest.expect("answer digest")),
+                }
             }
             Kind::Clear => self.converter = None,
             Kind::Update | Kind::Labels => {
@@ -272,6 +279,12 @@ impl Worker {
                         return Err(Error::new(ErrorKind::ResourceLimit, "too many tool calls"));
                     }
                     r.calls.insert(call.call_id.clone(), None);
+                }
+                DelegationStarted { delegation, .. } => {
+                    self.delegations.start(&delegation.delegation_id)?
+                }
+                DelegationEnded { delegation, .. } => {
+                    self.delegations.end(&delegation.delegation_id)
                 }
                 MessageStarted { output } => {
                     let r = self

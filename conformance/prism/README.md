@@ -35,6 +35,11 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Ahead of the pin.** `audio_transcript` on `conversation.item.truncate`
   follows `rimelabs/rime#4621` (`2d4915412ce7b829580fd94e529b6001f1d1d090`).
   The fixture takes only that field from the server changes after the pin.
+- **Ahead of the pin.** Client delegation follows `rimelabs/rime#5199`, merged
+  as `0aa4c986ab005033b3ff107c2e1a35a7be83a5a7`: the session's `delegation`, its
+  view, and the `session.delegation.created` and `session.delegation.done`
+  events. `rimelabs/rime#5200` (`cd6c639aba35e5d9db250735a2ed6174e6e97050`)
+  changed only their descriptions.
 
 - `speech_to_speech.asyncapi.yaml` contains message shapes and validation rules.
   It is a test fixture. Descriptive annotations and server connection settings
@@ -238,3 +243,16 @@ later updates leave it out. The view reports the language Prism resolved, `es`
 for `es-MX`; decoders keep a tag they do not know, read an absent one as unset,
 and reject `null` and non-strings. Prism refuses a language it does not speak
 with `invalid_language` and names `session.language`.
+
+## Client delegation
+
+`session.update` and the session view carry `delegation`
+(`rimelabs/rime#5199`). With `{"type": "client"}`, Prism offers the model
+`call_expert` and sends `session.delegation.created` for each call. The client
+answers with a `function_call_output` whose `call_id` is the delegation's ID,
+and Prism ends the delegation with `session.delegation.done`. The SDKs send
+`delegation` only when the caller supplies one, because older Prism releases
+refuse fields they do not declare. The view fills in Prism's defaults. Decoders
+read a delegation type they do not know as no delegation, an unknown
+`session.delegation.done` status as `unknown`, and ignore unknown
+`session.delegation.*` events.
