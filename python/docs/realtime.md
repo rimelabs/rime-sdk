@@ -519,9 +519,9 @@ async with client.realtime.connect(delegation=ClientDelegation(timeout_ms=60_000
                     pass
 ```
 
-1. Turn it on with `delegation=ClientDelegation()` when you connect. Only the
-   first update can turn it on; `session.update(delegation=...)` later changes
-   the timeout and filler for later calls.
+1. Turn it on with `delegation=ClientDelegation()` when you connect. Only
+   connect can turn it on; `session.update(delegation=...)` later changes the
+   timeout and filler for later calls.
 2. Each call arrives as `DelegationStarted`. The call carries no question: give
    your expert the conversation, from `get_history()` or your own transcript.
    `expert` names the expert the model chose, if any. Run the expert in a task,

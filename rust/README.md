@@ -22,6 +22,7 @@ Add these dependencies to `Cargo.toml`. Tokio's `fs` and `io-util` features,
 rimelabs-sdk = "0.1.0-alpha.22"
 bytes = "1"
 futures-util = "0.3"
+serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "fs", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 ```
@@ -833,8 +834,8 @@ async fn delegate(client: &Client) -> Result<(), Error> {
 ```
 
 1. Turn it on with `RealtimeConnectOptions::delegation` when you connect. Only
-   the first update can turn it on; `RealtimeUpdateOptions::delegation` later
-   changes the timeout and filler for later calls.
+   connect can turn it on; `RealtimeUpdateOptions::delegation` later changes the
+   timeout and filler for later calls.
 2. Each call arrives as `RealtimeEvent::DelegationStarted`. The call carries no
    question: give your expert the conversation, from `get_history()` or your
    own transcript. `expert` names the expert the model chose, if any. Answer

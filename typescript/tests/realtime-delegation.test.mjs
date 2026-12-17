@@ -445,6 +445,31 @@ test("malformed delegation settings fail before they are sent", async (t) => {
   assert.equal(peer.updates.length, 1);
 });
 
+test("a misspelled delegation field fails instead of being dropped", async (t) => {
+  const peer = new DelegatingPeer();
+  const session = await opened(t, peer);
+  const client = new Rime({ apiKey: "test" });
+  t.after(() => client.close());
+  for (const [delegation, field] of [
+    [{ timeout_ms: 60000 }, "timeout_ms"],
+    [{ timeout: 60000 }, "timeout"],
+    [{ filler: { type: "default", txt: "One moment." } }, "txt"],
+    [
+      { filler: { type: "text", text: "Hi.", instructions: "Be brief." } },
+      "instructions",
+    ],
+  ]) {
+    const named = (error) =>
+      error instanceof RimeInputError && error.message.includes(field);
+    await assert.rejects(
+      client.realtime.connect({ endpoint: peer.endpoint, delegation }),
+      named,
+    );
+    await assert.rejects(session.update({ delegation }), named);
+  }
+  assert.equal(peer.updates.length, 1);
+});
+
 test("delegations are bounded: 128 open, the newest 128 ended kept", async () => {
   const { Delegations } = await import("../dist/realtime/delegation.js");
   const delegations = new Delegations();

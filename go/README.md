@@ -840,7 +840,7 @@ for {
 ```
 
 1. Turn it on with `Delegation: &rime.ClientDelegation{}` when you connect.
-   Only the first update can turn it on. A later `Update` with `Delegation`
+   Only `Connect` can turn it on. A later `Update` with `Delegation`
    changes the timeout and filler for later calls; on a session opened without
    delegation, Prism refuses it with `session_setting_fixed`.
 2. Each call arrives as `DelegationStarted`. The call carries no question: give
