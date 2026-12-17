@@ -37,6 +37,8 @@ newer server changes. The fixture differs from that file on purpose in these way
 - **Ahead of the pin.** The audio format names, `output_audio_format`, and the
   `response.audio.delta` pattern that allows an odd byte count follow
   `rimelabs/rime#3562`, merged as `5509115f301851b9dd75eda08ef3bc365ea80b5f`.
+  The same canonical base64 rule on `input_audio_buffer.append` follows
+  `rimelabs/rime#5194`, merged as `00bfa4ea52f28b1da08722b7a49a60cd09f652f5`.
 
 - `speech_to_speech.asyncapi.yaml` contains message shapes and validation rules.
   It is a test fixture. Descriptive annotations and server connection settings

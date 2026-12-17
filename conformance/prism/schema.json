@@ -2091,5 +2091,17 @@
     "schema": "responseAudioDeltaEvent",
     "value": { "type": "response.audio.delta", "event_id": "evt", "response_id": "reply-1", "item_id": "message-1", "output_index": 0, "content_index": 0, "delta": "/x==" },
     "valid": false
+  },
+  {
+    "name": "mu-law append can hold one byte",
+    "schema": "inputAudioBufferAppendEvent",
+    "value": { "type": "input_audio_buffer.append", "audio": "/w==" },
+    "valid": true
+  },
+  {
+    "name": "append rejects nonzero unused bits in a one-byte tail",
+    "schema": "inputAudioBufferAppendEvent",
+    "value": { "type": "input_audio_buffer.append", "audio": "/x==" },
+    "valid": false
   }
 ]
