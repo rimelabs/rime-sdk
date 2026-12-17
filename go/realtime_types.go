@@ -200,8 +200,9 @@ type Delegation interface{ isDelegation() }
 // ClientDelegation turns on client delegation: Prism offers the model
 // call_expert and hands each call to your code as DelegationStarted. Ask your
 // expert, then send its advice with AnswerDelegation within the timeout.
-// Unset fields keep a setting: on the first update, Prism's 120000 ms and the
-// default filler. Only the first update can turn delegation on.
+// Unset fields keep a setting: at Connect, Prism's 120000 ms and the default
+// filler. Only Connect can turn delegation on; a later Update changes its
+// timeout and filler.
 type ClientDelegation struct {
 	// TimeoutMS is 1000 through 300000. Zero keeps the current value.
 	TimeoutMS int

@@ -601,9 +601,9 @@ for await (const { payload } of session.events) {
 ```
 
 1. Turn it on with `delegation: { type: "client" }` when you connect; `type`
-   is optional and defaults to `"client"`. Only the first update can turn it
-   on; `session.update({ delegation })` later changes the timeout and filler
-   for later calls.
+   is optional and defaults to `"client"`. Only connect can turn it on;
+   `session.update({ delegation })` later changes the timeout and filler for
+   later calls.
 2. Each call arrives as `delegation.started`. The call carries no question:
    give your expert the conversation, from `getHistory()` or your own
    transcript. `expert` names the expert the model chose, or is `null`. Don't

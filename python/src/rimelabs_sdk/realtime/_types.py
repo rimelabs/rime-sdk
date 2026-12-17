@@ -412,8 +412,8 @@ class ClientDelegation:
 
     Each call arrives as ``DelegationStarted``. Ask your expert, then send its advice
     with ``RealtimeSession.answer_delegation`` within ``timeout_ms``. None keeps a
-    setting: on the first update, Prism's default of 120,000 ms and the ``default``
-    filler. Only the first update can turn delegation on.
+    setting: at connect, Prism's default of 120,000 ms and the ``default`` filler.
+    Only connect can turn delegation on; a later update changes its timeout and filler.
     """
 
     timeout_ms: int | None = None
