@@ -497,12 +497,16 @@ actual state, including output latency and queued audio.
 
 | Report | Required fields | Optional fields |
 | --- | --- | --- |
-| `PlaybackInterrupted` | `output`, `audio_end_ms` | None |
+| `PlaybackInterrupted` | `output`, `audio_end_ms` | `audio_transcript=None` |
 | `PlaybackFinished` | `response` | `played_ms=None`, `audible_tail_ms=None` |
 
 Pass either value to `await session.report_playback(report)`. An interruption
 reports the point where caller speech stopped an assistant message.
 `audio_end_ms` must be an integer from 0 through 4,294,967,295.
+`audio_transcript` holds the words the caller heard, if your player knows them;
+send only words that have played. Prism keeps them, trimmed, as the reply's text,
+and ignores them when blank or when `audio_end_ms` is 0. Older Prism releases
+refuse a report that carries the field.
 
 Finished playback means all queued audio has played or has permanently stopped.
 Optional durations must be finite and nonnegative. The SDK waits for generation
@@ -644,7 +648,9 @@ Deletion hides items from subsequent replies and keeps the conversation record.
 Deleting a call or its result hides both. An active reply keeps its original
 context. A deleted active call still needs a result and continuation through the
 existing tool APIs. Deleting an already deleted item succeeds; an unknown ID fails.
-History excludes replies still running and their inputs until those replies end.
+While a reply runs, history lists the user's words it answers, in the reply's
+place, from the reply's start. From the reply's first tool call, history also
+lists its words so far and each call sent. The words can change until it ends.
 Requests work without typed-turn readiness. A canceled submitted request can still
 take effect; the SDK tracks its acknowledgment and does not replay it.
 
@@ -684,8 +690,9 @@ reporting does not wait for event consumption.
 Use `item_id`, `content_index`, and `audio_end_ms` to identify the reported audio.
 `kept_text` is the text retained in server history. An empty string means no words
 remain. `None` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this field can differ from the words heard during playback.
+generated. The event does not promise a later text update. Without
+`audio_transcript`, replies with tool calls retain all words, so this field can
+differ from the words heard during playback.
 
 ```python
 from rimelabs_sdk.realtime import ItemTruncated
