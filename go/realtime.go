@@ -23,8 +23,8 @@ func rtText(s string, limit int) error {
 }
 
 // rtLineText checks text Prism says or has the model follow: a tool or
-// delegation filler, a review timeout line or an added line. Prism holds the same rule and has the
-// final say.
+// delegation filler, a review timeout line or an added line. Prism holds the
+// same rule and has the final say.
 func rtLineText(s string) error { return rtText(s, 500) }
 
 func rtInputText(s string) error {

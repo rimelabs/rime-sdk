@@ -171,6 +171,7 @@ Use `session.set_response_metadata` to replace reply labels.
 | `request_id: str \| None` | No | Sent as `x-request-id`. It must be nonblank printable ASCII, or the SDK raises `RimeInputError`. Prism replaces IDs longer than 128 characters. A gateway can replace shorter IDs too. Read `session.info.request_id` for the ID Prism actually used. |
 | `greeting: Greeting \| None` | No | `None` waits for the caller to speak first. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
 | `silence_prompts: SilencePrompts \| None` | No | `None` sends none, and the idle timeout ends a silent call. See [Greeting and silence prompts](#greeting-and-silence-prompts). |
+| `delegation: ClientDelegation \| None` | No | `None` sends none. Lets the model ask your expert; see [Client delegation](#client-delegation). |
 | `response_metadata: Labels \| None` | No | Labels every reply carries in `ResponseStarted.metadata`, such as `{"step": "3"}`: up to 16 strings, keys up to 64 characters and values up to 512, no key starting with `prism_`. Prism refuses labels that break these limits, or keys starting with `prism_`, with `RimeRealtimeError` code `invalid_session`. |
 
 All arguments are keyword-only. Credentials come from `Rime(api_key=...)` or
@@ -280,8 +281,8 @@ await session.continue_reply(parent)
 ```
 
 `update` accepts optional keyword arguments `instructions`, `tools`, `voice`,
-`interrupt_on_speech`, and `silence_prompts`. Omitted arguments and `None` keep
-their values.
+`interrupt_on_speech`, `silence_prompts`, and `delegation`. Omitted arguments
+and `None` keep their values.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -309,7 +310,7 @@ Each method is async. Arguments without a default are required.
 
 | Method | Use it to | Result |
 | --- | --- | --- |
-| `update(*, instructions=None, tools=None, context_terms=None, custom_lexicon=None, voice=None, interrupt_on_speech=None, silence_prompts=None)` | Change supplied settings without reconnecting. | `SessionInfo` after acknowledgment |
+| `update(*, instructions=None, tools=None, context_terms=None, custom_lexicon=None, voice=None, interrupt_on_speech=None, silence_prompts=None, delegation=None)` | Change supplied settings without reconnecting. | `SessionInfo` after acknowledgment |
 | `send_text(text, *, metadata=None)` | Start a new user turn after readiness. | `ResponseRef` at response creation |
 | `send_audio(chunk)` | Send microphone audio. | `None` |
 | `request_reply(*, instruction=None, say=None, interruptible=None, tool_call=None, metadata=None)` | Ask for a reply without new user input, optionally with words to say or about a recorded tool result. See [Say a line in a reply](#say-a-line-in-a-reply). | `ResponseRef` at response creation |

@@ -397,7 +397,7 @@ class DelegationFiller:
         if self.type == "text":
             if self.text is None:
                 raise RimeInputError("Delegation text filler requires text")
-            PrismFiller(type="text", text=self.text)
+            check_line_text(self.text, "Delegation filler text")
         elif self.text is not None:
             raise RimeInputError("Delegation filler text is only allowed for type text")
 
