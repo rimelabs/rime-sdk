@@ -3093,6 +3093,20 @@
     }
   },
   {
+    "name": "delegation cancelled",
+    "event": {
+      "type": "session.delegation.done",
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "cancelled"
+    },
+    "expected_kind": "delegation.ended",
+    "expected_delegation": {
+      "delegation_id": "call_6aad71312c2946fab1210919",
+      "status": "cancelled",
+      "answer": null
+    }
+  },
+  {
     "name": "delegation ended with a status the SDK does not know",
     "event": {
       "type": "session.delegation.done",
