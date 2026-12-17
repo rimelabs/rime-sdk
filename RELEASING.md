@@ -319,7 +319,7 @@ for `rimelabs-sdk`, repository `rimelabs/rime-sdk`, workflow `release-please.yml
 and GitHub environment `crates`, restricted to `main`. The initial upload may
 require a scoped crates.io token before trusted publisher setup.
 
-The SDK requires the published `rimelabs-api` 0.3.x package. Dependabot opens
+The SDK requires the published `rimelabs-api` 0.6.x package. Dependabot opens
 updates for the registry dependency; review and test them before release.
 
 Release checks use `cargo test --locked` and `cargo package --locked` against
