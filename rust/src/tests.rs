@@ -188,6 +188,10 @@ impl TextToSpeech for Service {
                                 _ => {}
                             }
                         }
+                        Some(
+                            payload @ (protocol::streaming_synthesis_request::Payload::End(_)
+                            | protocol::streaming_synthesis_request::Payload::Stop(_)),
+                        ) => panic!("the SDK does not send {payload:?}"),
                         None => {}
                     }
                 }
@@ -236,6 +240,7 @@ impl TextToSpeech for Service {
         assert_eq!(request.into_inner().language.as_deref(), Some("en"));
         Ok(Response::new(protocol::GetSupportedSpeakersResponse {
             speakers: vec!["clementine".into()],
+            ..Default::default()
         }))
     }
 }

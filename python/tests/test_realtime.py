@@ -417,10 +417,11 @@ async def test_named_clear_refusal_is_matched(monkeypatch):
         assert caught.value.fault.request_id == request["event_id"]
 
 
+@pytest.mark.parametrize("audio_transcript", [None, "Um, your payment"])
 @pytest.mark.parametrize("echo_request_id", [False, True])
 @pytest.mark.parametrize("kept_text", [None, "", "Your payment amount is $125, and"])
 async def test_playback_uses_output_identity_and_waits_for_done(
-    monkeypatch, kept_text, echo_request_id
+    monkeypatch, kept_text, echo_request_id, audio_transcript
 ):
     async with session(monkeypatch) as (current, peer, _):
         ref = await accepted_turn(current, peer)
@@ -434,11 +435,22 @@ async def test_playback_uses_output_identity_and_waits_for_done(
         for _ in range(3):
             event = await anext(iterator)
         output = event.payload.output
-        truncate = asyncio.create_task(
-            current.report_playback(r.PlaybackInterrupted(output=output, audio_end_ms=123))
+        report = r.PlaybackInterrupted(
+            output=output, audio_end_ms=123, audio_transcript=audio_transcript
         )
+        truncate = asyncio.create_task(current.report_playback(report))
         request = await peer.next("conversation.item.truncate")
-        assert request["content_index"] == 0
+        # The whole report as Prism takes it: the words heard are a top-level
+        # string, present only when given.
+        heard = {} if audio_transcript is None else {"audio_transcript": audio_transcript}
+        assert request == {
+            "type": "conversation.item.truncate",
+            "event_id": request["event_id"],
+            "item_id": "msg",
+            "content_index": 0,
+            "audio_end_ms": 123,
+            **heard,
+        }
         peer.emit(
             "conversation.item.truncated",
             item_id="msg",
@@ -502,6 +514,17 @@ async def test_tools_wait_for_result_ack_and_parent_done(monkeypatch):
         with pytest.raises(RimeInputError):
             await current.submit_tool_result(call, "different")
         await iterator.aclose()
+
+
+def test_heard_words_must_be_text():
+    output = r.OutputRef(
+        response=r.ResponseRef(session_id="s", response_id="reply-1"),
+        item_id="msg",
+        output_index=0,
+        content_index=0,
+    )
+    with pytest.raises(RimeInputError, match="audio_transcript"):
+        r.PlaybackInterrupted(output=output, audio_end_ms=1, audio_transcript=42)
 
 
 async def test_refs_reject_other_session(monkeypatch):
