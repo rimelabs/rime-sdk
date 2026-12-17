@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	rime "github.com/rimelabs/rime-sdk/go"
 	"github.com/rimelabs/rime-sdk/go/examples/realtime/internal/testpeer"
@@ -27,6 +28,16 @@ func TestCallEndsAfterTheSilencePrompts(t *testing.T) {
 		p.Send(testpeer.Object{"type": "response.output_item.added", "response_id": id, "output_index": 0, "item": testpeer.Object{"type": "message", "id": id}})
 		p.Send(testpeer.Object{"type": "response.audio.delta", "response_id": id, "item_id": id, "output_index": 0, "content_index": 0, "delta": base64.StdEncoding.EncodeToString([]byte{byte(i + 1), 0})})
 		p.Send(testpeer.Object{"type": "response.done", "response": testpeer.Object{"id": id, "status": "completed"}})
+	}
+	// A failure is reported before queued events, so wait until the example
+	// has written every reply's audio.
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if info, err := os.Stat("greeting.pcm"); err == nil && info.Size() == 6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the example did not write every reply's audio")
+		}
 	}
 	p.Send(testpeer.Object{"type": "session.idle_timeout", "reason": "silence_prompts", "idle_timeout_s": 15})
 	if err := testpeer.Result(t, done); err != nil {
