@@ -165,14 +165,16 @@ impl Stt<'_> {
     {
         self.client.ensure_open()?;
         crate::client::require_runtime()?;
-        options.input_format.validate()?;
         // Speech-to-text takes PCM16, and the SDK does not transcode mu-law.
+        // Refuse it before the format's own checks: their mu-law rule, 8 kHz
+        // mono, would point to a format speech-to-text refuses as well.
         if options.input_format.encoding != PcmEncoding::Pcm16 {
             return Err(Error::new(
                 ErrorKind::AudioFormat,
                 "speech-to-text takes PCM16 input only",
             ));
         }
+        options.input_format.validate()?;
         validate_timeout(options.timeout)?;
         stream::start(self.client.inner.clone(), source, options)
     }

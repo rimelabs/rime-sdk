@@ -227,9 +227,14 @@ test("speech-to-text refuses mu-law before it connects", async (t) => {
   async function* source() {
     yield bytes(320);
   }
-  assert.throws(
-    () => client.stt.stream(source(), { language: "en", inputFormat: MULAW }),
-    RimeAudioFormatError,
-  );
+  // Mu-law at another rate gets the same answer, not mu-law's own rule, which
+  // would point to a format speech-to-text then refuses.
+  for (const inputFormat of [MULAW, { encoding: "mulaw" }])
+    assert.throws(
+      () => client.stt.stream(source(), { language: "en", inputFormat }),
+      (error) =>
+        error instanceof RimeAudioFormatError &&
+        error.message === "Speech-to-text takes PCM16 audio only",
+    );
   assert.equal(service.calls.length, 0);
 });
