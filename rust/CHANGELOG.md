@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.0-alpha.23](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.22...rust-v0.1.0-alpha.23) (2026-12-17)
+
+
+### Features
+
+* add Prism client delegation across SDKs ([#158](https://github.com/rimelabs/rime-sdk/issues/158)) ([960636d](https://github.com/rimelabs/rime-sdk/commit/960636d1aaedfc51b1e3bc54ae4567012b0c84b8))
+* add Prism session language across SDKs ([#157](https://github.com/rimelabs/rime-sdk/issues/157)) ([8e83440](https://github.com/rimelabs/rime-sdk/commit/8e83440af93321ca23ea7a6383dcbbad4a0db5a6))
+* send the words the caller heard with an interrupted playback report ([#145](https://github.com/rimelabs/rime-sdk/issues/145)) ([72d3e6c](https://github.com/rimelabs/rime-sdk/commit/72d3e6c604ca52c52c6f3b107357d1526fbfbc1d))
+* take and send G.711 mu-law in Prism sessions across SDKs ([#159](https://github.com/rimelabs/rime-sdk/issues/159)) ([9aa90f9](https://github.com/rimelabs/rime-sdk/commit/9aa90f9c24109c4d50f11098c0ad004abf8f7edd))
+
+
+### Bug Fixes
+
+* **deps:** bump base64 from 0.22.1 to 0.23.1 in /rust ([#105](https://github.com/rimelabs/rime-sdk/issues/105)) ([d5d178d](https://github.com/rimelabs/rime-sdk/commit/d5d178d678c7373edbc6e49c7ed6cdeca437acfe))
+* **deps:** bump rime-api from 0.4.0 to 0.6.0 in every SDK ([#164](https://github.com/rimelabs/rime-sdk/issues/164)) ([587713f](https://github.com/rimelabs/rime-sdk/commit/587713f030ea6919698d15e652924ce54850d13e))
+* **deps:** bump serde_json from 1.0.151 to 1.0.154 in /rust ([#72](https://github.com/rimelabs/rime-sdk/issues/72)) ([5487983](https://github.com/rimelabs/rime-sdk/commit/5487983edf3049799fedb214aa427c07ac7e920b))
+* **deps:** bump sha2 from 0.11.0 to 0.11.3 in /rust ([#75](https://github.com/rimelabs/rime-sdk/issues/75)) ([1e788dc](https://github.com/rimelabs/rime-sdk/commit/1e788dc6791682d875a1a12ac61717c4245178d4))
+* **deps:** bump tokio from 1.53.2 to 1.53.3 in /rust ([#83](https://github.com/rimelabs/rime-sdk/issues/83)) ([4d7c958](https://github.com/rimelabs/rime-sdk/commit/4d7c958b1faf68483fe1c415b0e1d5bc6d0d26c1))
+* **deps:** bump tokio-util from 0.7.19 to 0.7.20 in /rust ([#70](https://github.com/rimelabs/rime-sdk/issues/70)) ([efd63d2](https://github.com/rimelabs/rime-sdk/commit/efd63d28fd76e7e2f353be4f4caf4ef6667c797e))
+* refuse misspelled delegation fields in TypeScript and correct the delegation docs ([#168](https://github.com/rimelabs/rime-sdk/issues/168)) ([dbd5860](https://github.com/rimelabs/rime-sdk/commit/dbd5860a7e211f80eb7c4d1cc8f1425fb1b52d77))
+* refuse mu-law in speech-to-text before checking its rate, and correct the mu-law docs ([#169](https://github.com/rimelabs/rime-sdk/issues/169)) ([390089c](https://github.com/rimelabs/rime-sdk/commit/390089cc91ea4bdf519f316841ffa1ef893dcf59))
+
 ## [0.1.0-alpha.22](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.21...rust-v0.1.0-alpha.22) (2026-12-16)
 
 
