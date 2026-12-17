@@ -23,6 +23,7 @@ import {
   silencePromptSettings,
 } from "./settings.js";
 import { responseMetadata, truncationSettings } from "./protocol.js";
+import { audioSettings, sessionAudio } from "./audio.js";
 import type { SessionSettings, TurnSettings } from "./protocol.js";
 
 const DEFAULT_ENDPOINT = "wss://prism.api.rime.ai/v1/realtime";
@@ -102,9 +103,10 @@ export class Realtime {
     const detection: TurnSettings = {
       interrupt_response: options.interruptOnSpeech ?? true,
     };
+    const audio = sessionAudio(options.audioFormat);
     const settings: SessionSettings = {
       modalities: ["text", "audio"],
-      input_audio_format: "pcm16",
+      ...audioSettings(audio),
       turn_detection: detection,
       tools: toolSettings(options.tools ?? []),
     };
@@ -191,6 +193,7 @@ export class Realtime {
           socket,
           limits,
           () => this.sessions.delete(session!),
+          audio,
           options.review,
         );
         this.sessions.add(session);

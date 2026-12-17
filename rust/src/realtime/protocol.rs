@@ -1,5 +1,5 @@
 use super::types::*;
-use crate::{Error, ErrorKind, PcmFormat};
+use crate::{Error, ErrorKind};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{Map, Value};
 
@@ -157,6 +157,18 @@ fn added_line(view: &Map<String, Value>, name: &str) -> Result<AddedLineSetting,
         Some(_) => Ok(AddedLineSetting::Unknown),
         None => Err(invalid(&format!("{field}.type"))),
     }
+}
+
+/// An audio format as Prism confirmed it. Absent reads as PCM16, as older
+/// servers imply. Another name fails: the SDK could not handle that audio.
+fn audio_format(view: &Map<String, Value>, name: &str) -> Result<RealtimeAudioFormat, Error> {
+    let Some(value) = view.get(name) else {
+        return Ok(RealtimeAudioFormat::Pcm16);
+    };
+    value
+        .as_str()
+        .and_then(RealtimeAudioFormat::from_wire_name)
+        .ok_or_else(|| invalid(&format!("session.{name}")))
 }
 fn strings(value: &Value) -> Result<Vec<String>, Error> {
     value
@@ -345,6 +357,8 @@ fn view(v: &Value) -> Result<SessionInfo, Error> {
             .map(delegation_settings)
             .transpose()?
             .flatten(),
+        input_audio_format: audio_format(o, "input_audio_format")?,
+        output_audio_format: audio_format(o, "output_audio_format")?,
     };
     if let Some(v) = o.get("voice") {
         s.voice = string(v)?
@@ -459,7 +473,13 @@ pub(super) fn fault_error(f: RealtimeFault) -> Error {
         .with_request_id(f.request_id.as_deref())
         .caused_by(f)
 }
-pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error> {
+/// Decode one server event. `audio_format` is the session's: it decides how
+/// reply audio decodes.
+pub(super) fn decode(
+    raw: &str,
+    session_id: &str,
+    audio_format: RealtimeAudioFormat,
+) -> Result<Option<Wire>, Error> {
     let v: Value = serde_json::from_str(raw).map_err(|_| invalid("JSON"))?;
     let o = object(&v)?;
     let k = string(&v["type"])?;
@@ -789,10 +809,11 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                 ),
                 "response.audio.done" => ("audio.done", AudioDone { output }),
                 _ => {
+                    let format = audio_format.output_format();
                     let data = STANDARD
                         .decode(string(&v["delta"])?)
                         .map_err(|_| invalid("audio.delta"))?;
-                    if data.len() % 2 != 0 {
+                    if data.len() % format.frame_bytes() != 0 {
                         return Err(invalid("audio.delta"));
                     }
                     (
@@ -801,10 +822,7 @@ pub(super) fn decode(raw: &str, session_id: &str) -> Result<Option<Wire>, Error>
                             output,
                             audio: AudioChunk {
                                 data: data.into(),
-                                format: PcmFormat {
-                                    sample_rate: 24000,
-                                    channels: 1,
-                                },
+                                format,
                             },
                         },
                     )

@@ -88,7 +88,7 @@ impl Worker {
                 result = transport.reads.recv() => {
                     if stop.is_cancelled() { return Ok(()); }
                     let raw = result.ok_or_else(|| failure("realtime reader stopped"))??;
-                    if let Some(event) = protocol::decode(&raw, &self.id)? {
+                    if let Some(event) = protocol::decode(&raw, &self.id, self.audio_format)? {
                         if event.kind == "session.created" {
                             if self.id.is_empty() {
                                 self.id = event.info.as_ref().expect("session view").session_id.clone();
@@ -650,18 +650,25 @@ impl Worker {
         c.id = self.sequence;
         if c.kind == Kind::Audio {
             let a = c.audio.as_ref().expect("audio");
-            let mut converter = match &self.converter {
-                Some((f, v)) if *f == a.format => v.clone(),
-                _ => InputAudio::new(a.format),
+            let data = match self.audio_format {
+                RealtimeAudioFormat::Pcm16 => {
+                    let mut converter = match &self.converter {
+                        Some((f, v)) if *f == a.format => v.clone(),
+                        _ => InputAudio::new(a.format),
+                    };
+                    let mut data = vec![];
+                    for bytes in a.data.chunks(SOURCE_BYTES) {
+                        data.extend(converter.feed(bytes))
+                    }
+                    c.converter = Some((a.format, converter));
+                    data.into()
+                }
+                // Prism takes mu-law as the caller sends it.
+                RealtimeAudioFormat::Mulaw => a.data.clone(),
             };
-            let mut data = vec![];
-            for bytes in a.data.chunks(SOURCE_BYTES) {
-                data.extend(converter.feed(bytes))
-            }
-            for chunk in data.chunks(1280) {
+            for chunk in data.chunks(self.audio_format.append_bytes()) {
                 c.frames.push(json!({"type":wire,"event_id":format!("evt_{}",c.id),"audio":STANDARD.encode(chunk)}).to_string())
             }
-            c.converter = Some((a.format, converter));
         } else {
             c.body["type"] = json!(wire);
             c.body["event_id"] = json!(format!("evt_{}", c.id));

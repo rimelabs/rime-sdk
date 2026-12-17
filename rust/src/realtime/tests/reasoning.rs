@@ -1,5 +1,7 @@
 use super::peer::Peer;
-use crate::realtime::{RealtimeConnectOptions, RealtimeUpdateOptions, ReasoningEffort};
+use crate::realtime::{
+    RealtimeAudioFormat, RealtimeConnectOptions, RealtimeUpdateOptions, ReasoningEffort,
+};
 use crate::ErrorKind;
 use serde_json::json;
 
@@ -109,7 +111,8 @@ fn a_malformed_echoed_effort_is_refused() {
         let wire = json!({"type": "session.created",
             "session": {"id": "session-1", "reasoning": reasoning}});
         assert!(
-            crate::realtime::protocol::decode(&wire.to_string(), "").is_err(),
+            crate::realtime::protocol::decode(&wire.to_string(), "", RealtimeAudioFormat::Pcm16)
+                .is_err(),
             "{reasoning}"
         );
     }

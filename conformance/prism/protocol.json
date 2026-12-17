@@ -3543,5 +3543,81 @@
       "response_id": null,
       "review_id": null
     }
+  },
+  {
+    "name": "session audio formats in mu-law",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "input_audio_format": "audio/PCMU",
+        "output_audio_format": "audio/PCMU"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_input_audio_format": "mulaw",
+    "expected_output_audio_format": "mulaw"
+  },
+  {
+    "name": "session audio formats named audio/L16 read as pcm16",
+    "event": {
+      "type": "session.created",
+      "session": {
+        "id": "session-1",
+        "input_audio_format": "audio/L16",
+        "output_audio_format": "audio/L16"
+      }
+    },
+    "expected_kind": "session.created",
+    "expected_input_audio_format": "pcm16",
+    "expected_output_audio_format": "pcm16"
+  },
+  {
+    "name": "session output format omitted by older servers reads as pcm16",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "input_audio_format": "pcm16"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_input_audio_format": "pcm16",
+    "expected_output_audio_format": "pcm16"
+  },
+  {
+    "name": "session audio formats omitted read as pcm16",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1"
+      }
+    },
+    "expected_kind": "session.updated",
+    "expected_input_audio_format": "pcm16",
+    "expected_output_audio_format": "pcm16"
+  },
+  {
+    "name": "session audio format outside the contract",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "input_audio_format": "pcm16",
+        "output_audio_format": "g711_ulaw"
+      }
+    },
+    "invalid": true
+  },
+  {
+    "name": "session audio format that is not a string",
+    "event": {
+      "type": "session.updated",
+      "session": {
+        "id": "session-1",
+        "input_audio_format": 1
+      }
+    },
+    "invalid": true
   }
 ]

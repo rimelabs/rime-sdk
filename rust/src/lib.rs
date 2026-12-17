@@ -26,17 +26,17 @@ pub use realtime::{
     AddedLineSetting, AudioChunk, ClientDelegation, ConversationOutput, ConversationPlayback,
     ConversationRunner, ConversationSource, Delegation, DelegationFiller, DelegationRef, Greeting,
     HistoryItem, HistoryRole, ItemRef, OutputRef, PlaybackReport, PrismFiller, Realtime,
-    RealtimeConnectOptions, RealtimeEvent, RealtimeEvents, RealtimeFault, RealtimeIdleTimeout,
-    RealtimeSession, RealtimeTimeouts, RealtimeUpdateOptions, ReasoningEffort, ReplyOptions,
-    ReplyRequestOptions, ResponseRef, ResponseTruncation, ResponseUsage, Review, ReviewDecision,
-    ReviewRequest, ReviewSettings, ReviewTimeout, SessionEvent, SessionInfo, SilencePrompts,
-    SilencePromptsThen, SpokenLine, ToolCallRef, ToolDefinition, Truncation, TurnDetection,
-    TurnDetectionUpdate,
+    RealtimeAudioFormat, RealtimeConnectOptions, RealtimeEvent, RealtimeEvents, RealtimeFault,
+    RealtimeIdleTimeout, RealtimeSession, RealtimeTimeouts, RealtimeUpdateOptions, ReasoningEffort,
+    ReplyOptions, ReplyRequestOptions, ResponseRef, ResponseTruncation, ResponseUsage, Review,
+    ReviewDecision, ReviewRequest, ReviewSettings, ReviewTimeout, SessionEvent, SessionInfo,
+    SilencePrompts, SilencePromptsThen, SpokenLine, ToolCallRef, ToolDefinition, Truncation,
+    TurnDetection, TurnDetectionUpdate,
 };
 pub use stream::AudioStream;
 pub use stt::{
-    PcmFormat, Stt, TranscribeOptions, TranscriptStream, Transcription, TranscriptionMode,
-    TranscriptionOptions, TranscriptionOutputContract, TranscriptionUpdate,
+    PcmEncoding, PcmFormat, Stt, TranscribeOptions, TranscriptStream, Transcription,
+    TranscriptionMode, TranscriptionOptions, TranscriptionOutputContract, TranscriptionUpdate,
 };
 pub use timestamps::{TimestampResult, TimestampStatus, WordTimestamp};
 

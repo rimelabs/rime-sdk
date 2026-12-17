@@ -6,6 +6,8 @@ import * as t from "./types.js";
 import { listedItem } from "./history.js";
 import { delegationFiller, isReasoningEffort } from "./settings.js";
 import type { PronunciationEntry } from "../tts/lexicon.js";
+import { SAMPLE_BYTES } from "../pcm.js";
+import { namedAudioFormat, sessionAudio, type SessionAudio } from "./audio.js";
 
 export interface TurnSettings {
   interrupt_response: boolean;
@@ -36,7 +38,8 @@ export interface SessionSettings {
   truncation?:
     "auto" | "disabled" | { type: "retention_ratio"; retention_ratio: number };
   modalities: ("text" | "audio")[];
-  input_audio_format: "pcm16";
+  input_audio_format: SessionAudio["wireName"];
+  output_audio_format?: SessionAudio["wireName"];
   /** Null when the client ends every turn. */
   turn_detection: TurnSettings | null;
   tools: {
@@ -107,6 +110,8 @@ export interface SessionView {
   responseMetadata: t.Labels | null;
   bargeInOpener: t.AddedLineSettingInfo;
   emptyReply: t.AddedLineSettingInfo;
+  inputAudioFormat: t.RealtimeAudioFormat;
+  outputAudioFormat: t.RealtimeAudioFormat;
   contextTerms: readonly string[] | null;
   customLexicon: readonly PronunciationEntry[] | null;
   greeting: t.Greeting | null;
@@ -444,6 +449,15 @@ function receivedAddedLine(
     return Object.freeze({ type, text: string(line.text, `${field}.text`) });
   return Object.freeze({ type: "unknown" });
 }
+/** Prism names the formats it confirmed as written; an older server that
+ * leaves one out has only PCM16. */
+function receivedAudioFormat(
+  value: unknown,
+  field: string,
+): t.RealtimeAudioFormat {
+  if (value === undefined) return "pcm16";
+  return namedAudioFormat(string(value, field)) ?? invalid(field);
+}
 function contextTerms(value: unknown): readonly string[] {
   if (!Array.isArray(value)) invalid("session.context_terms");
   return Object.freeze(
@@ -649,6 +663,14 @@ function session(value: unknown): SessionView {
       "session.barge_in_opener",
     ),
     emptyReply: receivedAddedLine(view.empty_reply, "session.empty_reply"),
+    inputAudioFormat: receivedAudioFormat(
+      view.input_audio_format,
+      "session.input_audio_format",
+    ),
+    outputAudioFormat: receivedAudioFormat(
+      view.output_audio_format,
+      "session.output_audio_format",
+    ),
     contextTerms:
       view.context_terms === undefined
         ? null
@@ -747,7 +769,10 @@ function argumentsObject(value: unknown): t.JsonObject {
     return invalid("arguments");
   return result;
 }
-function audio(value: unknown): t.AudioDelta["audio"] {
+function audioDelta(
+  value: unknown,
+  format: Required<t.PCMFormat>,
+): t.AudioDelta["audio"] {
   const encoded = string(value, "delta");
   if (
     !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
@@ -756,23 +781,20 @@ function audio(value: unknown): t.AudioDelta["audio"] {
   )
     return invalid("audio.delta");
   const data = Buffer.from(encoded, "base64");
-  if (data.length % 2) return invalid("audio.delta");
-  return Object.freeze({
-    data,
-    format: Object.freeze({
-      sampleRate: 24000,
-      channels: 1,
-      encoding: "pcm_s16le",
-    }),
-  });
+  if (data.length % (SAMPLE_BYTES[format.encoding] * format.channels))
+    return invalid("audio.delta");
+  return Object.freeze({ data, format });
 }
 
+/** Decode one server event. `audio` is the session's own, from its connect
+ * option: it decides how reply audio reads. */
 export function decode(
   raw: string,
   sessionId: string | null,
+  audio: SessionAudio = sessionAudio(),
 ): ServerEvent | null {
   try {
-    return decodeValue(JSON.parse(raw), sessionId);
+    return decodeValue(JSON.parse(raw), sessionId, audio);
   } catch (error) {
     if (error instanceof RimeStreamError) throw error;
     throw new RimeStreamError("Invalid realtime event");
@@ -781,6 +803,7 @@ export function decode(
 function decodeValue(
   value: unknown,
   sessionId: string | null,
+  audio: SessionAudio,
 ): ServerEvent | null {
   const event = object(value, "event"),
     kind = string(event.type, "type");
@@ -1070,7 +1093,11 @@ function decodeValue(
           text: string(event.text, "text"),
         };
       else if (kind === "response.audio.delta")
-        payload = { kind: "audio.delta", output, audio: audio(event.delta) };
+        payload = {
+          kind: "audio.delta",
+          output,
+          audio: audioDelta(event.delta, audio.output),
+        };
       else payload = { kind: "audio.done", output };
       break;
     }

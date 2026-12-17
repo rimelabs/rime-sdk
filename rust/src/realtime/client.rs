@@ -349,7 +349,12 @@ pub(super) fn settings(o: &RealtimeConnectOptions) -> Result<Value, Error> {
             ));
         }
     }
-    let mut result = json!({"modalities":["text","audio"],"input_audio_format":"pcm16","turn_detection":d,"tools":tools});
+    let audio = o.audio_format;
+    let mut result = json!({"modalities":["text","audio"],"input_audio_format":audio.wire_name(),"turn_detection":d,"tools":tools});
+    // Older Prism releases refuse output_audio_format, so PCM16 leaves it out.
+    if audio != RealtimeAudioFormat::Pcm16 {
+        result["output_audio_format"] = json!(audio.wire_name());
+    }
     if o.client_ends_turns {
         let detection = &o.detection;
         let tuned = detection.eagerness.is_some()

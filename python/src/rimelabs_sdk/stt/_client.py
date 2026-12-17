@@ -117,6 +117,8 @@ class STT:
             raise RimeInputError("output_contract must be a TranscriptionOutputContract")
         if input_format is not None and not isinstance(input_format, PCMFormat):
             raise RimeAudioFormatError("input_format must be a PCMFormat")
+        if input_format is not None and input_format.encoding != "pcm_s16le":
+            raise RimeAudioFormatError("Speech-to-text takes PCM16, not mu-law")
         operation = TranscriptStream(
             self,
             audio,

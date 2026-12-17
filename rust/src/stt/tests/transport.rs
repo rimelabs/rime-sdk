@@ -14,10 +14,7 @@ async fn lazy_duplex_stream_converts_audio_and_preserves_options() {
             TranscriptionOptions::new("EN")
                 .mode(TranscriptionMode::Verbatim)
                 .context_terms(vec![" Super-G ".into(), "Rime".into()])
-                .input_format(PcmFormat {
-                    sample_rate: 8000,
-                    channels: 2,
-                }),
+                .input_format(PcmFormat::new(8000, 2)),
         )
         .unwrap();
     tokio::task::yield_now().await;
@@ -157,16 +154,7 @@ async fn source_errors_and_truncated_frames_do_not_commit() {
 #[tokio::test]
 async fn validates_options_before_starting_work() {
     let client = Client::builder().api_key("test-key").build().unwrap();
-    for format in [
-        PcmFormat {
-            sample_rate: 44100,
-            channels: 1,
-        },
-        PcmFormat {
-            sample_rate: 16000,
-            channels: 0,
-        },
-    ] {
+    for format in [PcmFormat::new(44100, 1), PcmFormat::new(16000, 0)] {
         assert_eq!(
             client
                 .stt()
@@ -212,10 +200,7 @@ async fn large_source_chunks_use_bounded_wire_messages() {
         .stt()
         .stream(
             futures_util::stream::iter([Ok(Bytes::from(vec![0; 200_000]))]),
-            TranscriptionOptions::new("en").input_format(PcmFormat {
-                sample_rate: 8000,
-                channels: 1,
-            }),
+            TranscriptionOptions::new("en").input_format(PcmFormat::new(8000, 1)),
         )
         .unwrap();
     assert!(matches!(

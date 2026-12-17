@@ -96,6 +96,9 @@ def test_shared_protocol_decoding(case):
                 assert isinstance(result.payload, r.DelegationEnded)
                 assert result.payload.status == expected["status"]
                 assert result.payload.answer == expected["answer"]
+        for name in ("input_audio_format", "output_audio_format"):
+            if f"expected_{name}" in case:
+                assert getattr(result.payload.session, name) == case[f"expected_{name}"]
         if "expected_reason" in case:
             assert isinstance(result.payload, r.ResponseEnded)
             assert result.payload.reason == case["expected_reason"]

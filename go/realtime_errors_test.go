@@ -27,7 +27,7 @@ func TestRealtimeFaultRetryClassification(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			event, err := decodeRealtime(raw, "session-1")
+			event, err := decodeRealtime(raw, "session-1", RealtimeAudioPCM16)
 			if err != nil {
 				t.Fatal(err)
 			}

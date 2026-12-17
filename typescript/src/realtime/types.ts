@@ -171,6 +171,11 @@ export interface SilencePrompts {
    * SDK release does not recognize as `"unknown"`. */
   readonly then?: "wait" | "end" | "unknown";
 }
+/** The audio a Prism session takes and sends, fixed when it connects.
+ * `pcm16`, the default, takes PCM16 in any supported format, which the SDK
+ * converts, and sends 24 kHz mono PCM16. `mulaw` takes and sends 8 kHz mono
+ * G.711 mu-law, as is. */
+export type RealtimeAudioFormat = "pcm16" | "mulaw";
 export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   /** Speech rate, 0.85 through 1.3. Omission preserves the server default. */
   readonly speed?: number;
@@ -207,6 +212,10 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
    * after a barge-in it says only the opener. Omitted sends none, since older
    * Prism releases refuse it. */
   readonly emptyReply?: AddedLineSetting;
+  /** `pcm16` when omitted. `mulaw` needs a Prism release with mu-law; older
+   * ones refuse it. `sendAudio` then takes only 8 kHz mono mu-law chunks, and
+   * `audio.delta` chunks are 8 kHz mono mu-law. */
+  readonly audioFormat?: RealtimeAudioFormat;
   readonly interruptOnSpeech?: boolean;
   readonly turnDetection?: TurnDetection;
   /** Prism detects no turns: the session starts and ends each one with
@@ -345,6 +354,11 @@ export interface SessionInfo {
    * caller-created values for compatibility. */
   readonly bargeInOpener?: AddedLineSettingInfo;
   readonly emptyReply?: AddedLineSettingInfo;
+  /** The audio formats Prism confirmed. A server that does not publish one
+   * reads as `pcm16`, its only format. Optional on caller-created values for
+   * compatibility. */
+  readonly inputAudioFormat?: RealtimeAudioFormat;
+  readonly outputAudioFormat?: RealtimeAudioFormat;
   /** The words speech-to-text favors, as Prism last confirmed them. Null when
    * the server does not publish them. Optional on caller-created values for
    * compatibility. */

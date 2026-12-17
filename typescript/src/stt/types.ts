@@ -24,7 +24,8 @@ export interface TranscriptionOptions {
   mode?: TranscriptionMode;
   /** Recognition hints passed unchanged and in order, for example ["Super-G"]. */
   contextTerms?: readonly string[];
-  /** Defaults to PCM16 little-endian mono 16 kHz; fixed for the utterance. */
+  /** Defaults to PCM16 little-endian mono 16 kHz; fixed for the utterance.
+   * Mu-law is for Prism sessions only and throws `RimeAudioFormatError`. */
   inputFormat?: PCMFormat;
   /** Optional overall deadline in seconds, including source and consumer pauses. */
   timeout?: number | null;

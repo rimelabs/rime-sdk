@@ -1,5 +1,7 @@
 use super::peer::{event, Peer};
-use crate::realtime::{protocol::decode, Labels, RealtimeEvent, ReplyOptions, ReplyRequestOptions};
+use crate::realtime::{
+    protocol::decode, Labels, RealtimeAudioFormat, RealtimeEvent, ReplyOptions, ReplyRequestOptions,
+};
 use crate::ErrorKind;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -165,6 +167,7 @@ fn retry_classification_comes_from_the_code() {
             &json!({"type": "error", "error": {"code": case["code"], "retryable": !expected}})
                 .to_string(),
             "session-1",
+            RealtimeAudioFormat::Pcm16,
         )
         .unwrap()
         .unwrap();

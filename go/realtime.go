@@ -267,6 +267,49 @@ func rtAddedLines(settings rtObject, bargeInOpener, emptyReply *AddedLineSetting
 	return nil
 }
 
+// rtAudioCodec holds everything that differs between session audio formats.
+type rtAudioCodec struct {
+	// settings select the format in the connect-time session.update.
+	settings rtObject
+	// names are what Prism may call the format in session info.
+	names []string
+	// input is the encoding SendAudio takes.
+	input PCMEncoding
+	// appendBytes is 40 ms of wire audio, the most one append carries.
+	appendBytes int
+	// output is the format of every response.audio.delta.
+	output PCMFormat
+}
+
+var rtAudioCodecs = map[RealtimeAudioFormat]rtAudioCodec{
+	// PCM16 sends what the SDK sent before mu-law, since older Prism releases
+	// refuse output_audio_format. Output keeps a zero Encoding, as before.
+	RealtimeAudioPCM16: {
+		settings:    rtObject{"input_audio_format": "pcm16"},
+		names:       []string{"pcm16", "audio/L16"},
+		input:       PCMS16LE,
+		appendBytes: 1280,
+		output:      PCMFormat{SampleRate: 24000, Channels: 1},
+	},
+	RealtimeAudioMulaw: {
+		settings:    rtObject{"input_audio_format": "audio/PCMU", "output_audio_format": "audio/PCMU"},
+		names:       []string{"audio/PCMU"},
+		input:       PCMMulaw,
+		appendBytes: 320,
+		output:      PCMFormat{SampleRate: 8000, Channels: 1, Encoding: PCMMulaw},
+	},
+}
+
+// codec says how a session in this format sends and reads audio. The zero
+// value is PCM16; known is false for a format this SDK does not have.
+func (f RealtimeAudioFormat) codec() (codec rtAudioCodec, known bool) {
+	if f == "" {
+		f = RealtimeAudioPCM16
+	}
+	codec, known = rtAudioCodecs[f]
+	return codec, known
+}
+
 func rtTruncation(value Truncation) (any, error) {
 	switch value.Mode {
 	case TruncationAuto, TruncationDisabled:
@@ -536,7 +579,14 @@ func rtSettings(o RealtimeConnectOptions) (string, rtObject, RealtimeTimeouts, e
 	if id := o.RequestID; id != "" && (strings.TrimSpace(id) == "" || strings.IndexFunc(id, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0) {
 		return "", nil, t, failure(ErrInput, "request ID must be nonblank printable ASCII")
 	}
-	settings := rtObject{"modalities": []string{"text", "audio"}, "input_audio_format": "pcm16", "turn_detection": d, "tools": ts}
+	audio, known := o.AudioFormat.codec()
+	if !known {
+		return "", nil, t, failure(ErrInput, "AudioFormat must be pcm16 or mulaw")
+	}
+	settings := rtObject{"modalities": []string{"text", "audio"}, "turn_detection": d, "tools": ts}
+	for key, value := range audio.settings {
+		settings[key] = value
+	}
 	if o.ClientEndsTurns {
 		if !rtTurnDetectionEmpty(o.TurnDetection) || (o.InterruptOnSpeech != nil && !*o.InterruptOnSpeech) {
 			return "", nil, t, failure(ErrInput, "turn settings do not apply with ClientEndsTurns")
@@ -650,6 +700,7 @@ func (r *RealtimeService) Connect(ctx context.Context, options RealtimeConnectOp
 	// Only the first update sets the greeting, so the connect option is final.
 	// Only false keeps it playing: unset, Prism lets the caller cut it off.
 	s.uninterruptibleGreeting = options.Greeting != nil && options.Greeting.Interruptible != nil && !*options.Greeting.Interruptible
+	s.audioFormat = options.AudioFormat
 	if options.Review != nil {
 		review := *options.Review
 		if review.TimeoutMS == 0 {

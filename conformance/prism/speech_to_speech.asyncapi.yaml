@@ -418,8 +418,21 @@ components:
             - const: audio
           additionalItems: false
 
+    audioBase64:
+      type: string
+      format: byte
+      # Canonical standard base64 (RFC 4648 section 4: padded, no line
+      # breaks, unused bits zero) of any number of bytes, since mu-law has
+      # one byte a sample. Groups of 4 characters are 3 bytes; the optional
+      # tail is 1 byte (`xy==`, y with its low 4 bits zero) or 2 (`xxy=`, y
+      # with its low 2 bits zero). (?!\n) keeps engines whose $ also matches
+      # before a final newline to the ECMA-262 meaning.
+      pattern: '^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?(?!\n)$'
     audioFormat:
-      const: pcm16
+      oneOf:
+        - const: pcm16
+        - const: audio/L16
+        - const: audio/PCMU
     toolChoice:
       const: auto
     clientCapability:
@@ -605,7 +618,13 @@ components:
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
-          $ref: '#/components/schemas/audioFormat'
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
+          default: pcm16
+        output_audio_format:
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
+          default: pcm16
         turn_detection:
           oneOf:
           - $ref: '#/components/schemas/turnDetection'
@@ -849,7 +868,11 @@ components:
         tool_choice:
           $ref: '#/components/schemas/toolChoice'
         input_audio_format:
-          $ref: '#/components/schemas/audioFormat'
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
+        output_audio_format:
+          allOf:
+            - $ref: '#/components/schemas/audioFormat'
         turn_detection:
           oneOf:
             - $ref: '#/components/schemas/turnDetectionView'
@@ -1355,8 +1378,7 @@ components:
         event_id:
           $ref: '#/components/schemas/clientEventId'
         audio:
-          type: string
-          format: byte
+          $ref: '#/components/schemas/audioBase64'
     inputAudioBufferClearEvent:
       type: object
       additionalProperties: false
@@ -1769,15 +1791,7 @@ components:
             content_index:
               const: 0
             delta:
-              type: string
-              format: byte
-              # Canonical standard base64 (RFC 4648 section 4: padded, no
-              # line breaks, unused bits zero) of an even number of bytes.
-              # Groups of 8 characters are 6 bytes; the optional tail is 2
-              # bytes (`xxy=`, y with its low 2 bits zero) or 4 (`xxxxxz==`,
-              # z with its low 4 bits zero). (?!\n) keeps engines whose $
-              # also matches before a final newline to the ECMA-262 meaning.
-              pattern: '^(?:[A-Za-z0-9+/]{8})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/]{5}[AQgw]==)?(?!\n)$'
+              $ref: '#/components/schemas/audioBase64'
     responseAudioDoneEvent:
       allOf:
         - $ref: '#/components/schemas/serverEvent'

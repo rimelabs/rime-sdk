@@ -122,7 +122,7 @@ revised hypotheses for earlier provisional text and corrections across windows.
 | `mode` | `TranscriptionMode.WRITTEN` (default) or `.VERBATIM` (not supported for Indonesian `id`). Formatting intent, not a guarantee of exact tokens. |
 | `context_terms` | Sequence of recognition hints, copied unchanged and in order. The service validates terms and prompt budgets. |
 | `output_contract` | `TranscriptionOutputContract.REVISED_HYPOTHESES` (default) or `.APPEND_FRAGMENTS`. Streaming only. |
-| `input_format` | `PCMFormat`: signed little-endian PCM16 at 8, 16, 24 or 48 kHz, mono or interleaved stereo. Defaults to 16 kHz mono. |
+| `input_format` | `PCMFormat`: signed little-endian PCM16 at 8, 16, 24 or 48 kHz, mono or interleaved stereo. Defaults to 16 kHz mono. A mu-law format raises `RimeAudioFormatError`. |
 | `timeout` | Optional positive overall timeout as numeric seconds or `datetime.timedelta`. Includes connection time, source pauses and consumer pauses. `None` disables this SDK deadline, but not internal or server deadlines. |
 
 Input contains raw samples, with no WAV header or compressed codec. Chunks may

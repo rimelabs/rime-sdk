@@ -1,4 +1,4 @@
-use crate::{PcmFormat, PronunciationEntry};
+use crate::{PcmEncoding, PcmFormat, PronunciationEntry};
 use bytes::Bytes;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
@@ -504,6 +504,70 @@ pub(crate) enum SilencePromptsUpdate {
     /// Turn the prompts off.
     Off,
 }
+/// The audio a Prism session takes and returns. Fixed for the session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RealtimeAudioFormat {
+    /// PCM16. The SDK converts input to 16 kHz mono; replies are 24 kHz mono.
+    /// The default.
+    #[default]
+    Pcm16,
+    /// 8 kHz mono G.711 mu-law both ways, sent and returned as is. Needs a
+    /// Prism release that takes `audio/PCMU`.
+    Mulaw,
+}
+impl RealtimeAudioFormat {
+    /// The name in Prism's session settings.
+    pub(super) fn wire_name(self) -> &'static str {
+        match self {
+            Self::Pcm16 => "pcm16",
+            Self::Mulaw => "audio/PCMU",
+        }
+    }
+    /// The format a name in Prism's session settings stands for. `audio/L16`
+    /// is Prism's other name for PCM16.
+    pub(super) fn from_wire_name(name: &str) -> Option<Self> {
+        match name {
+            "pcm16" | "audio/L16" => Some(Self::Pcm16),
+            "audio/PCMU" => Some(Self::Mulaw),
+            _ => None,
+        }
+    }
+    /// Refuse a chunk `send_audio` cannot send in this session. The SDK does
+    /// not transcode between PCM16 and mu-law.
+    pub(super) fn check_input(self, format: PcmFormat) -> Result<(), crate::Error> {
+        let (taken, refusal) = match self {
+            Self::Pcm16 => (
+                PcmEncoding::Pcm16,
+                "this session takes PCM16 audio; mu-law needs RealtimeAudioFormat::Mulaw",
+            ),
+            Self::Mulaw => (
+                PcmEncoding::Mulaw,
+                "this mu-law session takes mu-law audio only",
+            ),
+        };
+        if format.encoding == taken {
+            Ok(())
+        } else {
+            Err(crate::Error::new(crate::ErrorKind::AudioFormat, refusal))
+        }
+    }
+    /// Bytes in one `input_audio_buffer.append`: 40 ms of the audio Prism
+    /// receives, 16 kHz mono PCM16 or 8 kHz mu-law.
+    pub(super) fn append_bytes(self) -> usize {
+        match self {
+            Self::Pcm16 => 1280,
+            Self::Mulaw => 320,
+        }
+    }
+    /// The format of reply audio.
+    pub(super) fn output_format(self) -> PcmFormat {
+        match self {
+            Self::Pcm16 => PcmFormat::new(24_000, 1),
+            Self::Mulaw => PcmFormat::mulaw(),
+        }
+    }
+}
 /// Prism settings, independent of TTS configuration.
 #[derive(Clone, Debug)]
 pub struct RealtimeConnectOptions {
@@ -529,6 +593,7 @@ pub struct RealtimeConnectOptions {
     pub(crate) barge_in_opener: Option<AddedLineSetting>,
     pub(crate) empty_reply: Option<AddedLineSetting>,
     pub(crate) delegation: Option<Delegation>,
+    pub(crate) audio_format: RealtimeAudioFormat,
 }
 impl Default for RealtimeConnectOptions {
     fn default() -> Self {
@@ -555,6 +620,7 @@ impl Default for RealtimeConnectOptions {
             barge_in_opener: None,
             empty_reply: None,
             delegation: None,
+            audio_format: RealtimeAudioFormat::Pcm16,
         }
     }
 }
@@ -684,6 +750,12 @@ impl RealtimeConnectOptions {
     /// releases refuse it.
     pub fn delegation(mut self, value: impl Into<Delegation>) -> Self {
         self.delegation = Some(value.into());
+        self
+    }
+    /// The audio the session takes and returns. Defaults to PCM16. Mu-law
+    /// needs a Prism release that takes `audio/PCMU`; older ones refuse it.
+    pub fn audio_format(mut self, value: RealtimeAudioFormat) -> Self {
+        self.audio_format = value;
         self
     }
 }
@@ -840,17 +912,19 @@ impl ReplyRequestOptions {
         self
     }
 }
-/// Complete signed little-endian PCM16 frames, at most 192000 bytes.
+/// Complete frames of headerless audio, at most 192000 bytes: PCM16, or
+/// mu-law in a mu-law session.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct AudioChunk {
-    /// Raw PCM data without headers.
+    /// Raw audio data without headers.
     pub data: Bytes,
-    /// Source sample rate and channel count. Output is 24 kHz mono.
+    /// Sample rate, channel count and encoding. Reply audio is 24 kHz mono
+    /// PCM16, or 8 kHz mono mu-law in a mu-law session.
     pub format: PcmFormat,
 }
 impl AudioChunk {
-    /// Wrap raw PCM16 frames in the given format.
+    /// Wrap raw audio frames in the given format.
     pub fn new(data: impl Into<Bytes>, format: PcmFormat) -> Self {
         Self {
             data: data.into(),
@@ -1017,6 +1091,12 @@ pub struct SessionInfo {
     /// How the session delegates, with Prism's defaults filled in; `None` when
     /// it does not.
     pub delegation: Option<Delegation>,
+    /// The audio Prism takes, as it last confirmed it; `Pcm16` when the
+    /// server does not publish it.
+    pub input_audio_format: RealtimeAudioFormat,
+    /// The audio Prism returns, as it last confirmed it; `Pcm16` when the
+    /// server does not publish it, as older releases do not.
+    pub output_audio_format: RealtimeAudioFormat,
 }
 impl SessionInfo {
     /// Build session settings with no published values, for example in tests.
@@ -1054,6 +1134,8 @@ impl SessionInfo {
             silence_prompts: None,
             language: None,
             delegation: None,
+            input_audio_format: RealtimeAudioFormat::Pcm16,
+            output_audio_format: RealtimeAudioFormat::Pcm16,
         }
     }
 }
@@ -1375,12 +1457,12 @@ pub enum RealtimeEvent {
         /// Complete text.
         text: String,
     },
-    /// Assistant PCM audio.
+    /// Assistant audio.
     #[non_exhaustive]
     AudioDelta {
         /// Output reference.
         output: OutputRef,
-        /// Mono PCM16 at 24 kHz.
+        /// Mono PCM16 at 24 kHz, or 8 kHz mu-law in a mu-law session.
         audio: AudioChunk,
     },
     /// No more audio for this output.
