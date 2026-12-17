@@ -74,7 +74,7 @@ export type DelegationFiller =
 /** Client delegation: Prism offers the model `call_expert`, and your code
  * answers. Each call arrives as `delegation.started`; send your expert's advice
  * with `session.answerDelegation` within `timeoutMs`. Omitted fields keep their
- * values: on the first update, Prism's 120000 ms and the `default` filler. */
+ * values: at connect, Prism's 120000 ms and the `default` filler. */
 export interface ClientDelegation {
   /** The kind of delegation. Optional here: omitted means `client`. */
   readonly type?: "client";
@@ -225,8 +225,8 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
    * `{ step: "3" }`; change them with `session.setResponseMetadata`. Prism
    * refuses keys starting with `prism_`. Omitted or `null` sets none. */
   readonly responseMetadata?: Labels | null;
-  /** Turn on client delegation; only this first update can. Omitted sends
-   * none, since older Prism releases refuse it. */
+  /** Turn on client delegation; only connect can. Omitted sends none, since
+   * older Prism releases refuse it. */
   readonly delegation?: ClientDelegation;
 }
 /** Omitted fields keep their values. Empty instructions, tools, context terms

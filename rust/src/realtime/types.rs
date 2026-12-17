@@ -298,8 +298,9 @@ pub enum DelegationFiller {
 ///
 /// Each call arrives as `RealtimeEvent::DelegationStarted`. Ask your expert, then
 /// send its advice with `RealtimeSession::answer_delegation` within the timeout.
-/// `None` keeps a setting: on the first update, Prism's default of 120,000 ms
-/// and `DelegationFiller::Default`. Only the first update can turn delegation on.
+/// `None` keeps a setting: at connect, Prism's default of 120,000 ms and
+/// `DelegationFiller::Default`. Only connect can turn delegation on; a later
+/// update changes its timeout and filler.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClientDelegation {
