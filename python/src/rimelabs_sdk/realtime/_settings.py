@@ -67,6 +67,13 @@ def silence_prompts_setting(value: t.SilencePrompts) -> JsonObject:
     return result
 
 
+def nonblank_setting(name: str, value: object) -> str:
+    """A connect-time text setting. Unlike update, connect has no empty value to clear."""
+    if not isinstance(value, str) or not value.strip():
+        raise RimeInputError(f"{name} must be nonblank")
+    return value
+
+
 def audio_format_setting(value: object) -> t.RealtimeAudioFormat:
     """Check a session audio format before connecting."""
     if not isinstance(value, str) or value not in AUDIO_WIRE:
@@ -135,6 +142,21 @@ def added_line_setting(value: t.AddedLineSetting, name: str) -> JsonObject:
         return {"type": value.type}
     t.check_line_text(value.text, f"{name} text")
     return {"type": value.type, "text": value.text}
+
+
+def delegation_settings(value: t.ClientDelegation) -> JsonObject:
+    """Encode delegation for one update. Settings left as None stay out, so Prism keeps them."""
+    if not isinstance(value, t.ClientDelegation):
+        raise RimeInputError("delegation must be a ClientDelegation value")
+    result: JsonObject = {"type": "client"}
+    if value.timeout_ms is not None:
+        result["client"] = {"timeout_ms": value.timeout_ms}
+    if value.filler is not None:
+        filler: JsonObject = {"type": value.filler.type}
+        if value.filler.text is not None:
+            filler["text"] = value.filler.text
+        result["filler"] = filler
+    return result
 
 
 def _filler_settings(filler: PrismFiller) -> JsonObject:

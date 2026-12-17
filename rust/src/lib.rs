@@ -23,14 +23,15 @@ pub use client::{Client, ClientBuilder, Model, SynthesisOptions, Tts};
 pub use error::{Error, ErrorKind};
 pub use lexicon::PronunciationEntry;
 pub use realtime::{
-    AddedLineSetting, AudioChunk, ConversationOutput, ConversationPlayback, ConversationRunner,
-    ConversationSource, Greeting, HistoryItem, HistoryRole, ItemRef, OutputRef, PlaybackReport,
-    PrismFiller, Realtime, RealtimeAudioFormat, RealtimeConnectOptions, RealtimeEvent,
-    RealtimeEvents, RealtimeFault, RealtimeIdleTimeout, RealtimeSession, RealtimeTimeouts,
-    RealtimeUpdateOptions, ReasoningEffort, ReplyOptions, ReplyRequestOptions, ResponseRef,
-    ResponseTruncation, ResponseUsage, Review, ReviewDecision, ReviewRequest, ReviewSettings,
-    ReviewTimeout, SessionEvent, SessionInfo, SilencePrompts, SilencePromptsThen, SpokenLine,
-    ToolCallRef, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
+    AddedLineSetting, AudioChunk, ClientDelegation, ConversationOutput, ConversationPlayback,
+    ConversationRunner, ConversationSource, Delegation, DelegationFiller, DelegationRef, Greeting,
+    HistoryItem, HistoryRole, ItemRef, OutputRef, PlaybackReport, PrismFiller, Realtime,
+    RealtimeAudioFormat, RealtimeConnectOptions, RealtimeEvent, RealtimeEvents, RealtimeFault,
+    RealtimeIdleTimeout, RealtimeSession, RealtimeTimeouts, RealtimeUpdateOptions, ReasoningEffort,
+    ReplyOptions, ReplyRequestOptions, ResponseRef, ResponseTruncation, ResponseUsage, Review,
+    ReviewDecision, ReviewRequest, ReviewSettings, ReviewTimeout, SessionEvent, SessionInfo,
+    SilencePrompts, SilencePromptsThen, SpokenLine, ToolCallRef, ToolDefinition, Truncation,
+    TurnDetection, TurnDetectionUpdate,
 };
 pub use stream::AudioStream;
 pub use stt::{

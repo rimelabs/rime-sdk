@@ -419,7 +419,7 @@ info.voice = "aurora".into();
 ```
 
 `RealtimeEvent` has constructors for the speech, transcript, and playback report
-events, and each listed struct has a `new` constructor. Events that hold response, output, or tool references come only from a
+events, and each listed struct has a `new` constructor. Events that hold response, output, tool, or delegation references come only from a
 session. Migration: replace struct literals of these types with the
 constructors, and add `..` to patterns that list every field.
 
@@ -434,8 +434,10 @@ Types you build for requests have constructors too, and optional settings have
 | `ToolDefinition` | `ToolDefinition::new(name, description, schema)`, then `.with_prism_filler(..)` |
 | `TurnDetection`, `TurnDetectionUpdate` | `::default()`, then `.with_interrupt_min_words(2)` and similar |
 | `RealtimeTimeouts` | `RealtimeTimeouts::default().with_ready(duration)` and similar |
+| `ClientDelegation` | `ClientDelegation::default()`, then `.with_timeout_ms(60_000)` and `.with_filler(..)` |
+| `Delegation` | `Delegation::Client(settings)`, or pass a `ClientDelegation` where a `Delegation` goes |
 | `HistoryItem` | `HistoryItem::message(role, text)`, `function_call(..)`, `function_result(..)`, then `.with_id(id)` |
-| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)` or `PlaybackReport::finished(response, played, tail)` |
+| `PlaybackReport` | `PlaybackReport::interrupted(output, ms)`, then `.with_audio_transcript(words)`, or `PlaybackReport::finished(response, played, tail)` |
 
 Results you may want in tests have constructors as well: `TranscriptionUpdate::partial`,
 `delta` and `final_result`, `Transcription::new`, `WordTimestamp::new`,
@@ -479,7 +481,7 @@ received?;
 audio conversion, and cleanup. Prism defaults to
 `wss://prism.api.rime.ai/v1/realtime`. TTS model, voice, endpoint, and timeout
 settings do not apply. Use `RealtimeConnectOptions` builders to select a voice,
-instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
+language, instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
 is permitted only for localhost. Connection, admission, and request timeouts
 default to 10, 30, and 10 seconds.
 
@@ -489,6 +491,39 @@ or generated speech while a tool runs. Filler text and instructions must be
 nonblank and have at most 500 Unicode scalar values. Omit these settings to use
 server defaults. `session.info()` returns the effective settings that Prism
 published.
+
+### Choose a language
+
+`language` sets the language Prism speaks and expects to hear. Prism speaks
+three:
+
+| `language` | Language | Default voice |
+| --- | --- | --- |
+| `"en"` (default) | English | `aurora` |
+| `"es"` | Spanish | `rosalie` |
+| `"de"` | German | `lina` |
+
+```rust,no_run
+use rimelabs_sdk::{Client, Error, RealtimeConnectOptions};
+
+async fn connect_in_spanish(client: &Client) -> Result<(), Error> {
+    let session = client
+        .realtime()
+        .connect(RealtimeConnectOptions::default().language("es"))
+        .await?;
+    println!("{:?}", session.info().language); // Some("es")
+    Ok(())
+}
+```
+
+Prism takes other forms of these tags, such as `"es-MX"`, and
+`SessionInfo::language` reports the language it chose. Without a voice, the
+session uses that language's default voice. The language is fixed once the
+session starts, so `RealtimeUpdateOptions` has no `language`; open a new
+session to change it. Prism refuses a language it does not speak with an error
+whose `realtime_fault()` code is `invalid_language`. Older Prism releases refuse
+`language` with `invalid_client_event`, and leave `SessionInfo::language` as
+`None`.
 
 ### Client-ended turns
 
@@ -627,6 +662,7 @@ their request shape, and replies to speech use session labels.
 | `add_message` | Add user or assistant history without a reply. |
 | `request_reply` | Request a proactive reply, with optional instructions, words to say, or a recorded tool call. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `submit_tool_result` | Record an application result. The same result can be submitted again; a changed result fails. |
+| `answer_delegation` | Send your expert's advice for a delegation; see [Client delegation](#client-delegation). |
 | `continue_reply` | Wait for the latest tool response and all its results, then request continuation. |
 | `continue_reply_with_options` | Continue a tool round with labels for this reply. |
 | `hold_response` | Hold response metadata until the guard is dropped. |
@@ -751,6 +787,86 @@ must handle before another attempt.
 For `context_length_exceeded`, the server message contains token counts.
 Unchanged attempts will fail until the conversation is shorter. Start a new
 session with shorter context. Use the history deletion method to remove items before retrying.
+
+### Client delegation
+
+Available in the next SDK release. Prism `20261216` is the first release that
+takes it; older releases refuse the setting, so the SDK sends it only when you
+set it.
+
+With client delegation, Prism offers the model a tool of its own,
+`call_expert`, for requests that need more than it knows. Your code asks your
+expert, such as a stronger model or your own agent, and sends back its advice.
+Prism keeps the call and its result itself: you send no continuation, and
+Prism tells the caller the advice in a reply of its own.
+
+```rust,no_run
+use futures_util::StreamExt;
+use rimelabs_sdk::{
+    Client, ClientDelegation, Error, HistoryItem, RealtimeConnectOptions, RealtimeEvent,
+};
+# async fn ask_my_expert(_history: Vec<HistoryItem>) -> String { String::new() }
+
+async fn delegate(client: &Client) -> Result<(), Error> {
+    let options = RealtimeConnectOptions::default()
+        .delegation(ClientDelegation::default().with_timeout_ms(60_000));
+    let session = client.realtime().connect(options).await?;
+    let mut events = session.events()?;
+    while let Some(event) = events.next().await {
+        match event?.payload {
+            RealtimeEvent::DelegationStarted { delegation, .. } => {
+                let session = session.clone();
+                tokio::spawn(async move {
+                    let advice = ask_my_expert(session.get_history().await?).await; // your expert
+                    let output = serde_json::json!({"answer": advice}).to_string();
+                    session.answer_delegation(&delegation, output).await
+                });
+            }
+            RealtimeEvent::DelegationEnded { status, answer, .. } => {
+                println!("{status} {answer:?}")
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+```
+
+1. Turn it on with `RealtimeConnectOptions::delegation` when you connect. Only
+   the first update can turn it on; `RealtimeUpdateOptions::delegation` later
+   changes the timeout and filler for later calls.
+2. Each call arrives as `RealtimeEvent::DelegationStarted`. The call carries no
+   question: give your expert the conversation, from `get_history()` or your
+   own transcript. `expert` names the expert the model chose, if any. Answer
+   from a spawned task, so the event consumer keeps reading.
+3. Answer with `answer_delegation(&delegation, output)`. `output` is the advice
+   as text, `{"answer": "..."}`, or `{"status": "failed"}` when the expert has
+   none. The same answer again sends nothing; a different one returns
+   `ErrorKind::Input`.
+4. `RealtimeEvent::DelegationEnded` says how it ended: `completed` with the
+   `answer`, `failed`, or `cancelled` when you deleted the call while it
+   waited. A status this SDK does not know reads as `unknown`.
+
+Prism waits `timeout_ms` for each answer, 120,000 ms by default, from 1,000 to
+300,000. After it the delegation ends `failed`, no reply reports it, and Prism
+refuses later advice with an error whose `realtime_fault()` code is `conflict`.
+`DelegationFiller` sets what the caller hears when a reply calls `call_expert`
+before saying anything: `Default`, the model's trained line such as "Let me
+check on that."; `Text` with your line; or `None`.
+
+`SessionInfo::delegation` shows the settings Prism confirmed, or `None` when
+the session does not delegate. `Delegation` is non-exhaustive, so match it with
+a fallback arm:
+
+```rust
+# use rimelabs_sdk::{Delegation, SessionInfo};
+fn delegation_timeout_ms(info: &SessionInfo) -> Option<u32> {
+    match &info.delegation {
+        Some(Delegation::Client(settings)) => settings.timeout_ms,
+        _ => None,
+    }
+}
+```
 
 ### Context terms and custom lexicon
 
@@ -976,10 +1092,17 @@ event consumption. It carries `item_id`, `content_index`, `audio_end_ms`, and
 
 `kept_text` contains the text retained in server history. `Some("")` means no words
 remain. `None` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this text can differ from the words heard during playback.
-The event can arrive after `ResponseEnded` and does not require a retained response
-reference. `TextDone` still reports generated text.
+generated. The event does not promise a later text update. Without
+`audio_transcript`, replies with tool calls retain all words, so this text can
+differ from the words heard during playback. The event can arrive after
+`ResponseEnded` and does not require a retained response reference. `TextDone` still
+reports generated text.
+
+Add the words the caller heard with
+`PlaybackReport::interrupted(output, ms).with_audio_transcript(words)`, if your
+player knows them; send only words that have played. Prism keeps them, trimmed, as
+the reply's text, and ignores them when blank or when `audio_end_ms` is 0. Older
+Prism releases refuse a report that carries the field.
 
 In your event handler:
 

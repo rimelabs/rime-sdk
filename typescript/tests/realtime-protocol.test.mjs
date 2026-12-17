@@ -227,6 +227,11 @@ for (const item of cases) {
           item.expected_min_silence_ms !== null,
         );
       }
+      if ("expected_language" in item)
+        assert.equal(
+          decode(raw, "session-1").payload.session.language,
+          item.expected_language,
+        );
       if ("expected_context_terms" in item)
         assert.deepEqual(
           decode(raw, "session-1").payload.session.contextTerms,
@@ -249,6 +254,35 @@ for (const item of cases) {
           decode(raw, "session-1").payload.session.emptyReply,
           item.expected_empty_reply,
         );
+      if ("expected_delegation_settings" in item) {
+        const expected = item.expected_delegation_settings;
+        assert.deepEqual(
+          decode(raw, "session-1").payload.session.delegation,
+          expected === null
+            ? null
+            : {
+                type: "client",
+                timeoutMs: expected.client.timeout_ms,
+                filler: expected.filler,
+              },
+        );
+      }
+      if ("expected_delegation" in item) {
+        const expected = item.expected_delegation;
+        const payload = decode(raw, "session-1").payload;
+        assert.deepEqual(payload.delegation, {
+          sessionId: "session-1",
+          delegationId: expected.delegation_id,
+        });
+        if (payload.kind === "delegation.started") {
+          assert.equal(payload.response.responseId, expected.response_id);
+          assert.equal(payload.expert, expected.expert);
+        } else {
+          assert.equal(payload.kind, "delegation.ended");
+          assert.equal(payload.status, expected.status);
+          assert.equal(payload.answer, expected.answer);
+        }
+      }
       // The cases name formats as the SDK does: pcm16 or mulaw.
       if ("expected_input_audio_format" in item)
         assert.equal(

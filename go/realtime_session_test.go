@@ -8,6 +8,37 @@ import (
 	"testing"
 )
 
+func TestRealtimePlaybackInterruptedSendsTheWordsHeardOnlyWhenGiven(t *testing.T) {
+	heard := "Um, your payment"
+	for name, words := range map[string]*string{"without_words": nil, "with_words": &heard} {
+		t.Run(name, func(t *testing.T) {
+			p := newRealtimePeer(t)
+			_, s := p.setup(t)
+			p.turn(s, "reply-1")
+			_ = rtRecv(t, s)
+			_ = rtRecv(t, s)
+			p.send(rtObject{"type": "response.output_item.added", "response_id": "reply-1", "output_index": 0, "item": rtObject{"type": "message", "id": "message-1"}})
+			out := rtRecv(t, s).Payload.(MessageStarted).Output
+			done := make(chan error, 1)
+			go func() {
+				done <- s.ReportPlayback(context.Background(), PlaybackInterrupted{Output: out, AudioEndMS: 12, AudioTranscript: words})
+			}()
+			q := p.next("conversation.item.truncate")
+			// The whole report as Prism takes it: the words heard are a
+			// top-level string, present only when given.
+			want := rtObject{"type": "conversation.item.truncate", "event_id": q["event_id"], "item_id": "message-1", "content_index": float64(0), "audio_end_ms": float64(12)}
+			if words != nil {
+				want["audio_transcript"] = *words
+			}
+			if !reflect.DeepEqual(q, want) {
+				t.Fatalf("got %v, want %v", q, want)
+			}
+			p.send(rtObject{"type": "conversation.item.truncated", "prism_request_event_id": q["event_id"], "item_id": "message-1", "audio_end_ms": 12, "content_index": 0})
+			rtWait(t, done)
+		})
+	}
+}
+
 func TestRealtimeTextHistoryAndPlayback(t *testing.T) {
 	for name, echo := range map[string]bool{"without_request_echo": false, "with_request_echo": true} {
 		t.Run(name, func(t *testing.T) {
@@ -36,7 +67,9 @@ func TestRealtimeTextHistoryAndPlayback(t *testing.T) {
 			rtWait(t, done)
 			p.send(rtObject{"type": "response.output_item.added", "response_id": "reply-1", "output_index": 0, "item": rtObject{"type": "message", "id": "message-1"}})
 			out := rtRecv(t, s).Payload.(MessageStarted).Output
-			go func() { done <- s.ReportPlayback(context.Background(), PlaybackInterrupted{out, 12}) }()
+			go func() {
+				done <- s.ReportPlayback(context.Background(), PlaybackInterrupted{Output: out, AudioEndMS: 12})
+			}()
 			q = p.next("conversation.item.truncate")
 			if q["audio_end_ms"] != float64(12) {
 				t.Fatal(q)
@@ -146,7 +179,8 @@ func TestRealtimeRequestIDAndResponseMetadata(t *testing.T) {
 func TestRealtimeRefusedLabelsFailOnlyTheCall(t *testing.T) {
 	p := newRealtimePeer(t)
 	_, s := p.setupWith(t, RealtimeConnectOptions{ResponseMetadata: map[string]string{"step": "1"}})
-	p.refuse.Store(true)
+	refusal := "invalid_session"
+	p.refusal.Store(&refusal)
 	var fault *RealtimeFault
 	if e := s.SetResponseMetadata(context.Background(), map[string]string{"step": "2"}); !errors.As(e, &fault) || fault.Code != "invalid_session" {
 		t.Fatalf("refusal %v", e)

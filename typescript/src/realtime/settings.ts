@@ -1,5 +1,7 @@
 import { RimeInputError, RimeResourceLimitError } from "../errors.js";
 import type {
+  ClientDelegation,
+  DelegationFiller,
   Greeting,
   JsonValue,
   PrismFiller,
@@ -352,6 +354,52 @@ function lineText(value: unknown, name: string): string {
   if (/[\uD800-\uDFFF]/u.test(value))
     throw new RimeInputError(`${name} must be valid UTF-8`);
   return value;
+}
+
+/** A checked copy of a delegation filler. */
+export function delegationFiller(value: DelegationFiller): DelegationFiller {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError("Delegation filler must be a filler object");
+  const kind = value.type;
+  if (kind !== "default" && kind !== "text" && kind !== "none")
+    throw new RimeInputError(
+      "Delegation filler type must be default, text, or none",
+    );
+  if (kind === "text")
+    return {
+      type: "text",
+      text: lineText(value.text, "Delegation filler text"),
+    };
+  if (value.text !== undefined)
+    throw new RimeInputError(
+      "Delegation filler text is only allowed for type text",
+    );
+  return { type: kind };
+}
+
+/** Encode delegation for one update. Omitted fields stay out, so Prism keeps
+ * them. */
+export function delegationSettings(
+  value: ClientDelegation,
+): NonNullable<SessionSettings["delegation"]> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RimeInputError("delegation must be a ClientDelegation object");
+  if (value.type !== undefined && value.type !== "client")
+    throw new RimeInputError("Delegation type must be client");
+  const result: NonNullable<SessionSettings["delegation"]> = {
+    type: "client",
+  };
+  const timeout = value.timeoutMs;
+  if (timeout !== undefined) {
+    if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 300000)
+      throw new RimeInputError(
+        "Delegation timeoutMs must be an integer from 1000 to 300000",
+      );
+    result.client = { timeout_ms: timeout };
+  }
+  if (value.filler !== undefined)
+    result.filler = delegationFiller(value.filler);
+  return result;
 }
 
 export function toolSettings(

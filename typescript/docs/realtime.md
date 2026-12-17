@@ -163,6 +163,7 @@ Use `session.setResponseMetadata` to replace reply labels.
 | --- | --- | --- |
 | `endpoint` | No | Defaults to `wss://prism.api.rime.ai/v1/realtime`. Overrides must be full URLs; plain `ws://` is allowed only for localhost. |
 | `voice` | If the server has no default voice | Omitted or `null` uses the server default. Supplied strings must be nonblank. |
+| `language` | No | Omitted or `null` speaks English. The language Prism speaks and hears, fixed for the session; see [Choose a language](#choose-a-language). Supplied strings must be nonblank. |
 | `instructions` | No | Omitted or `null` uses server defaults. Supplied strings must be nonblank. |
 | `tools` | No | `[]`. Each tool requires `name` and a JSON Schema `parameters` object. `description` defaults to `""`. |
 | `contextTerms` | No | Omitted sends none. Words speech-to-text favors; see [Context terms and custom lexicon](#context-terms-and-custom-lexicon). |
@@ -172,6 +173,7 @@ Use `session.setResponseMetadata` to replace reply labels.
 | `interruptOnSpeech` | No | `true`. Requests interruption when the server confirms user speech. |
 | `turnDetection` | No | Omitted settings use the server's turn timing defaults. |
 | `clientEndsTurns` | No | `false`. `true` makes your application start and end each user turn; see [Client-ended turns](#client-ended-turns). |
+| `delegation` | No | Omitted sends none. Lets the model ask your expert; see [Client delegation](#client-delegation). |
 | `audioFormat` | No | `"pcm16"`. `"mulaw"` sends and receives 8 kHz mono G.711 mu-law; see [Mu-law audio](#mu-law-audio). Fixed for the session. |
 | `timeouts` | No | `{ connectS: 10, readyS: 30, requestS: 10 }`. Each field is optional. Units are seconds. |
 | `model` | No | `"prism"`, the only accepted value. |
@@ -186,7 +188,7 @@ Credentials come from `new Rime({ apiKey: "..." })` or `RIME_API_KEY`. Prism use
 voice, and timeout settings do not apply to Realtime.
 
 After connection, `session.info` contains `sessionId`, `requestId`, `model`,
-`voice`, `interruptOnSpeech`, `turnDetection`, `responseMetadata`,
+`voice`, `language`, `interruptOnSpeech`, `turnDetection`, `responseMetadata`,
 `inputAudioFormat`, `outputAudioFormat`, `toolResultTimeoutS`, and
 `toolContinuationTimeoutS`. `requestId` is the id
 Prism's logs use; include it when you report a problem. It is `null` on servers
@@ -199,6 +201,30 @@ field; it does not prove that no deadline exists.
 Close the session in `finally` with `await session.close()`. Closing the parent
 client closes all its TTS and Realtime operations. Both objects also support
 `Symbol.asyncDispose`. Repeated close calls are safe.
+
+## Choose a language
+
+`language` sets the language Prism speaks and expects to hear. Prism speaks
+three:
+
+| `language` | Language | Default voice |
+| --- | --- | --- |
+| `"en"` (default) | English | `aurora` |
+| `"es"` | Spanish | `rosalie` |
+| `"de"` | German | `lina` |
+
+```ts
+const session = await client.realtime.connect({ language: "es" });
+console.log(session.info.language); // "es"
+```
+
+Prism takes other forms of these tags, such as `"es-MX"`, and
+`session.info.language` reports the language it chose. Without `voice`, the
+session uses that language's default voice. The language is fixed once the
+session starts, so `update` has no `language` option; open a new session to
+change it. Prism refuses a language it does not speak with `RimeRealtimeError`
+code `invalid_language`. Older Prism releases refuse `language` with
+`invalid_client_event`, and leave `session.info.language` as `null`.
 
 ## Optional turn timing
 
@@ -295,9 +321,9 @@ await session.continueReply(parent);
 
 `RealtimeUpdateOptions` has optional `instructions`, `tools`, `contextTerms`,
 `customLexicon`, `bargeInOpener`, `emptyReply`, `voice`, `interruptOnSpeech`,
-`silencePrompts`, and `signal` fields. Omitted fields and `undefined` keep their
-values. `null` is not accepted; pass `silencePrompts: "off"` to turn the silence
-prompts off.
+`silencePrompts`, `delegation`, and `signal` fields. Omitted fields and
+`undefined` keep their values. `null` is not accepted; pass
+`silencePrompts: "off"` to turn the silence prompts off.
 
 Omitted fields keep their values. A supplied tool list replaces the complete
 list. Empty instructions clear the prompt; an empty tool list removes all tools.
@@ -402,6 +428,7 @@ Every method returns a promise. Arguments without `?` are required.
 | `createItem(item, options?)` | Adds a message, past tool call, or tool result without a reply; returns `ItemRef` after acknowledgment. Options can include `previousItemId`. |
 | `deleteItem(itemId, options?)` | Hides an item from later replies and waits for acknowledgment. |
 | `submitToolResult(call, output, options?)` | Records a string result and waits for acknowledgment. |
+| `answerDelegation(delegation, output, options?)` | Sends your expert's advice for a delegated call and waits for acknowledgment. |
 | `continueReply(parent, options?)` | Waits for parent completion and all tool result acknowledgments, then returns a new `ResponseRef`. |
 | `cancel(response, options?)` | Requests generation cancellation and waits for a terminal response or refusal. |
 | `clearAudio(options?)` | Clears buffered input and resets audio conversion after acknowledgment. |
@@ -541,6 +568,64 @@ can still be recorded. Use `requestReply({ toolCall: call })` to ask the assista
 to report a recorded result. Repeating the same result is safe within the live
 session; changing it is rejected. Do not rerun a tool because delivery failed.
 
+## Client delegation
+
+Available in the next SDK release. Prism `20261216` is the first release that
+takes it; older releases refuse the setting, so the SDK sends it only when you
+set it.
+
+With client delegation, Prism offers the model a tool of its own,
+`call_expert`, for requests that need more than it knows. Your code asks your
+expert, such as a stronger model or your own agent, and sends back its advice.
+Prism keeps the call and its result itself: you send no continuation, and
+Prism tells the caller the advice in a reply of its own.
+
+```ts
+import type { DelegationRef } from "@rimelabs/sdk";
+
+const session = await client.realtime.connect({
+  delegation: { type: "client", timeoutMs: 60_000 },
+});
+
+async function answer(delegation: DelegationRef) {
+  const advice = await askMyExpert(await session.getHistory()); // your expert
+  await session.answerDelegation(delegation, JSON.stringify({ answer: advice }));
+}
+
+for await (const { payload } of session.events) {
+  if (payload.kind === "delegation.started")
+    answer(payload.delegation).catch(console.error); // not awaited
+  else if (payload.kind === "delegation.ended")
+    console.log(payload.status, payload.answer);
+}
+```
+
+1. Turn it on with `delegation: { type: "client" }` when you connect; `type`
+   is optional and defaults to `"client"`. Only the first update can turn it
+   on; `session.update({ delegation })` later changes the timeout and filler
+   for later calls.
+2. Each call arrives as `delegation.started`. The call carries no question:
+   give your expert the conversation, from `getHistory()` or your own
+   transcript. `expert` names the expert the model chose, or is `null`. Don't
+   await the expert in the event loop, so the event consumer keeps reading.
+3. Answer with `answerDelegation(delegation, output)`. `output` is the advice
+   as text, `{"answer": "..."}`, or `{"status": "failed"}` when the expert has
+   none. The same answer again sends nothing; a different one rejects with
+   `RimeInputError`.
+4. `delegation.ended` says how it ended: `completed` with the `answer`,
+   `failed`, or `cancelled` when you deleted the call while it waited. A
+   status this SDK does not know reads as `unknown`.
+
+Prism waits `timeoutMs` for each answer, 120,000 ms by default, from 1,000 to
+300,000. After it the delegation ends `failed`, no reply reports it, and Prism
+refuses later advice with `RimeRealtimeError` code `conflict`.
+`filler` sets what the caller hears when a reply calls `call_expert` before
+saying anything: `{ type: "default" }`, the model's trained line such as "Let
+me check on that."; `{ type: "text", text }` with your line, under the tool
+filler's text rule; or `{ type: "none" }`. `session.info.delegation` shows the
+settings Prism confirmed, with `type` always set so you can switch on it, or
+`null` when the session does not delegate.
+
 ## Read events and references
 
 Use `for await (const event of session.events)`. Each `SessionEvent` has
@@ -562,6 +647,8 @@ are exported from `@rimelabs/sdk`.
 | `text.delta`, `text.done` | `output` and `delta` or `text` |
 | `audio.delta`, `audio.done` | `output`; a delta also has `audio.data` and a complete `audio.format` |
 | `tool.call` | `call`, `itemId`, `name`, parsed `arguments` |
+| `delegation.started` | `delegation`, `response`, nullable `expert` |
+| `delegation.ended` | `delegation`, `status`, nullable `answer` |
 | `response.ended` | `response`, `status`, nullable `reason` and `usage` |
 | `response.abandoned` | `response`; the SDK requests cancellation after the requesting caller aborted. |
 | `error` | `error`, a `RealtimeFault` |
@@ -585,6 +672,7 @@ References come from the SDK. Pass them back to identify the object you mean.
 | `ResponseRef` | `sessionId`, `responseId` |
 | `ItemRef` | `sessionId`, `itemId` |
 | `ToolCallRef` | `sessionId`, `responseId`, `callId` |
+| `DelegationRef` | `sessionId`, `delegationId` |
 | `OutputRef` | `response`, `itemId`, `outputIndex`, `contentIndex` |
 
 Every reference belongs to one session. The session retains up to 128 ordinary
@@ -639,12 +727,16 @@ actual state, including output latency and queued audio.
 
 | Report object | Required fields | Optional fields |
 | --- | --- | --- |
-| Interrupted | `kind: "interrupted"`, `output`, `audioEndMs` | None |
+| Interrupted | `kind: "interrupted"`, `output`, `audioEndMs` | `audioTranscript` |
 | Finished | `kind: "finished"`, `response` | `playedMs`, `audibleTailMs`; both default to `null` |
 
 Pass the object to `await session.reportPlayback(report)`. Interruption records
 the point where caller speech stopped an assistant message. `audioEndMs` must
-be an integer from 0 through 4,294,967,295. Finished playback means all queued
+be an integer from 0 through 4,294,967,295. `audioTranscript` holds the words
+the caller heard, if your player knows them; send only words that have played.
+Prism keeps them, trimmed, as the reply's text, and ignores them when blank or
+when `audioEndMs` is 0. Older Prism releases refuse a report that carries the
+field. Finished playback means all queued
 audio has played or has permanently stopped. Optional durations must be finite,
 nonnegative milliseconds. The SDK waits for generation completion and supplies
 the server's drain token.
@@ -833,8 +925,9 @@ it to `onEvent`. Playback reporting does not wait for event consumption.
 Use `itemId`, `contentIndex`, and `audioEndMs` to identify the reported audio.
 `keptText` is the text retained in server history. An empty string means no words
 remain. `null` means unavailable, including older servers and replies still being
-generated. The event does not promise a later text update. Replies with tool calls
-retain all words, so this field can differ from the words heard during playback.
+generated. The event does not promise a later text update. Without
+`audioTranscript`, replies with tool calls retain all words, so this field can
+differ from the words heard during playback.
 
 ```typescript
 function onEvent(event: SessionEvent) {

@@ -24,12 +24,19 @@ type realtimePeer struct {
 	// Settings from automatically acknowledged initialization and label updates.
 	// Other session updates go to requests for manual acknowledgment.
 	updates chan rtObject
-	// Refuse automatically handled updates with invalid_session.
-	refuse atomic.Bool
+	// The error code that refuses automatically handled updates; nil acknowledges them.
+	refusal atomic.Pointer[string]
 	// Pass requests after the first update that violate the schema to the
 	// test, which answers them as Prism would, instead of failing it.
 	passInvalid atomic.Bool
+	// serve, when set, answers the requests a Prism feature handles before the
+	// handling above applies; it returns false for the rest.
+	serve rtServe
 }
+
+// rtServe answers one request, sending events with send, and reports whether
+// it handled the request.
+type rtServe func(request rtObject, send func(rtObject) error) bool
 
 func newRealtimePeer(t *testing.T) *realtimePeer { return newRealtimePeerWithPause(t, false) }
 func newRealtimePeerWithPause(t *testing.T, pause bool) *realtimePeer {
@@ -39,6 +46,12 @@ func newRealtimePeerWithSession(t *testing.T, pause bool, initial rtObject) *rea
 	return newRealtimePeerWithViews(t, pause, rtObject{"id": "session-1"}, initial)
 }
 func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObject) *realtimePeer {
+	return newRealtimePeerServing(t, pause, created, initial, nil)
+}
+
+// newRealtimePeerServing lets serve answer requests a Prism feature handles,
+// such as its updates, and handles the rest as newRealtimePeerWithViews does.
+func newRealtimePeerServing(t *testing.T, pause bool, created, initial rtObject, serve rtServe) *realtimePeer {
 	if initial == nil {
 		initial = rtObject{"id": "session-1", "voice": "test"}
 	}
@@ -46,7 +59,7 @@ func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObjec
 		t.Fatal(err)
 	}
 	resume := make(chan struct{})
-	p := &realtimePeer{t: t, conn: make(chan *websocket.Conn, 1), requests: make(chan rtObject, 512), updates: make(chan rtObject, 16)}
+	p := &realtimePeer{t: t, conn: make(chan *websocket.Conn, 1), requests: make(chan rtObject, 512), updates: make(chan rtObject, 16), serve: serve}
 	p.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test" {
 			t.Error("missing bearer credentials")
@@ -81,6 +94,9 @@ func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObjec
 				t.Errorf("request %v violates Prism schema: %v", v["type"], err)
 				return
 			}
+			if p.serve != nil && p.serve(v, send) {
+				continue
+			}
 			settings, _ := v["session"].(map[string]any)
 			_, labelsUpdate := settings["prism_response_metadata"]
 			if v["type"] == "session.update" && (!initialized || labelsUpdate) {
@@ -97,8 +113,8 @@ func newRealtimePeerWithViews(t *testing.T, pause bool, created, initial rtObjec
 				case p.updates <- settings:
 				default:
 				}
-				if p.refuse.Load() {
-					_ = send(rtObject{"type": "error", "error": rtObject{"code": "invalid_session", "scope": "event", "owner": rtObject{"event_id": v["event_id"]}}})
+				if code := p.refusal.Load(); code != nil {
+					_ = send(rtObject{"type": "error", "error": rtObject{"code": *code, "scope": "event", "owner": rtObject{"event_id": v["event_id"]}}})
 					continue
 				}
 				_ = send(rtObject{"type": "session.updated", "prism_request_event_id": v["event_id"], "session": session})
@@ -130,6 +146,16 @@ func (p *realtimePeer) setupWith(t *testing.T, o RealtimeConnectOptions) (*Clien
 	return p.setupWithTransport(t, o, nil)
 }
 func (p *realtimePeer) setupWithTransport(t *testing.T, o RealtimeConnectOptions, transport http.RoundTripper) (*Client, *RealtimeSession) {
+	c, s, e := p.connect(t, o, transport)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return c, s
+}
+
+// connect opens a session to the peer and returns Connect's error, such as a
+// refusal of the first update.
+func (p *realtimePeer) connect(t *testing.T, o RealtimeConnectOptions, transport http.RoundTripper) (*Client, *RealtimeSession, error) {
 	c, e := NewClient(Config{APIKey: "test", Timeout: time.Nanosecond})
 	if e != nil {
 		t.Fatal(e)
@@ -148,10 +174,10 @@ func (p *realtimePeer) setupWithTransport(t *testing.T, o RealtimeConnectOptions
 	}
 	s, e := c.Realtime.Connect(context.Background(), o)
 	if e != nil {
-		t.Fatal(e)
+		return c, nil, e
 	}
 	p.socket = <-p.conn
-	return c, s
+	return c, s, nil
 }
 func (p *realtimePeer) send(v rtObject) {
 	p.t.Helper()

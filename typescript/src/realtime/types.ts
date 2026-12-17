@@ -63,6 +63,25 @@ export interface ToolDefinition {
   readonly description?: string;
   readonly prismFiller?: PrismFiller;
 }
+/** What Prism says when a reply calls `call_expert` before saying anything.
+ * `default` says the model's trained line in the session's language, such as
+ * "Let me check on that."; `text` says your line, under `PrismFiller`'s text
+ * rule; `none` says nothing. */
+export type DelegationFiller =
+  | { readonly type: "default"; readonly text?: never }
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "none"; readonly text?: never };
+/** Client delegation: Prism offers the model `call_expert`, and your code
+ * answers. Each call arrives as `delegation.started`; send your expert's advice
+ * with `session.answerDelegation` within `timeoutMs`. Omitted fields keep their
+ * values: on the first update, Prism's 120000 ms and the `default` filler. */
+export interface ClientDelegation {
+  /** The kind of delegation. Optional here: omitted means `client`. */
+  readonly type?: "client";
+  /** How long Prism waits for each answer: an integer from 1000 to 300000 ms. */
+  readonly timeoutMs?: number;
+  readonly filler?: DelegationFiller;
+}
 /** History policy when the context fills. The server uses auto when omitted. */
 export type Truncation =
   "auto" | "disabled" | { readonly retentionRatio: number };
@@ -171,6 +190,10 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
   readonly endpoint?: string;
   readonly model?: "prism";
   readonly voice?: string | null;
+  /** The language Prism speaks and expects to hear, as a BCP 47 tag such as
+   * `"es"`. Omitted or `null` uses Prism's default, English. It cannot change
+   * later in the session. Older Prism releases refuse it. */
+  readonly language?: string | null;
   readonly instructions?: string | null;
   readonly tools?: readonly ToolDefinition[];
   /** Words and phrases speech-to-text favors in the caller's turns, such as
@@ -211,6 +234,9 @@ export interface RealtimeConnectOptions extends RealtimeOperationOptions {
    * `{ step: "3" }`; change them with `session.setResponseMetadata`. Prism
    * refuses keys starting with `prism_`. Omitted or `null` sets none. */
   readonly responseMetadata?: Labels | null;
+  /** Turn on client delegation; only this first update can. Omitted sends
+   * none, since older Prism releases refuse it. */
+  readonly delegation?: ClientDelegation;
 }
 /** Omitted fields keep their values. Empty instructions, tools, context terms
  * or custom lexicon clear them; a supplied list replaces the whole list. */
@@ -232,6 +258,10 @@ export interface RealtimeUpdateOptions extends RealtimeOperationOptions {
   readonly emptyReply?: AddedLineSetting;
   readonly voice?: string;
   readonly interruptOnSpeech?: boolean;
+  /** Change the timeout and filler of later delegated calls. Prism refuses it
+   * with `session_setting_fixed` when the session was opened without
+   * delegation. */
+  readonly delegation?: ClientDelegation;
 }
 export interface ReplyRequestOptions extends RealtimeOperationOptions {
   /** Labels for this reply. Request labels override matching session labels. */
@@ -288,6 +318,11 @@ export interface ItemRef {
 export interface ToolCallRef extends ResponseRef {
   readonly callId: string;
 }
+/** A call to `call_expert` that Prism handed to your code. */
+export interface DelegationRef {
+  readonly sessionId: string;
+  readonly delegationId: string;
+}
 export interface OutputRef {
   readonly response: ResponseRef;
   readonly itemId: string;
@@ -336,6 +371,21 @@ export interface SessionInfo {
   readonly greeting?: Greeting;
   /** Absent when the session has none or the server does not publish them. */
   readonly silencePrompts?: SilencePrompts;
+  /** The language replies are spoken in, as Prism resolved the session's tag
+   * (`"es-MX"` is `"es"`). Null when the server does not publish it. It does
+   * not change during the session. Optional on caller-created values for
+   * compatibility. */
+  readonly language?: string | null;
+  /** How the session delegates, with its `type`, and Prism's timeout and
+   * filler, filled in; `filler` is absent when Prism names one this SDK does
+   * not know. Null when the session does not delegate. Optional on
+   * caller-created values for compatibility. */
+  readonly delegation?:
+    | (ClientDelegation & {
+        readonly type: "client";
+        readonly timeoutMs: number;
+      })
+    | null;
   readonly model: "prism";
   readonly voice: string;
   readonly interruptOnSpeech: boolean;
@@ -580,7 +630,7 @@ export type ResponseEvent =
   | ToolCall
   | ResponseEnded;
 /** A playback report was recorded. Retained history text can differ from audible
- * text: replies with tool calls retain all words. */
+ * text: without a reported transcript, replies with tool calls retain all words. */
 export interface ItemTruncated {
   readonly kind: "item.truncated";
   readonly itemId: string;
@@ -589,6 +639,30 @@ export interface ItemTruncated {
   /** Null when unavailable, including during generation; empty if no words remain. */
   readonly keptText: string | null;
 }
+/** The model called `call_expert`. Ask your expert and answer the delegation.
+ * The call is in no reply's output and opens no tool round. Prism says the
+ * advice itself once it arrives. */
+export interface DelegationStarted {
+  readonly kind: "delegation.started";
+  readonly delegation: DelegationRef;
+  /** The reply that made the call. */
+  readonly response: ResponseRef;
+  /** The expert the model named; null when it named none. */
+  readonly expert: string | null;
+}
+/** How a delegation ended. `failed`: the expert had no advice, or none came
+ * within the timeout; Prism then refuses later advice with `conflict`.
+ * `cancelled`: you deleted the call while it waited; stop asking your expert,
+ * as Prism refuses later advice with `conflict`.
+ * `unknown`: a status this SDK does not know. */
+export interface DelegationEnded {
+  readonly kind: "delegation.ended";
+  readonly delegation: DelegationRef;
+  readonly status: "completed" | "failed" | "cancelled" | "unknown";
+  /** The advice Prism took; null unless `completed`. */
+  readonly answer: string | null;
+}
+export type DelegationEvent = DelegationStarted | DelegationEnded;
 export interface SessionEvent<Fault extends RealtimeFault = RealtimeFault> {
   /** Server send time in Unix milliseconds. Absent for old or synthetic events. */
   readonly serverTimeMs?: number;
@@ -596,12 +670,20 @@ export interface SessionEvent<Fault extends RealtimeFault = RealtimeFault> {
   readonly eventId: string;
   readonly requestId: string | null;
   readonly payload:
-    InputEvent<Fault> | ResponseEvent | ItemTruncated | FaultEvent<Fault>;
+    | InputEvent<Fault>
+    | ResponseEvent
+    | ItemTruncated
+    | FaultEvent<Fault>
+    | DelegationEvent;
 }
 export interface PlaybackInterrupted {
   readonly kind: "interrupted";
   readonly output: OutputRef;
   readonly audioEndMs: number;
+  /** The words the caller heard; send only words that have played. Prism
+   * keeps them, trimmed, as the reply's text, and ignores them when blank or
+   * when `audioEndMs` is 0. */
+  readonly audioTranscript?: string;
 }
 export interface PlaybackFinished {
   readonly kind: "finished";

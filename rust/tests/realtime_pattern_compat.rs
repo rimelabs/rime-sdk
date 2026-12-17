@@ -30,6 +30,15 @@ fn match_with_rest_patterns(event: &RealtimeEvent) -> usize {
             end_reason.as_ref().map_or(0, String::len)
                 + end_of_turn_min_silence_ms.map_or(0, |ms| ms as usize)
         }
+        RealtimeEvent::DelegationStarted {
+            delegation, expert, ..
+        } => delegation.delegation_id().len() + expert.as_ref().map_or(0, String::len),
+        RealtimeEvent::DelegationEnded {
+            delegation,
+            status,
+            answer,
+            ..
+        } => delegation.session_id().len() + status.len() + answer.as_ref().map_or(0, String::len),
         _ => 0,
     }
 }
@@ -131,6 +140,15 @@ fn applications_can_build_events_for_tests() {
     let mut info = SessionInfo::new("session");
     info.voice = "aurora".into();
     assert_eq!((info.model, info.interrupt_on_speech), ("prism", true));
+    assert_eq!(info.delegation, None);
+    info.delegation = Some(rimelabs_sdk::ClientDelegation::default().into());
+    info.delegation = Some(rimelabs_sdk::Delegation::Client(
+        rimelabs_sdk::ClientDelegation::default().with_timeout_ms(120_000),
+    ));
+    assert!(matches!(
+        info.delegation,
+        Some(rimelabs_sdk::Delegation::Client(ref settings)) if settings.timeout_ms == Some(120_000)
+    ));
 
     let request = ReviewRequest::new("review", "reply", "item", 0, "Hello.");
     assert_eq!(request.text, "Hello.");

@@ -62,6 +62,8 @@ def test_shared_protocol_decoding(case):
             assert result.payload.session.context_terms == (
                 None if expected is None else tuple(expected)
             )
+        if "expected_language" in case:
+            assert result.payload.session.language == case["expected_language"]
         if "expected_custom_lexicon" in case:
             expected = case["expected_custom_lexicon"]
             assert result.payload.session.custom_lexicon == (
@@ -72,6 +74,28 @@ def test_shared_protocol_decoding(case):
                 line = case[f"expected_{name}"]
                 expected = "unknown" if line == {"type": "unknown"} else r.AddedLineSetting(**line)
                 assert getattr(result.payload.session, name) == expected
+        if "expected_delegation_settings" in case:
+            expected = case["expected_delegation_settings"]
+            assert result.payload.session.delegation == (
+                None
+                if expected is None
+                else r.ClientDelegation(
+                    timeout_ms=expected["client"]["timeout_ms"],
+                    filler=r.DelegationFiller(**expected["filler"]),
+                )
+            )
+        if "expected_delegation" in case:
+            expected = case["expected_delegation"]
+            assert result.payload.delegation == r.DelegationRef(
+                session_id="session-1", delegation_id=expected["delegation_id"]
+            )
+            if isinstance(result.payload, r.DelegationStarted):
+                assert result.payload.response.response_id == expected["response_id"]
+                assert result.payload.expert == expected["expert"]
+            else:
+                assert isinstance(result.payload, r.DelegationEnded)
+                assert result.payload.status == expected["status"]
+                assert result.payload.answer == expected["answer"]
         for name in ("input_audio_format", "output_audio_format"):
             if f"expected_{name}" in case:
                 assert getattr(result.payload.session, name) == case[f"expected_{name}"]

@@ -36,7 +36,9 @@ from ._settings import (
     audio_format_setting,
     context_terms_setting,
     custom_lexicon_setting,
+    delegation_settings,
     greeting_setting,
+    nonblank_setting,
     reasoning_settings,
     review_settings,
     silence_prompts_setting,
@@ -46,6 +48,7 @@ from ._settings import (
 )
 from ._types import (
     AddedLineSetting,
+    ClientDelegation,
     Greeting,
     JsonValue,
     Labels,
@@ -185,6 +188,7 @@ class Realtime:
         endpoint: str | None = None,
         model: Literal["prism"] = "prism",
         voice: str | None = None,
+        language: str | None = None,
         instructions: str | None = None,
         tools: Sequence[ToolDefinition] = (),
         context_terms: Sequence[str] | None = None,
@@ -204,18 +208,28 @@ class Realtime:
         truncation: Truncation | None = None,
         greeting: Greeting | None = None,
         silence_prompts: SilencePrompts | None = None,
+        delegation: ClientDelegation | None = None,
     ) -> AsyncIterator[RealtimeSession]:
         """Open and initialize a session on the public Prism endpoint.
 
         Override endpoint with a full /v1/realtime WebSocket URL for another deployment.
         Omitted turn timing settings use the server defaults. Omitted context terms,
-        custom lexicon, greeting, and silence prompts stay out of the request, since
-        older Prism releases refuse them.
+        custom lexicon, greeting, silence prompts, and delegation stay out of the request,
+        since older Prism releases refuse them.
+
+        With delegation, Prism offers the model call_expert and hands each call to
+        your code as DelegationStarted; answer it with answer_delegation. Only this
+        first update can turn delegation on.
 
         With client_ends_turns, Prism detects no turns: the session starts and ends
         each one with start_turn and end_turn, and asks for replies with reply_to_turns.
         Turn settings and interrupt_on_speech=False do not apply then. This cannot change
         later in the session.
+
+        language is the BCP 47 tag of the language Prism speaks and expects to hear, for example
+        "es". Omitted, Prism uses its default, English. It cannot change later in the session.
+        Prism refuses a language it does not speak with invalid_language; older Prism releases
+        refuse the setting with invalid_client_event.
 
         Credentials use Authorization: Bearer with the Rime API key. The endpoint
         must support this handshake. Use ws:// only for a local development server.
@@ -278,6 +292,8 @@ class Realtime:
             settings["speed"] = speed_setting(speed)
         if reasoning_effort is not None:
             settings["reasoning"] = reasoning_settings(reasoning_effort)
+        if delegation is not None:
+            settings["delegation"] = delegation_settings(delegation)
         if review is not None:
             if not isinstance(review, Review):
                 raise RimeInputError("review must be a Review value")
@@ -304,14 +320,12 @@ class Realtime:
             or not all(" " <= character <= "~" for character in request_id)
         ):
             raise RimeInputError("request_id must be nonblank printable ASCII")
-        for name, value in (("voice", voice), ("instructions", instructions)):
-            if value is not None:
-                if not isinstance(value, str) or not value.strip():
-                    raise RimeInputError(f"{name} must be nonblank")
-                if name == "voice":
-                    settings["voice"] = value
-                else:
-                    settings["instructions"] = value
+        if voice is not None:
+            settings["voice"] = nonblank_setting("voice", voice)
+        if language is not None:
+            settings["language"] = nonblank_setting("language", language)
+        if instructions is not None:
+            settings["instructions"] = nonblank_setting("instructions", instructions)
 
         headers = self._client._credentials.realtime_headers()
         if request_id is not None:

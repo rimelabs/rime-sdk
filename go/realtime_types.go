@@ -183,6 +183,35 @@ type SilencePromptsOff struct{}
 func (SilencePrompts) silencePromptsUpdate()    {}
 func (SilencePromptsOff) silencePromptsUpdate() {}
 
+// DelegationFiller is what Prism says when a reply calls call_expert before
+// saying anything. Type is "default", the model's trained line in the session's
+// language such as "Let me check on that."; "text", which says Text under
+// PrismFiller's text rule; or "none", which says nothing. Text is only for "text".
+type DelegationFiller struct {
+	Type string
+	Text string
+}
+
+// Delegation is how a session hands the model's call_expert calls to an expert.
+// Set it to a *ClientDelegation; read it with a type assertion or switch. A nil
+// *ClientDelegation counts as no delegation, as a nil Delegation does.
+type Delegation interface{ isDelegation() }
+
+// ClientDelegation turns on client delegation: Prism offers the model
+// call_expert and hands each call to your code as DelegationStarted. Ask your
+// expert, then send its advice with AnswerDelegation within the timeout.
+// Unset fields keep a setting: on the first update, Prism's 120000 ms and the
+// default filler. Only the first update can turn delegation on.
+type ClientDelegation struct {
+	// TimeoutMS is 1000 through 300000. Zero keeps the current value.
+	TimeoutMS int
+	// Filler is nil to keep the current filler. In SessionInfo, nil means Prism
+	// confirmed a filler this SDK does not know.
+	Filler *DelegationFiller
+}
+
+func (*ClientDelegation) isDelegation() {}
+
 // ToolDefinition describes an application-owned function.
 type ToolDefinition struct {
 	Name, Description string
@@ -217,9 +246,13 @@ type RealtimeConnectOptions struct {
 	// Truncation is nil when omitted or not published by an older server.
 	Truncation                    *Truncation
 	Endpoint, Voice, Instructions string
-	Tools                         []ToolDefinition
-	InterruptOnSpeech             *bool // Nil means true.
-	TurnDetection                 TurnDetection
+	// Language is the BCP 47 tag of the language Prism speaks and expects to
+	// hear, such as "es". Empty sends none, and Prism speaks English. It cannot
+	// change later in the session. Older Prism releases refuse it.
+	Language          string
+	Tools             []ToolDefinition
+	InterruptOnSpeech *bool // Nil means true.
+	TurnDetection     TurnDetection
 	// ClientEndsTurns means Prism detects no turns: the session starts and ends
 	// each one with StartTurn and EndTurn, and asks for replies with ReplyToTurns.
 	// TurnDetection and a false InterruptOnSpeech do not apply then. This cannot
@@ -254,6 +287,9 @@ type RealtimeConnectOptions struct {
 	// releases refuse them. Only the connection sets the greeting.
 	Greeting       *Greeting
 	SilencePrompts *SilencePrompts
+	// Delegation turns on delegation, such as &ClientDelegation{}. Nil sends
+	// none, since older Prism releases refuse it.
+	Delegation Delegation
 	// AudioFormat is the audio SendAudio takes and AudioDelta holds, fixed for
 	// the session. Zero means RealtimeAudioPCM16. RealtimeAudioMulaw needs a
 	// Prism release with mu-law; older releases refuse it.
@@ -307,6 +343,12 @@ type ToolCallRef struct {
 
 func (r ToolCallRef) CallID() string { return r.callID }
 
+// DelegationRef identifies a call to call_expert that Prism handed to your code.
+type DelegationRef struct{ sessionID, delegationID string }
+
+func (r DelegationRef) SessionID() string    { return r.sessionID }
+func (r DelegationRef) DelegationID() string { return r.delegationID }
+
 // OutputRef identifies an assistant message's audio content.
 type OutputRef struct {
 	response                  ResponseRef
@@ -342,6 +384,9 @@ type RealtimeUpdateOptions struct {
 	// SilencePrompts replaces the silence prompts, or turns them off with
 	// SilencePromptsOff{}; nil keeps them.
 	SilencePrompts SilencePromptsUpdate
+	// Delegation changes the settings of later delegated calls. Prism refuses it
+	// with session_setting_fixed when the session was opened without delegation.
+	Delegation Delegation
 }
 
 // SessionInfo contains the settings returned by Prism. Nil fields were not published.
@@ -387,6 +432,14 @@ type SessionInfo struct {
 	// server does not publish them. Prism fills in Interruptible and Then.
 	Greeting       *Greeting
 	SilencePrompts *SilencePrompts
+	// Language is the language replies are spoken in, as Prism resolved the
+	// session's tag ("es-MX" is "es"); nil when the server does not publish it.
+	// It does not change during the session.
+	Language *string
+	// Delegation is how the session delegates, with Prism's defaults filled in:
+	// a *ClientDelegation, or nil when it does not delegate or delegates in a way
+	// this SDK does not know.
+	Delegation Delegation
 	// InputAudioFormat and OutputAudioFormat are the formats Prism confirmed.
 	// A server that does not publish one uses PCM16, so it reads as
 	// RealtimeAudioPCM16 then.
@@ -535,8 +588,32 @@ type ResponseEnded struct {
 }
 type FaultEvent struct{ Fault *RealtimeFault }
 
+// DelegationStarted means the model called call_expert. Ask your expert and
+// answer with AnswerDelegation. The call is in no reply's output and opens no
+// tool round; Prism says the advice itself once it arrives.
+type DelegationStarted struct {
+	Delegation DelegationRef
+	Response   ResponseRef
+	// Expert names the expert the model chose; empty when it named none.
+	Expert string
+}
+
+// DelegationEnded says how a delegation ended. Status is completed, failed,
+// cancelled, or unknown for a status this SDK does not know. A delegation fails
+// when the expert had no advice or none came within the timeout; Prism then
+// refuses later advice with conflict. It is cancelled when you deleted the call
+// while it waited: stop asking your expert, as Prism refuses later advice with
+// conflict.
+type DelegationEnded struct {
+	Delegation DelegationRef
+	Status     string
+	// Answer is the advice; empty unless Status is completed.
+	Answer string
+}
+
 // ItemTruncated records a playback report and the text retained in history.
-// Replies with tool calls retain all words, which can differ from audible text.
+// Without a reported transcript, replies with tool calls retain all words,
+// which can differ from audible text.
 type ItemTruncated struct {
 	ItemID       string
 	ContentIndex uint64
@@ -566,12 +643,18 @@ func (AudioDone) isRealtimeEvent()         {}
 func (ToolCall) isRealtimeEvent()          {}
 func (ResponseEnded) isRealtimeEvent()     {}
 func (FaultEvent) isRealtimeEvent()        {}
+func (DelegationStarted) isRealtimeEvent() {}
+func (DelegationEnded) isRealtimeEvent()   {}
 
 // PlaybackReport reports device measurements, not received audio duration.
 type PlaybackReport interface{ isPlaybackReport() }
 type PlaybackInterrupted struct {
 	Output     OutputRef
 	AudioEndMS uint32
+	// AudioTranscript holds the words the caller heard, nil when unknown. Send
+	// only words that have played. Prism keeps them, trimmed, as the reply's
+	// text, and ignores them when blank or when AudioEndMS is 0.
+	AudioTranscript *string
 }
 type PlaybackFinished struct {
 	Response                ResponseRef

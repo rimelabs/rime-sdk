@@ -137,6 +137,9 @@ type rtCommand struct {
 	digest                        [32]byte
 	// uninterruptible marks a reply request with interruptible false.
 	uninterruptible bool
+	// delegation is the delegation a function_call_output answers; nil when it
+	// answers the tool call in call.
+	delegation *DelegationRef
 }
 type rtResponse struct {
 	holds                      []*ResponseHold
@@ -157,6 +160,7 @@ type rtWorker struct {
 	s                 *RealtimeSession
 	pending           []*rtCommand
 	responses         map[string]*rtResponse
+	delegations       rtDelegations
 	order             []string
 	evicted           []string
 	ready             bool
@@ -279,6 +283,14 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 	v.AcknowledgmentPhrases = slices.Clone(v.AcknowledgmentPhrases)
 	v.ContextTerms = slices.Clone(v.ContextTerms)
 	v.CustomLexicon = slices.Clone(v.CustomLexicon)
+	if d, ok := v.Delegation.(*ClientDelegation); ok && d != nil {
+		delegation := *d
+		if delegation.Filler != nil {
+			filler := *delegation.Filler
+			delegation.Filler = &filler
+		}
+		v.Delegation = &delegation
+	}
 	if v.Truncation != nil {
 		t := *v.Truncation
 		v.Truncation = &t
@@ -306,6 +318,10 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 	if v.RequestID != nil {
 		x := *v.RequestID
 		v.RequestID = &x
+	}
+	if v.Language != nil {
+		x := *v.Language
+		v.Language = &x
 	}
 	v.ResponseMetadata = maps.Clone(v.ResponseMetadata)
 	return v
@@ -527,8 +543,29 @@ func (s *RealtimeSession) ContinueReplyWithOptions(ctx context.Context, parent R
 	return r.ref, e
 }
 func (s *RealtimeSession) SubmitToolResult(ctx context.Context, call ToolCallRef, output string) error {
-	_, e := s.invoke(ctx, &rtCommand{kind: "tool", call: call, ref: call.ResponseRef, digest: sha256.Sum256([]byte(output)), body: rtObject{"item": rtObject{"type": "function_call_output", "call_id": call.callID, "output": output}}})
+	c := rtCallOutput(call.callID, output)
+	c.call, c.ref = call, call.ResponseRef
+	_, e := s.invoke(ctx, c)
 	return e
+}
+
+// AnswerDelegation sends your expert's advice for a delegation and returns once
+// Prism takes it. output is the advice as text, {"answer": "..."}, or
+// {"status": "failed"} when the expert has none; it goes as the call's tool
+// result. The same answer again sends nothing; a different one returns ErrInput.
+// Prism refuses advice after the delegation timed out with a *RealtimeFault
+// whose code is conflict.
+func (s *RealtimeSession) AnswerDelegation(ctx context.Context, ref DelegationRef, output string) error {
+	c := rtCallOutput(ref.delegationID, output)
+	c.delegation = &ref
+	_, e := s.invoke(ctx, c)
+	return e
+}
+
+// rtCallOutput is the request that sends a call's result, as tool results and
+// delegation answers both go: one result per call, acknowledged by call_id.
+func rtCallOutput(callID, output string) *rtCommand {
+	return &rtCommand{kind: "tool", target: callID, digest: sha256.Sum256([]byte(output)), body: rtObject{"item": rtObject{"type": "function_call_output", "call_id": callID, "output": output}}}
 }
 func (s *RealtimeSession) Cancel(ctx context.Context, ref ResponseRef) error {
 	_, e := s.invoke(ctx, &rtCommand{kind: "cancel", ref: ref, body: rtObject{"response_id": ref.responseID}})
@@ -631,7 +668,11 @@ func (s *RealtimeSession) ReportPlayback(ctx context.Context, report PlaybackRep
 	var c *rtCommand
 	switch r := report.(type) {
 	case PlaybackInterrupted:
-		c = &rtCommand{kind: "truncate", ref: r.Output.response, output: r.Output, body: rtObject{"item_id": r.Output.itemID, "content_index": r.Output.contentIndex, "audio_end_ms": r.AudioEndMS}}
+		body := rtObject{"item_id": r.Output.itemID, "content_index": r.Output.contentIndex, "audio_end_ms": r.AudioEndMS}
+		if r.AudioTranscript != nil {
+			body["audio_transcript"] = *r.AudioTranscript
+		}
+		c = &rtCommand{kind: "truncate", ref: r.Output.response, output: r.Output, body: body}
 	case PlaybackFinished:
 		for _, p := range []*float64{r.PlayedMS, r.AudibleTailMS} {
 			if p != nil && (math.IsNaN(*p) || math.IsInf(*p, 0) || *p < 0) {
@@ -996,7 +1037,21 @@ func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 		}
 		wire = "response.create"
 		c.expected = "response.started"
-	case "continue", "cancel", "tool", "truncate", "drain":
+	case "tool":
+		recorded, e := w.recordedCallOutput(c)
+		if e != nil {
+			return false, e
+		}
+		if recorded != nil {
+			if *recorded != c.digest {
+				return false, failure(ErrInput, "a recorded tool result cannot change")
+			}
+			w.finish(c, rtResult{})
+			return false, nil
+		}
+		wire = "conversation.item.create"
+		c.expected = "tool.result.created"
+	case "continue", "cancel", "truncate", "drain":
 		r, e := w.response(c.ref)
 		if e != nil {
 			return false, e
@@ -1027,21 +1082,6 @@ func (w *rtWorker) prepare(c *rtCommand) (bool, error) {
 			wire = "response.cancel"
 			c.expected = "response.ended"
 			c.target = c.ref.responseID
-		case "tool":
-			d, ok := r.calls[c.call.callID]
-			if !ok {
-				return false, failure(ErrInput, "unknown tool call")
-			}
-			if d != nil {
-				if *d != c.digest {
-					return false, failure(ErrInput, "a recorded tool result cannot change")
-				}
-				w.finish(c, rtResult{})
-				return false, nil
-			}
-			wire = "conversation.item.create"
-			c.expected = "tool.result.created"
-			c.target = c.call.callID
 		case "truncate":
 			if !r.outputs[c.output] {
 				return false, failure(ErrInput, "unknown output reference")
@@ -1180,10 +1220,11 @@ func (w *rtWorker) complete(c *rtCommand, e *rtWire) error {
 				response.calls[c.target] = &digest
 			}
 		}
+		// Prism takes a function result naming a delegation as its answer.
+		w.delegations.answered(c.target, c.digest)
 	}
 	if c.kind == "tool" {
-		d := c.digest
-		w.responses[c.ref.responseID].calls[c.call.callID] = &d
+		w.recordCallOutput(c)
 	}
 	if c.kind == "clear" {
 		w.converter = nil
@@ -1191,6 +1232,41 @@ func (w *rtWorker) complete(c *rtCommand, e *rtWire) error {
 	w.finish(c, result)
 	return nil
 }
+
+// recordedCallOutput returns the digest of the result Prism already took for the
+// call c answers, nil before one, or ErrInput when c cannot answer it.
+func (w *rtWorker) recordedCallOutput(c *rtCommand) (*[32]byte, error) {
+	if c.delegation != nil {
+		if c.delegation.sessionID != w.sessionID {
+			return nil, failure(ErrInput, "reference belongs to another session")
+		}
+		digest, known := w.delegations.answer(c.delegation.delegationID)
+		if !known {
+			return nil, failure(ErrInput, "unknown or expired delegation reference")
+		}
+		return digest, nil
+	}
+	r, e := w.response(c.ref)
+	if e != nil {
+		return nil, e
+	}
+	digest, known := r.calls[c.call.callID]
+	if !known {
+		return nil, failure(ErrInput, "unknown tool call")
+	}
+	return digest, nil
+}
+
+// recordCallOutput records the result Prism acknowledged for the call c answers.
+func (w *rtWorker) recordCallOutput(c *rtCommand) {
+	if c.delegation != nil {
+		w.delegations.answered(c.target, c.digest)
+		return
+	}
+	digest := c.digest
+	w.responses[c.ref.responseID].calls[c.call.callID] = &digest
+}
+
 func (w *rtWorker) applySessionInfo(c *rtCommand, e *rtWire) {
 	info := e.info
 	info.SessionID = w.sessionID
@@ -1323,6 +1399,12 @@ func (w *rtWorker) dispatch(e *rtWire) error {
 			return err
 		}
 		r.calls[p.Call.callID] = nil
+	case DelegationStarted:
+		if err := w.delegations.start(p.Delegation.delegationID); err != nil {
+			return err
+		}
+	case DelegationEnded:
+		w.delegations.end(p.Delegation.delegationID)
 	case MessageStarted:
 		r := w.responses[p.Output.response.responseID]
 		if r == nil {

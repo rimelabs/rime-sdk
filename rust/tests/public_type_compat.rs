@@ -6,7 +6,8 @@
 //! assignment to public fields, patterns with `..`, and wildcard match arms.
 
 use rimelabs_sdk::realtime::{
-    AddedLineSetting, AudioChunk, HistoryItem, HistoryRole, PrismFiller, RealtimeAudioFormat,
+    AddedLineSetting, AudioChunk, ClientDelegation, Delegation, DelegationFiller, HistoryItem,
+    HistoryRole, OutputRef, PlaybackReport, PrismFiller, RealtimeAudioFormat,
     RealtimeConnectOptions, RealtimeTimeouts, RealtimeUpdateOptions, ReviewDecision,
     ReviewSettings, ReviewTimeout, ToolDefinition, Truncation, TurnDetection, TurnDetectionUpdate,
 };
@@ -76,6 +77,34 @@ fn request_types_build_with_constructors_and_setters() {
         .barge_in_opener(AddedLineSetting::Auto)
         .empty_reply(opener);
     assert_eq!(AddedLineSetting::default(), AddedLineSetting::Auto);
+
+    let mut delegation = ClientDelegation::default()
+        .with_timeout_ms(60_000)
+        .with_filler(DelegationFiller::Text("One moment.".into()));
+    delegation.filler = Some(DelegationFiller::Default);
+    assert_eq!(delegation.timeout_ms, Some(60_000));
+    let _ = RealtimeConnectOptions::default().delegation(delegation.clone());
+    let _ = RealtimeUpdateOptions::default().delegation(delegation.clone());
+    let delegation = Delegation::from(delegation);
+    assert_eq!(describe_delegation(&delegation), Some(60_000));
+    let _ = RealtimeConnectOptions::default().delegation(delegation.clone());
+    let _ = RealtimeUpdateOptions::default().delegation(delegation);
+}
+
+fn describe_delegation(delegation: &Delegation) -> Option<u32> {
+    match delegation {
+        Delegation::Client(settings) => settings.timeout_ms,
+        _ => None,
+    }
+}
+
+fn describe_filler(filler: &DelegationFiller) -> &str {
+    match filler {
+        DelegationFiller::Default => "default",
+        DelegationFiller::Text(line) => line,
+        DelegationFiller::None => "none",
+        _ => "other",
+    }
 }
 
 fn describe_added_line(setting: &AddedLineSetting) -> String {
@@ -85,6 +114,17 @@ fn describe_added_line(setting: &AddedLineSetting) -> String {
         AddedLineSetting::None => "none".into(),
         _ => "other".into(),
     }
+}
+
+// Only Prism events carry an OutputRef, so this checks that the report builds
+// outside the crate without running it.
+fn heard_words_report(output: OutputRef) -> PlaybackReport {
+    PlaybackReport::interrupted(output, 1200).with_audio_transcript("Your payment amount")
+}
+
+#[test]
+fn an_interrupted_report_builds_with_the_words_heard() {
+    let _: fn(OutputRef) -> PlaybackReport = heard_words_report;
 }
 
 fn describe_audio(format: RealtimeAudioFormat, encoding: PcmEncoding) -> String {
@@ -166,4 +206,5 @@ fn results_build_for_tests_and_match_with_rest_patterns() {
         _ => "other",
     };
     assert_eq!((mode, contract), ("written", "revised"));
+    assert_eq!(describe_filler(&DelegationFiller::None), "none");
 }

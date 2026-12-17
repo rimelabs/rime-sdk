@@ -29,6 +29,7 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 		MinSilenceMS      json.RawMessage `json:"expected_min_silence_ms"`
 		ContextTerms      json.RawMessage `json:"expected_context_terms"`
 		CustomLexicon     json.RawMessage `json:"expected_custom_lexicon"`
+		Language          json.RawMessage `json:"expected_language"`
 		InputAudioFormat  *string         `json:"expected_input_audio_format"`
 		OutputAudioFormat *string         `json:"expected_output_audio_format"`
 		Reason            *string         `json:"expected_reason"`
@@ -46,6 +47,15 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 			ItemsLeftOut    uint64  `json:"items_left_out"`
 			FirstKeptItemID *string `json:"first_kept_item_id"`
 		} `json:"expected_truncation"`
+		// DelegationSettings is the session view's delegation as sent, or null.
+		DelegationSettings json.RawMessage `json:"expected_delegation_settings"`
+		Delegation         *struct {
+			DelegationID string  `json:"delegation_id"`
+			ResponseID   string  `json:"response_id"`
+			Expert       *string `json:"expert"`
+			Status       string  `json:"status"`
+			Answer       *string `json:"answer"`
+		} `json:"expected_delegation"`
 	}
 	if err = json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
@@ -94,6 +104,15 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 					t.Fatalf("unexpected context terms: %#v", e.info.ContextTerms)
 				}
 			}
+			if c.Language != nil {
+				var want *string
+				if err := json.Unmarshal(c.Language, &want); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(e.info.Language, want) {
+					t.Fatalf("unexpected language: %#v", e.info.Language)
+				}
+			}
 			if c.CustomLexicon != nil {
 				var want []PronunciationEntry
 				if err := json.Unmarshal(c.CustomLexicon, &want); err != nil {
@@ -108,6 +127,41 @@ func TestRealtimeSharedProtocol(t *testing.T) {
 			}
 			if c.EmptyReply != nil {
 				rtExpectAddedLine(t, "empty reply", c.EmptyReply, e.info.EmptyReply)
+			}
+			if c.DelegationSettings != nil {
+				var view *struct {
+					Client struct {
+						TimeoutMS int `json:"timeout_ms"`
+					} `json:"client"`
+					Filler DelegationFiller `json:"filler"`
+				}
+				if err := json.Unmarshal(c.DelegationSettings, &view); err != nil {
+					t.Fatal(err)
+				}
+				// A view without client delegation reads as no Delegation at all,
+				// not as a nil *ClientDelegation inside one.
+				var want Delegation
+				if view != nil {
+					want = &ClientDelegation{TimeoutMS: view.Client.TimeoutMS, Filler: &view.Filler}
+				}
+				if !reflect.DeepEqual(e.info.Delegation, want) {
+					t.Fatalf("unexpected delegation settings: %#v", e.info.Delegation)
+				}
+			}
+			if want := c.Delegation; want != nil {
+				ref := DelegationRef{"session-1", want.DelegationID}
+				switch p := e.payload.(type) {
+				case DelegationStarted:
+					if p.Delegation != ref || p.Response != (ResponseRef{"session-1", want.ResponseID}) || p.Expert != rtOptional(want.Expert) {
+						t.Fatalf("unexpected delegation start: %#v", p)
+					}
+				case DelegationEnded:
+					if p.Delegation != ref || p.Status != want.Status || p.Answer != rtOptional(want.Answer) {
+						t.Fatalf("unexpected delegation end: %#v", p)
+					}
+				default:
+					t.Fatalf("not a delegation event: %#v", e.payload)
+				}
 			}
 			if c.InputAudioFormat != nil {
 				rtExpectAudioFormat(t, "input", *c.InputAudioFormat, e.info.InputAudioFormat)
@@ -214,6 +268,14 @@ func rtExpectedSilencePrompts(t *testing.T, raw json.RawMessage) *SilencePrompts
 		prompts = append(prompts, SpokenLine(line))
 	}
 	return &SilencePrompts{AfterMS: wire.AfterMS, Prompts: prompts, Then: SilencePromptsThen(wire.Then)}
+}
+
+// rtOptional reads an absent fixture string as the empty string the SDK reports.
+func rtOptional(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func TestRealtimeReviewFaultRequiresOwnerID(t *testing.T) {

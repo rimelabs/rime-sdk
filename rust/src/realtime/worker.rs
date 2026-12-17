@@ -346,6 +346,19 @@ impl Worker {
             .get(&r.response_id)
             .ok_or_else(|| Error::new(ErrorKind::Input, "unknown or expired response reference"))
     }
+    /// The digest of the answer Prism acknowledged for a delegation of this
+    /// session, if any. A foreign or forgotten reference is an input error.
+    fn delegation_answer(&self, d: &DelegationRef) -> Result<Option<[u8; 32]>, Error> {
+        if d.session_id != self.id {
+            return Err(Error::new(
+                ErrorKind::Input,
+                "reference belongs to another session",
+            ));
+        }
+        self.delegations
+            .answer_digest(&d.delegation_id)
+            .ok_or_else(|| Error::new(ErrorKind::Input, "unknown or expired delegation reference"))
+    }
     pub(super) fn abandon(&mut self, r: ResponseRef) -> Result<(), Error> {
         let Some(state) = self.responses.get_mut(&r.response_id) else {
             return Ok(());
@@ -512,7 +525,32 @@ impl Worker {
                 c.expected = "response.started";
                 "response.create"
             }
-            Kind::Continue | Kind::Cancel | Kind::Tool | Kind::Truncate | Kind::Drain => {
+            Kind::Tool => {
+                let answers = c.answers.as_ref().expect("answered call");
+                let recorded = match answers {
+                    AnsweredCall::Tool(call) => *self
+                        .response(&call.response)?
+                        .calls
+                        .get(&call.call_id)
+                        .ok_or_else(|| Error::new(ErrorKind::Input, "unknown tool call"))?,
+                    AnsweredCall::Delegation(delegation) => self.delegation_answer(delegation)?,
+                };
+                // Prism keeps the first result: the same one again sends nothing.
+                if let Some(recorded) = recorded {
+                    if Some(recorded) != c.digest {
+                        return Err(Error::new(
+                            ErrorKind::Input,
+                            "a recorded tool result cannot change",
+                        ));
+                    }
+                    c.finish(Ok(Answer::default()));
+                    return Ok(false);
+                }
+                c.expected = "tool.result.created";
+                c.target = answers.call_id().to_owned();
+                "conversation.item.create"
+            }
+            Kind::Continue | Kind::Cancel | Kind::Truncate | Kind::Drain => {
                 let r = self.response(c.reference.as_ref().expect("reference"))?;
                 match c.kind {
                     Kind::Continue => {
@@ -542,26 +580,6 @@ impl Worker {
                         c.expected = "response.ended";
                         c.target = r.reference.response_id.clone();
                         "response.cancel"
-                    }
-                    Kind::Tool => {
-                        let call = c.call.as_ref().expect("call");
-                        let d = r
-                            .calls
-                            .get(&call.call_id)
-                            .ok_or_else(|| Error::new(ErrorKind::Input, "unknown tool call"))?;
-                        if let Some(d) = d {
-                            if Some(*d) != c.digest {
-                                return Err(Error::new(
-                                    ErrorKind::Input,
-                                    "a recorded tool result cannot change",
-                                ));
-                            }
-                            c.finish(Ok(Answer::default()));
-                            return Ok(false);
-                        }
-                        c.expected = "tool.result.created";
-                        c.target = call.call_id.clone();
-                        "conversation.item.create"
                     }
                     Kind::Truncate => {
                         let output = c.output.as_ref().expect("output");

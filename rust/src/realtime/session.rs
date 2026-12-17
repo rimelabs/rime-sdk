@@ -218,6 +218,7 @@ enum Kind {
     HistoryDelete,
     HistoryResult,
     Continue,
+    /// A `function_call_output`: a tool result or a delegation answer.
     Tool,
     Cancel,
     Clear,
@@ -232,6 +233,22 @@ enum Kind {
     Labels,
     Review,
 }
+/// The call a `function_call_output` answers. Prism matches tool results and
+/// delegation answers by call ID alone and keeps the first for each, so both
+/// go as `Kind::Tool` and share its ordering, acknowledgment, and repeat check.
+#[derive(Clone)]
+enum AnsweredCall {
+    Tool(ToolCallRef),
+    Delegation(DelegationRef),
+}
+impl AnsweredCall {
+    fn call_id(&self) -> &str {
+        match self {
+            Self::Tool(call) => &call.call_id,
+            Self::Delegation(delegation) => &delegation.delegation_id,
+        }
+    }
+}
 struct Command {
     review: Option<(ReviewRequest, Instant)>,
     /// Whether a successful review write cancels higher-index chunks.
@@ -241,7 +258,10 @@ struct Command {
     kind: Kind,
     body: Value,
     reference: Option<ResponseRef>,
+    /// The tool call a reply reports on.
     call: Option<ToolCallRef>,
+    /// The call a `Kind::Tool` command answers.
+    answers: Option<AnsweredCall>,
     output: Option<OutputRef>,
     audio: Option<AudioChunk>,
     digest: Option<[u8; 32]>,
@@ -281,6 +301,7 @@ impl Command {
             body,
             reference: None,
             call: None,
+            answers: None,
             output: None,
             audio: None,
             digest: None,
@@ -301,6 +322,17 @@ impl Command {
             accepted: None,
             ack: None,
         }
+    }
+    /// A call's result, with the digest that lets the same result again send nothing.
+    fn call_output(answers: AnsweredCall, output: String) -> Self {
+        let digest = Sha256::digest(output.as_bytes()).into();
+        let mut c = Command::new(
+            Kind::Tool,
+            json!({"item":{"type":"function_call_output","call_id":answers.call_id(),"output":output}}),
+        );
+        c.digest = Some(digest);
+        c.answers = Some(answers);
+        c
     }
     fn finish(&mut self, r: Result<Answer, Error>) {
         if let Some(tx) = self.result.take() {
@@ -344,6 +376,7 @@ struct Worker {
     /// Whether the caller's speech may stop the greeting. Fixed at connection.
     /// Only false keeps it playing: unset, Prism lets the caller cut it off.
     greeting_interruptible: bool,
+    delegations: super::delegation::Delegations,
     initialized: Option<oneshot::Sender<Result<SessionInfo, Error>>>,
     info: Arc<Mutex<Option<SessionInfo>>>,
     response_policies: Arc<Mutex<HashMap<ResponseRef, OnSpeech>>>,
@@ -398,6 +431,7 @@ pub(super) async fn connect(
                 .greeting
                 .as_ref()
                 .is_none_or(|g| g.interruptible != Some(false)),
+            delegations: Default::default(),
             initialized: Some(tx),
             info: worker_info,
             response_policies: worker_response_policies,
@@ -714,15 +748,24 @@ impl RealtimeSession {
         call: &ToolCallRef,
         output: impl Into<String>,
     ) -> Result<(), Error> {
-        let output = output.into();
-        let digest = Sha256::digest(output.as_bytes()).into();
-        let mut c = Command::new(
-            Kind::Tool,
-            json!({"item":{"type":"function_call_output","call_id":call.call_id,"output":output}}),
-        );
+        let mut c = Command::call_output(AnsweredCall::Tool(call.clone()), output.into());
+        // The pending result protects its response's metadata.
         c.reference = Some(call.response.clone());
-        c.call = Some(call.clone());
-        c.digest = Some(digest);
+        self.invoke(c).await.map(|_| ())
+    }
+    /// Send your expert's advice for a delegation; return when Prism takes it.
+    ///
+    /// `output` is the advice as text, `{"answer": "..."}`, or
+    /// `{"status": "failed"}` when the expert has none. It goes as the call's
+    /// tool result. The same answer again sends nothing; a different one
+    /// returns `ErrorKind::Input`. Prism refuses advice after the delegation
+    /// timed out with the fault code `conflict`.
+    pub async fn answer_delegation(
+        &self,
+        delegation: &DelegationRef,
+        output: impl Into<String>,
+    ) -> Result<(), Error> {
+        let c = Command::call_output(AnsweredCall::Delegation(delegation.clone()), output.into());
         self.invoke(c).await.map(|_| ())
     }
     /// Cancel a response. Repeated cancellation after completion is harmless.
@@ -829,11 +872,13 @@ impl RealtimeSession {
             PlaybackReport::Interrupted {
                 output,
                 audio_end_ms,
+                audio_transcript,
             } => {
-                let mut c = Command::new(
-                    Kind::Truncate,
-                    json!({"item_id":output.item_id,"content_index":output.content_index,"audio_end_ms":audio_end_ms}),
-                );
+                let mut body = json!({"item_id":output.item_id,"content_index":output.content_index,"audio_end_ms":audio_end_ms});
+                if let Some(words) = audio_transcript {
+                    body["audio_transcript"] = json!(words);
+                }
+                let mut c = Command::new(Kind::Truncate, body);
                 c.reference = Some(output.response.clone());
                 c.output = Some(output);
                 c

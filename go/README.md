@@ -463,7 +463,7 @@ if _, err := session.SendText(ctx, "Hello"); err != nil { return err }
 audio conversion, and cleanup. Prism defaults to
 `wss://prism.api.rime.ai/v1/realtime`. TTS model, voice, endpoint, and timeout
 settings do not apply. `RealtimeConnectOptions` selects the endpoint, voice,
-instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
+language, instructions, tools, interruption, turn detection, and timeouts. Plain `ws://`
 is permitted only for localhost. Zero timeouts select 10 seconds for connection,
 30 seconds for admission, and 10 seconds for writes and acknowledgments.
 
@@ -478,6 +478,35 @@ limit of 1000 to 10000 milliseconds. `PrismFiller` selects `none`, `text`, or
 valid, nonblank UTF-8 with at most 500 Unicode scalar values. Omit these settings
 to use server defaults. `session.Info()` returns a copy of the effective published
 settings.
+
+### Choose a language
+
+`Language` sets the language Prism speaks and expects to hear. Prism speaks
+three:
+
+| `Language` | Language | Default voice |
+| --- | --- | --- |
+| `"en"` (default) | English | `aurora` |
+| `"es"` | Spanish | `rosalie` |
+| `"de"` | German | `lina` |
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{Language: "es"})
+if err != nil {
+    return err
+}
+if language := session.Info().Language; language != nil {
+    fmt.Println(*language) // es
+}
+```
+
+Prism takes other forms of these tags, such as `"es-MX"`, and
+`SessionInfo.Language` reports the language it chose. Without `Voice`, the
+session uses that language's default voice. The language is fixed once the
+session starts, so `RealtimeUpdateOptions` has no `Language`; open a new
+session to change it. Prism refuses a language it does not speak with a
+`*RealtimeFault` with code `invalid_language`. Older Prism releases refuse
+`Language` with `invalid_client_event`, and leave `SessionInfo.Language` `nil`.
 
 ### Client-ended turns
 
@@ -639,6 +668,7 @@ their request shape, and replies to speech use session labels.
 | `RequestReply` | Request a proactive reply, with optional instructions, words to say, or a recorded tool call. See [Say a line in a reply](#say-a-line-in-a-reply). |
 | `RequestReplyWithOptions` | Request a proactive reply with labels for this reply. |
 | `SubmitToolResult` | Record an application result. The same result can be submitted again; a changed result fails. |
+| `AnswerDelegation` | Send your expert's advice for a delegated call; see [Client delegation](#client-delegation). |
 | `ContinueReply` | Wait for the latest tool response and all its results, then request continuation. |
 | `ContinueReplyWithOptions` | Continue a tool round with labels for this reply. |
 | `HoldResponse` | Hold response metadata until `Release`. |
@@ -705,7 +735,7 @@ session with shorter context. Use the history deletion method to remove items be
 Numbers in `ToolCall.Arguments`, including nested values, use `json.Number` to
 preserve precision. Use `String`, `Int64`, or `Float64` to read the required form.
 
-Voice and session instructions must be nonblank at connection setup. Updates accept empty strings. The SDK imposes
+Voice, language, and session instructions must be nonblank at connection setup. Updates accept empty strings. The SDK imposes
 no length cap on these settings, consistent with the shared Prism schema and
 the Python and TypeScript SDKs. This does not guarantee that the service accepts
 every value.
@@ -765,6 +795,85 @@ responses, 128 tools or outputs per response, and 256 queued events. Incoming me
 1 MiB. Expired references fail with `ErrInput`; a full event queue fails with
 `ErrResourceLimit`. Known malformed events fail the session. Unknown events and
 fields are ignored; unknown enum values become `unknown`.
+
+### Client delegation
+
+Available in the next SDK release. Prism `20261216` is the first release that
+takes it; older releases refuse the setting, so the SDK sends it only when
+`Delegation` is not `nil`.
+
+With client delegation, Prism offers the model a tool of its own,
+`call_expert`, for requests that need more than it knows. Your code asks your
+expert, such as a stronger model or your own agent, and sends back its advice.
+Prism keeps the call and its result itself: you send no continuation, and
+Prism tells the caller the advice in a reply of its own.
+
+```go
+session, err := client.Realtime.Connect(ctx, rime.RealtimeConnectOptions{
+    Delegation: &rime.ClientDelegation{TimeoutMS: 60000},
+})
+if err != nil {
+    return err
+}
+defer session.Close()
+for {
+    event, err := session.Recv(ctx)
+    if err != nil {
+        return err
+    }
+    switch p := event.Payload.(type) {
+    case rime.DelegationStarted:
+        go func() {
+            history, err := session.GetHistory(ctx)
+            if err == nil {
+                advice := askMyExpert(history) // your expert
+                err = session.AnswerDelegation(ctx, p.Delegation, advice)
+            }
+            if err != nil {
+                log.Print(err)
+            }
+        }()
+    case rime.DelegationEnded:
+        fmt.Println(p.Status, p.Answer)
+    }
+}
+```
+
+1. Turn it on with `Delegation: &rime.ClientDelegation{}` when you connect.
+   Only the first update can turn it on. A later `Update` with `Delegation`
+   changes the timeout and filler for later calls; on a session opened without
+   delegation, Prism refuses it with `session_setting_fixed`.
+2. Each call arrives as `DelegationStarted`. The call carries no question: give
+   your expert the conversation, from `GetHistory` or your own transcript.
+   `Expert` names the expert the model chose, if any. Answer from another
+   goroutine, so the event consumer keeps reading.
+3. Answer with `AnswerDelegation(ctx, p.Delegation, output)`. `output` is the
+   advice as text, `{"answer": "..."}`, or `{"status": "failed"}` when the
+   expert has none. It returns once Prism takes the answer. The same answer
+   again sends nothing; a different one returns `ErrInput`.
+4. `DelegationEnded` says how it ended: `completed` with the `Answer`,
+   `failed`, or `cancelled` when you deleted the call while it waited. A
+   status this SDK does not know reads as `unknown`.
+
+Prism waits `TimeoutMS` for each answer, 120,000 ms by default, from 1,000 to
+300,000. After it the delegation ends `failed`, no reply reports it, and Prism
+refuses later advice with a `*RealtimeFault` whose code is `conflict`.
+`DelegationFiller` sets what the caller hears when a reply calls `call_expert`
+before saying anything: `default`, the model's trained line such as "Let me
+check on that."; `text` with your line, under the tool filler text rule; or
+`none`. More than 128 open delegations fail the session with
+`ErrResourceLimit`.
+
+`Delegation` is an interface: set it to a `*rime.ClientDelegation`, and read
+`SessionInfo.Delegation`, the settings Prism confirmed, with a type assertion.
+It is `nil` when the session does not delegate; a nil `*ClientDelegation`
+also sends none.
+
+```go
+if d, ok := session.Info().Delegation.(*rime.ClientDelegation); ok {
+    fmt.Println(d.TimeoutMS)
+}
+```
 
 ### Context terms and custom lexicon
 
@@ -951,9 +1060,15 @@ event consumption. It carries `ItemID`, `ContentIndex`, `AudioEndMS`, and
 `KeptText` points to the text retained in server history. An empty string means
 no words remain. A nil pointer means unavailable, including older servers and
 replies still being generated. The event does not promise a later text update.
-Replies with tool calls retain all words, so this text can differ from the words
-heard during playback. The event can arrive after `ResponseEnded` and does not
-require a retained response reference. `TextDone` still reports generated text.
+Without `AudioTranscript`, replies with tool calls retain all words, so this text
+can differ from the words heard during playback. The event can arrive after
+`ResponseEnded` and does not require a retained response reference. `TextDone`
+still reports generated text.
+
+Set `AudioTranscript` on `PlaybackInterrupted` to the words the caller heard, if
+your player knows them; send only words that have played. Prism keeps them,
+trimmed, as the reply's text, and ignores them when blank or when `AudioEndMS`
+is 0. Older Prism releases refuse a report that carries the field.
 
 In your event handler:
 

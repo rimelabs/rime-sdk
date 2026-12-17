@@ -7,6 +7,7 @@ mod client;
 mod history;
 pub use history::{HistoryItem, HistoryRole};
 mod conversation;
+mod delegation;
 mod protocol;
 mod review;
 mod session;
