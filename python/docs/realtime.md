@@ -43,8 +43,9 @@ The input adapter implements `ConversationSource`. Its async `read()` returns
 one `AudioChunk`, with an optional format, or `None` at EOF. An omitted format
 uses 16 kHz mono PCM16; a [mu-law session](#mu-law-audio) needs 8 kHz mono
 mu-law instead. The runner awaits each
-`session.send_audio` call before reading again. It uses the session's existing
-PCM conversion and transport backpressure. Input continues during output playback.
+`session.send_audio` call before reading again. It uses the session's PCM16
+conversion, which a mu-law session skips, and its transport backpressure. Input
+continues during output playback.
 
 The playback adapter implements `ConversationPlayback`:
 
@@ -389,10 +390,11 @@ little-endian PCM16. `PCMFormat` accepts 8, 16, 24, or 48 kHz and one or two
 channels with `encoding="pcm_s16le"`, the default. `encoding="mulaw"` is for
 [mu-law sessions](#mu-law-audio) only.
 
-Input chunks can contain at most 192,000 bytes per `send_audio` call. The SDK
-downmixes and resamples to 16 kHz mono, retaining conversion state across calls.
-A format change or acknowledged `clear_audio()` resets that state. Await each
-send and bound your capture queue so a slow connection cannot grow it forever.
+Input chunks can contain at most 192,000 bytes per `send_audio` call. In a
+PCM16 session, the SDK downmixes and resamples to 16 kHz mono, retaining
+conversion state across calls. A format change or acknowledged `clear_audio()`
+resets that state. Await each send and bound your capture queue so a slow
+connection cannot grow it forever.
 
 In a PCM16 session, received `AudioDelta.audio` contains 24 kHz mono PCM16. The
 outgoing chunk limit does not apply to received audio.
