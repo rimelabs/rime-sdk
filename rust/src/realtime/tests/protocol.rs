@@ -67,7 +67,7 @@ fn connect_without_runtime_returns_input_error() {
     };
     let client = Client::builder().api_key("test").build().unwrap();
     let realtime = client.realtime();
-    let mut connect = Box::pin(realtime.connect(RealtimeConnectOptions::default()));
+    let mut connect = std::pin::pin!(realtime.connect(RealtimeConnectOptions::default()));
     let mut context = Context::from_waker(Waker::noop());
     match connect.as_mut().poll(&mut context) {
         Poll::Ready(Err(error)) => assert_eq!(error.kind(), ErrorKind::Input),
