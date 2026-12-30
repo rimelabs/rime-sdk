@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.0-alpha.26](https://github.com/rimelabs/rime-sdk/compare/go/v0.1.0-alpha.25...go/v0.1.0-alpha.26) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** bump github.com/coder/websocket from 1.8.16 to 1.8.17 in /go ([#176](https://github.com/rimelabs/rime-sdk/issues/176)) ([03dc266](https://github.com/rimelabs/rime-sdk/commit/03dc26632dddd6dda22815295b5f7136f9a0b976))
+* **deps:** bump golang.org/x/net from 0.60.0 to 0.65.0 in /go ([#172](https://github.com/rimelabs/rime-sdk/issues/172)) ([36f4121](https://github.com/rimelabs/rime-sdk/commit/36f4121db833e66a407ff9d547d7b11235cbc51e))
+* **deps:** bump google.golang.org/grpc from 1.85.0 to 1.86.0 in /go ([#174](https://github.com/rimelabs/rime-sdk/issues/174)) ([b61862b](https://github.com/rimelabs/rime-sdk/commit/b61862b6ce35712e3a7be68f3d86c5da6eb988a1))
+
 ## [0.1.0-alpha.25](https://github.com/rimelabs/rime-sdk/compare/go/v0.1.0-alpha.24...go/v0.1.0-alpha.25) (2026-12-17)
 
 

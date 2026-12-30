@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.0-alpha.24](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.23...rust-v0.1.0-alpha.24) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** bump bytes from 1.12.1 to 1.12.2 in /rust ([#173](https://github.com/rimelabs/rime-sdk/issues/173)) ([84d473c](https://github.com/rimelabs/rime-sdk/commit/84d473c8bea56c707017242fdc6f3b27d71f6ea2))
+* **deps:** bump httpdate from 1.0.3 to 1.0.4 in /rust ([#181](https://github.com/rimelabs/rime-sdk/issues/181)) ([aaded91](https://github.com/rimelabs/rime-sdk/commit/aaded91111be838f9d588ff83b41145abdbb651d))
+* **deps:** bump tokio-tungstenite from 0.28.0 to 0.30.0 in /rust ([#175](https://github.com/rimelabs/rime-sdk/issues/175)) ([af6c84d](https://github.com/rimelabs/rime-sdk/commit/af6c84d76a878822cb445cb537d069e5b35a1747))
+* **deps:** bump tonic from 0.14.6 to 0.14.11 in /rust ([#178](https://github.com/rimelabs/rime-sdk/issues/178)) ([6eedd61](https://github.com/rimelabs/rime-sdk/commit/6eedd61c206be399fcd3efb3ac87bd6100e02bc8))
+
 ## [0.1.0-alpha.23](https://github.com/rimelabs/rime-sdk/compare/rust-v0.1.0-alpha.22...rust-v0.1.0-alpha.23) (2026-12-17)
 
 

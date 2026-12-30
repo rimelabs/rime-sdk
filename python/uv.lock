@@ -804,7 +804,7 @@ provides-extras = ["audio"]
 
 [[package]]
 name = "rimelabs-sdk"
-version = "0.1.0a35"
+version = "0.1.0a36"
 source = { editable = "." }
 dependencies = [
     { name = "audioop-lts", marker = "python_full_version >= '3.13'" },
